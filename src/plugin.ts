@@ -13,6 +13,7 @@
  */
 import { mergeWasm } from './merge.js';
 import { samplesBlob, withData, type PluginSample } from './samples.js';
+import type { PluginDescription } from './ui.js';
 
 /** What the adapter reads of a Faust module's JSON. */
 export interface FaustJson {
@@ -218,6 +219,31 @@ export function midiChannelOf(json: FaustJson): number {
 export function pluginParams(faust: FaustJson, effect: FaustJson, voices?: number): { path: string; id: number; min: number; max: number; init: number }[] {
   const { params, ids } = controlsOf(faust, effect, voices !== undefined);
   return params.map(({ it }, i) => ({ path: it.address ?? it.label ?? '', id: ids[i], min: isToggle(it) ? 0 : (it.min ?? 0), max: isToggle(it) ? 1 : (it.max ?? 1), init: it.init ?? 0 }));
+}
+
+/** What a plugin's page needs to know of it — `plugin.json` beside the page: its controls in the config block's order
+ *  (their ids the host's), its bargraphs in the order their values are told. */
+export function pluginDescription(faust: FaustJson, effect: FaustJson, info: PluginInfo): PluginDescription {
+  const { params, ids } = controlsOf(faust, effect, info.voices !== undefined);
+  return {
+    id: info.id,
+    name: info.name,
+    vendor: info.vendor,
+    version: info.version,
+    ...(info.voices !== undefined ? { voices: info.voices } : {}),
+    params: params.map(({ it }, i) => ({
+      id: ids[i],
+      path: it.address ?? it.label ?? '',
+      label: it.label ?? '',
+      type: it.type,
+      min: isToggle(it) ? 0 : (it.min ?? 0),
+      max: isToggle(it) ? 1 : (it.max ?? 1),
+      init: it.init ?? 0,
+      step: isToggle(it) ? 1 : (it.step ?? 0),
+      unit: it.meta?.find((m) => 'unit' in m)?.unit ?? '',
+    })),
+    bargraphs: bargraphsOf(faust, effect).map(({ it }) => ({ path: it.address ?? '', label: it.label ?? '', min: it.min ?? 0, max: it.max ?? 1 })),
+  };
 }
 
 /** The adapter with the patch's facts written into its config block (a copy). */

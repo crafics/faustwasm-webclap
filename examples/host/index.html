@@ -1,0 +1,108 @@
+<!doctype html>
+<!--
+  Copyright (c) 2026 Mani Weber
+  SPDX-License-Identifier: MIT
+
+  A plugin and its page tried without a DAW: this page is a small host — it plays the plugin of a bundle and shows the
+  bundle's page in a frame, the two talking as clap.webview/3 has them talk. For working on a page of your own:
+
+    faust-webclap examples/keys.dsp --ui examples/ui --out examples/out
+    npm run example      →  http://localhost:8080/examples/host/?plugin=/examples/out/keys.wclap/
+
+  (The host is this package's test host, src/host.ts: it speaks what these plugins speak, not all of CLAP.)
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>faust-webclap — a plugin and its page</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font: 15px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+      button { font: inherit; padding: 0.4rem 0.9rem; margin: 0 0.6rem 0.8rem 0; }
+      iframe { display: block; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; max-width: 100%; }
+      pre { font: 13px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1 id="title">A plugin and its page</h1>
+    <div>
+      <button id="sound">Sound on</button>
+      <button id="note" disabled>Hold for a note</button>
+      <button id="transport">Play the transport</button>
+    </div>
+    <iframe id="page" title="The plugin's page"></iframe>
+    <pre id="status">Loading …</pre>
+
+    <script type="module">
+      import { ClapHost } from '/dist/index.js';
+
+      const BLOCK = 128;
+      const $ = (id) => document.getElementById(id);
+      const bundle = new URL(new URLSearchParams(location.search).get('plugin') ?? '', location.href);
+      if (!bundle.pathname.endsWith('/')) bundle.pathname += '/';
+
+      const ctx = new AudioContext({ sampleRate: 48000 });
+      const host = await ClapHost.load(new Uint8Array(await (await fetch(new URL('module.wasm', bundle))).arrayBuffer()));
+      host.activate(ctx.sampleRate, BLOCK);
+      $('title').textContent = `${host.descriptor.name} — ${host.descriptor.features.join(', ')}`;
+      $('note').disabled = !host.notes;
+
+      // ---- the page: the plugin names it as a file: URI under the bundle's path it was given — mapped to where the bundle is
+      const frame = $('page');
+      if (host.page) {
+        const { width, height } = host.pageSize();
+        frame.width = width;
+        frame.height = height;
+        frame.src = new URL(host.pageUri().replace(`file://${ClapHost.BUNDLE}/`, ''), bundle);
+        // from the page to the plugin, and what the plugin sends back to the page
+        window.addEventListener('message', (e) => {
+          if (e.source !== frame.contentWindow) return;
+          const data = e.data instanceof ArrayBuffer ? new Uint8Array(e.data) : ArrayBuffer.isView(e.data) ? new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength) : null;
+          if (!data) return;
+          host.fromPage(data);
+          for (const message of host.toPage.splice(0)) frame.contentWindow.postMessage(message.buffer, '*');
+        });
+      } else frame.hidden = true;
+
+      // ---- the sound: the plugin's blocks, its notes and what it tells the host
+      let events = [];
+      let beats = 0;
+      let playing = false;
+      const told = [];
+      const node = ctx.createScriptProcessor(BLOCK * 2, Math.max(host.audioIn, 1), Math.max(host.audioOut, 1));
+      node.onaudioprocess = (e) => {
+        for (let at = 0; at < e.outputBuffer.length; at += BLOCK) {
+          host.setTransport(playing, 120, beats);
+          if (playing) beats += (BLOCK / ctx.sampleRate) * 2;
+          const inputs = Array.from({ length: host.audioIn }, (_, c) => e.inputBuffer.getChannelData(c).subarray(at, at + BLOCK));
+          const out = host.process(events, inputs);
+          events = [];
+          out.forEach((ch, c) => e.outputBuffer.getChannelData(c).set(ch, at));
+          told.push(...host.told());
+        }
+      };
+      node.connect(ctx.destination);
+      $('sound').onclick = () => ctx.resume();
+      $('transport').onclick = () => {
+        playing = !playing;
+        $('transport').textContent = playing ? 'Stop the transport' : 'Play the transport';
+      };
+      const key = (on) => events.push({ time: 0, type: on ? 'on' : 'off', key: 60, velocity: 0.8 });
+      $('note').onpointerdown = () => key(true);
+      $('note').onpointerup = $('note').onpointerleave = () => key(false);
+
+      const show = () => {
+        const last = told.splice(0).map((t) => (t.type === 'value' ? `value ${t.value.toFixed(3)}` : t.type) + ` of ${host.params.find((p) => p.id === t.id)?.name}`);
+        if (last.length) $('status').dataset.told = last.at(-1);
+        $('status').textContent = [
+          `sound ${ctx.state === 'running' ? 'on' : 'off — press "Sound on"'}; the page ${host.page ? frame.src : 'none in this bundle (build with --ui)'}`,
+          `params: ${host.params.map((p) => `${p.name} ${host.value(p.id).toFixed(3)}`).join(', ') || 'none'}`,
+          `the plugin told the host last: ${$('status').dataset.told ?? 'nothing yet'}`,
+        ].join('\n');
+        requestAnimationFrame(show);
+      };
+      show();
+    </script>
+  </body>
+</html>

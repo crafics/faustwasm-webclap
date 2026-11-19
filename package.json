@@ -14,6 +14,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./ui": {
+      "types": "./dist/ui.d.ts",
+      "default": "./dist/ui.js"
+    },
     "./adapter.wasm": "./dist/faust-webclap.wasm"
   },
   "bin": {
@@ -26,7 +30,8 @@
     "adapter/Cargo.toml",
     "adapter/Cargo.lock",
     "adapter/.cargo",
-    "scripts"
+    "scripts",
+    "examples"
   ],
   "engines": {
     "node": ">=22"

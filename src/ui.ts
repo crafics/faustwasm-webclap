@@ -1,0 +1,180 @@
+/*
+ * Copyright (c) 2026 Mani Weber
+ * SPDX-License-Identifier: MIT
+ */
+
+/**
+ * The page's side of a plugin: what a page (the plugin's `index.html`, in the host's webview) needs to show the plugin
+ * and to play its controls. One module without imports — the command puts it into the bundle as
+ * `faust-webclap-ui.js`, beside `plugin.json` (the plugin's description):
+ *
+ *   import { connect } from './faust-webclap-ui.js';
+ *   const plugin = await connect();
+ *   plugin.onState((state) => …);          // every picture: the params' values, the bargraphs, the transport
+ *   plugin.begin(param); plugin.set(param, 0.5); plugin.end(param);   // a hand on a control
+ *
+ * The messages are the adapter's (adapter/src/lib.rs, webview_receive and tell_page); they travel as clap.webview/3 has
+ * them — to the plugin by `window.parent.postMessage`, from it as a `message` event, each an ArrayBuffer.
+ */
+
+/** A control of the plugin, as its page shows it. */
+export interface ParamDescription {
+  /** Its CLAP id — the same in the host's automation. */
+  id: number;
+  /** Its Faust path (`/Synth/filter/cutoff`) and its label. */
+  path: string;
+  label: string;
+  /** Faust's widget: hslider, vslider, nentry, button, checkbox. */
+  type: string;
+  min: number;
+  max: number;
+  init: number;
+  /** 0: any value between. */
+  step: number;
+  unit: string;
+}
+/** An output of the patch beside its sound (a bargraph). */
+export interface BargraphDescription {
+  path: string;
+  label: string;
+  min: number;
+  max: number;
+}
+/** `plugin.json`: what the plugin is, its controls and its bargraphs in the order their values are told. */
+export interface PluginDescription {
+  id: string;
+  name: string;
+  vendor: string;
+  version: string;
+  /** A polyphonic instrument's voices. */
+  voices?: number;
+  params: ParamDescription[];
+  bargraphs: BargraphDescription[];
+}
+/** How things stand in the plugin. */
+export interface PluginState {
+  /** The host's transport. */
+  playing: boolean;
+  tempo: number;
+  beat: number;
+  /** Each param's value, by its id. */
+  values: Map<number, number>;
+  /** Each bargraph's value, in the description's order. */
+  bargraphs: number[];
+}
+
+const VALUE = 5;
+const GESTURE_BEGIN = 7;
+const GESTURE_END = 8;
+
+/** The message that asks how things stand. */
+export function askMessage(): Uint8Array<ArrayBuffer> {
+  return new Uint8Array([0]);
+}
+/** The message that sets a param. */
+export function valueMessage(id: number, value: number): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(13);
+  const d = new DataView(b.buffer);
+  d.setUint8(0, VALUE);
+  d.setUint32(1, id, true);
+  d.setFloat64(5, value, true);
+  return b;
+}
+/** The message that begins (or ends) a hand's gesture on a param — the host records automation between the two. */
+export function gestureMessage(id: number, begin: boolean): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(5);
+  const d = new DataView(b.buffer);
+  d.setUint8(0, begin ? GESTURE_BEGIN : GESTURE_END);
+  d.setUint32(1, id, true);
+  return b;
+}
+/** The plugin's answer read; null when the bytes are no such answer. */
+export function readState(bytes: ArrayBuffer | ArrayBufferView): PluginState | null {
+  const d = ArrayBuffer.isView(bytes) ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new DataView(bytes);
+  if (d.byteLength < 24 || d.getUint8(0) !== 1) return null;
+  const params = d.getUint16(2, true);
+  const bargraphs = d.getUint16(4, true);
+  if (d.byteLength < 24 + params * 12 + bargraphs * 8) return null;
+  const values = new Map<number, number>();
+  for (let i = 0; i < params; i++) values.set(d.getUint32(24 + i * 12, true), d.getFloat64(28 + i * 12, true));
+  const at = 24 + params * 12;
+  return {
+    playing: d.getUint8(1) === 1,
+    tempo: d.getFloat64(8, true),
+    beat: d.getFloat64(16, true),
+    values,
+    bargraphs: Array.from({ length: bargraphs }, (_, k) => d.getFloat64(at + k * 8, true)),
+  };
+}
+
+/** A param named by its description, its id or its Faust path. */
+export type ParamRef = ParamDescription | number | string;
+
+/** The plugin, from its page. */
+export class PluginUi {
+  /** How things stood at the last answer; null before the first. */
+  state: PluginState | null = null;
+  private readonly listeners = new Set<(state: PluginState) => void>();
+  private frame = 0;
+  private readonly onMessage = (e: MessageEvent) => {
+    const data = e.data as unknown;
+    if (!(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data)) return;
+    const state = readState(data);
+    if (!state) return;
+    this.state = state;
+    for (const fn of this.listeners) fn(state);
+  };
+
+  constructor(
+    readonly description: PluginDescription,
+    private readonly post: (message: Uint8Array<ArrayBuffer>) => void,
+  ) {
+    window.addEventListener('message', this.onMessage);
+    const ask = () => {
+      this.post(askMessage());
+      this.frame = requestAnimationFrame(ask);
+    };
+    ask();
+  }
+
+  /** The param's description. */
+  param(ref: ParamRef): ParamDescription {
+    const found = typeof ref === 'object' ? ref : this.description.params.find((p) => (typeof ref === 'number' ? p.id === ref : p.path === ref || p.label === ref));
+    if (!found) throw new Error(`the plugin has no control ${String(ref)}`);
+    return found;
+  }
+  /** The param's value as the plugin last told it (its start before that). */
+  value(ref: ParamRef): number {
+    const p = this.param(ref);
+    return this.state?.values.get(p.id) ?? p.init;
+  }
+  /** Set a param — held to its range by the plugin, heard by the host. */
+  set(ref: ParamRef, value: number): void {
+    this.post(valueMessage(this.param(ref).id, value));
+  }
+  /** A hand takes the control … */
+  begin(ref: ParamRef): void {
+    this.post(gestureMessage(this.param(ref).id, true));
+  }
+  /** … and lets it go. */
+  end(ref: ParamRef): void {
+    this.post(gestureMessage(this.param(ref).id, false));
+  }
+  /** `fn` at every answer of the plugin (once a picture); what it returns ends it. */
+  onState(fn: (state: PluginState) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  /** The page leaves: no more questions, no more answers. */
+  close(): void {
+    cancelAnimationFrame(this.frame);
+    window.removeEventListener('message', this.onMessage);
+    this.listeners.clear();
+  }
+}
+
+/** The plugin this page belongs to: its description read (`plugin.json` beside the page), the talk with it begun. */
+export async function connect(): Promise<PluginUi> {
+  const description = (await (await fetch(new URL('plugin.json', document.baseURI))).json()) as PluginDescription;
+  return new PluginUi(description, (message) => window.parent.postMessage(message.buffer, '*'));
+}

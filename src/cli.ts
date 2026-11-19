@@ -8,7 +8,7 @@
  * `faust-webclap <patch.dsp>` — the patch as a WebCLAP plugin: the folder `<Name>.wclap/` (for a CLAP DAW through the
  * wclap-bridge) and `<Name>.wclap.tar.gz` (for a web host), beside the patch or in `--out`.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,9 +16,13 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { packageFolder, pluginPackage, tar } from './bundle.js';
 import { compilePlugin } from './compile.js';
+import { pluginDescription, type PluginInfo } from './plugin.js';
 
 const USAGE = `faust-webclap <patch.dsp> [options]
 
+  --ui <dir>          the plugin's page: a folder with an index.html (examples/ui is one for any patch); the
+                      bundle gets plugin.json and faust-webclap-ui.js beside it
+  --ui-size <WxH>     the page's size (default: 640x400)
   --name <name>       the plugin's name (default: the file's)
   --id <id>           its CLAP id, a reverse domain name (default: faust.<name>)
   --vendor <vendor>   (default: Faust)
@@ -39,6 +43,8 @@ const { values, positionals } = parseArgs({
     args: { type: 'string' },
     license: { type: 'string' },
     out: { type: 'string' },
+    ui: { type: 'string' },
+    'ui-size': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -60,20 +66,34 @@ const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustw
 const here = path.dirname(fileURLToPath(import.meta.url));
 const adapter = new Uint8Array(readFileSync(path.join(here, 'faust-webclap.wasm')));
 
-const built = await compilePlugin(
-  faustwasm,
-  compiler,
-  adapter,
-  source,
-  {
-    id: values.id || `faust.${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-    name,
-    vendor: values.vendor || 'Faust',
-    version: values.version || '1.0.0',
-    ...(voices === undefined ? {} : { voices }),
-  },
-  { args: values.args },
-).catch((e) => {
+// the page: its folder's files, by their path in it
+const page = new Map<string, Uint8Array>();
+let size: { width: number; height: number } | undefined;
+if (values.ui) {
+  const root = path.resolve(values.ui);
+  const walk = (dir: string) => {
+    for (const f of readdirSync(dir)) {
+      const at = path.join(dir, f);
+      if (statSync(at).isDirectory()) walk(at);
+      else page.set(path.relative(root, at).split(path.sep).join('/'), new Uint8Array(readFileSync(at)));
+    }
+  };
+  walk(root);
+  if (!page.has('index.html')) throw new Error(`--ui ${values.ui}: no index.html in it`);
+  const wh = /^(\d+)x(\d+)$/.exec(values['ui-size'] ?? '640x400');
+  if (!wh) throw new Error(`--ui-size ${values['ui-size']}: as 640x400`);
+  size = { width: Number(wh[1]), height: Number(wh[2]) };
+}
+
+const info: PluginInfo = {
+  id: values.id || `faust.${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+  name,
+  vendor: values.vendor || 'Faust',
+  version: values.version || '1.0.0',
+  ...(voices === undefined ? {} : { voices }),
+  ...(size ? { ui: size } : {}),
+};
+const built = await compilePlugin(faustwasm, compiler, adapter, source, info, { args: values.args }).catch((e) => {
   // (a patch with samples needs them decoded: the library takes them, this command has no decoder)
   if (/no such sound was given/.test(String(e))) console.error('A patch with soundfiles is built through the library (compilePlugin, its `sounds`).');
   throw e;
@@ -82,7 +102,14 @@ const built = await compilePlugin(
 // the package: the plugin, the patch's licence, and the notices of what the adapter is built from
 const license = values.license ? readFileSync(values.license, 'utf8') : `${name}\n`;
 const notices = readFileSync(path.join(here, 'THIRD-PARTY-NOTICES.md'));
-const files = pluginPackage(built.module, license, new Map([['THIRD-PARTY-NOTICES.md', new Uint8Array(notices)]]));
+if (values.ui) {
+  // what the page needs beside its own files: the plugin's description and the module that talks to the plugin
+  const { voices: _asked, ...rest } = info;
+  const description = pluginDescription(built.faust, built.effect, { ...rest, ...(built.voices ? { voices: built.voices } : {}) });
+  page.set('plugin.json', new TextEncoder().encode(JSON.stringify(description, null, 2)));
+  if (!page.has('faust-webclap-ui.js')) page.set('faust-webclap-ui.js', new Uint8Array(readFileSync(path.join(here, 'ui.js'))));
+}
+const files = pluginPackage(built.module, license, new Map([['THIRD-PARTY-NOTICES.md', new Uint8Array(notices)], ...page]));
 const folder = packageFolder(name);
 const out = path.resolve(values.out ?? path.dirname(file));
 for (const [p, bytes] of files) {
@@ -92,4 +119,4 @@ for (const [p, bytes] of files) {
 }
 writeFileSync(path.join(out, `${folder}.tar.gz`), gzipSync(tar(folder, files)));
 const tail = built.tail < 0 ? 'endless' : `${built.tail.toFixed(2)} s`;
-console.log(`${path.join(out, folder)} (+ .tar.gz): ${built.voices ? `an instrument of ${built.voices} voices` : built.faust.inputs ? 'an effect' : 'an instrument'}, tail ${tail}`);
+console.log(`${path.join(out, folder)} (+ .tar.gz): ${built.voices ? `an instrument of ${built.voices} voices` : built.faust.inputs ? 'an effect' : 'an instrument'}, tail ${tail}${values.ui ? ', with its page' : ''}`);

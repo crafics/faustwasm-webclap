@@ -47,11 +47,8 @@ needed to make a plugin — the built adapter ships with the package.
   `[midi:stop]` 0 as it ends, `[midi:clock]` toggles 24 times a quarter note at the host's tempo, on its sample.
 - **Soundfiles**: the decoded samples are carried in the module (a web host has no file system).
 - **State** (`clap.state`), **latency** (none), **tail** (`clap.tail`, measured on the built plugin).
-- **A page, when the package carries one** (`index.html`): `clap.gui` with the webview API and `clap.webview/3`.
-  Its address is a `file:` URI under the bundle's path the host gave at init, as the extension asks.
-  The page is told the params' values, the transport and every bargraph of the patch; it sends values and
-  gestures back. The messages between the page and the plugin are described at `webview_receive` and `tell_page` in
-  `adapter/src/lib.rs`.
+- **A page of its own** (`--ui <dir>`): any `index.html` is the plugin's interface, through `clap.gui` with the webview
+  API and `clap.webview/3` — see below.
 
 Limits: 32 voices, 8 channels, one audio port in and out, 16 soundfiles; as many params as the config block holds
 (`MAX_PARAMS`, 663) and 64 bargraphs.
@@ -76,6 +73,42 @@ const archive = tar(packageFolder('Warm Keys'), files); // gzip it: zlib, or a b
 
 Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
 `ClapHost` is a small CLAP host for the plugins made here — the tests and the tail measurement play through it.
+
+## A page for your plugin
+
+A plugin's interface is a web page — any page. `--ui <dir>` puts a folder with an `index.html` into the bundle, and
+beside it what the page needs to reach the plugin:
+
+- `plugin.json` — what the plugin is: its controls (their CLAP id, Faust path, label, widget, range, step, unit) and
+  its bargraphs;
+- `faust-webclap-ui.js` — one small module without dependencies that talks to the plugin.
+
+```js
+import { connect } from './faust-webclap-ui.js';
+
+const plugin = await connect();
+plugin.description.params; // every control of the patch
+plugin.onState((state) => {
+  state.values.get(id); // each param's value, by its id
+  state.bargraphs; // each bargraph's value
+  state.playing, state.tempo, state.beat; // the host's transport
+});
+plugin.begin('/patch/cutoff'); // a hand takes a control (by its description, id, path or label) …
+plugin.set('/patch/cutoff', 1200);
+plugin.end('/patch/cutoff'); // … and lets go: the host records automation between the two
+```
+
+`examples/ui` is such a page for any patch — every control, every bargraph, the transport — and the pattern for one
+of your own. `examples/host` shows a plugin with its page without a DAW:
+
+```
+faust-webclap examples/keys.dsp --ui examples/ui --out examples/out
+npm run example    # http://localhost:8080/examples/host/?plugin=/examples/out/keys.wclap/
+```
+
+The page's address is a `file:` URI under the bundle's path the host gave at init, as `clap.webview/3` asks; the
+messages themselves are described at `webview_receive` and `tell_page` in `adapter/src/lib.rs`. A page that draws
+with canvas, WebGL or a framework is as welcome as one of sliders.
 
 ## In the browser
 
