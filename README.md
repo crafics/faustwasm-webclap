@@ -81,8 +81,8 @@ Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the 
 A plugin's interface is a web page — any page. `--ui <dir>` puts a folder with an `index.html` into the bundle, and
 beside it what the page needs to reach the plugin:
 
-- `plugin.json` — what the plugin is: its controls (their CLAP id, path, groups, label, widget, range, step, unit,
-  `[scale:log]`, `[style:…]` and a menu's named values) and its bargraphs;
+- `plugin.json` — what the plugin is: its controls (their CLAP id, path, Faust address, groups, label, widget, range, step, unit,
+  `[scale:log]`, `[style:…]` and a menu's named values) and its bargraphs (path, label, Faust address, range);
 - `faust-webclap-ui.js` — one small module without dependencies that talks to the plugin.
 
 ```js

@@ -588,7 +588,12 @@ lfo = os.osc(3) : hbargraph("lfo", -1, 1);
 process = os.osc(freq) * gain * gate * (1 + lfo * 0.001) <: _, _;
 effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     const { faust, effect } = await partsOf(source, 2);
-    expect(pluginDescription(faust.json, effect.json, { id: 'a.b', name: 'P', vendor: 'V', version: '1', voices: 2 }).bargraphs.map((b) => b.label)).toEqual(['fxout', 'lfo']);
+    const described = pluginDescription(faust.json, effect.json, { id: 'a.b', name: 'P', vendor: 'V', version: '1', voices: 2 });
+    expect(described.bargraphs.map((b) => b.label)).toEqual(['fxout', 'lfo']);
+    // each with its Faust address, as the patch's JSON has it — a param too
+    expect(described.bargraphs.map((b) => b.address.split('/').at(-1))).toEqual(['fxout', 'lfo']);
+    expect(described.bargraphs.every((b) => b.address.startsWith('/'))).toBe(true);
+    expect(described.params.every((p) => p.address.startsWith('/') && p.address.endsWith('/' + p.label))).toBe(true);
     const host = await pluginOf(source, 2, { ui: { width: 640, height: 360 } });
     const tell = () => {
       host.fromPage(new Uint8Array([0]));

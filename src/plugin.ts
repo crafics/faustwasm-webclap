@@ -251,6 +251,7 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
       path: pathOf(it),
       group: groupOf(it),
       label: it.label ?? '',
+      address: it.address ?? '',
       type: it.type,
       min: isToggle(it) ? 0 : (it.min ?? 0),
       max: isToggle(it) ? 1 : (it.max ?? 1),
@@ -261,7 +262,7 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
       style: metaOf(it, 'style').replace(/[{].*$/, '').trim(),
       values: menuOf(it),
     })),
-    bargraphs: bargraphsOf(faust, effect).map(({ it }) => ({ path: pathOf(it), label: it.label ?? '', min: it.min ?? 0, max: it.max ?? 1 })),
+    bargraphs: bargraphsOf(faust, effect).map(({ it }) => ({ path: pathOf(it), label: it.label ?? '', address: it.address ?? '', min: it.min ?? 0, max: it.max ?? 1 })),
   };
 }
 

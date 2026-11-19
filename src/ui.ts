@@ -26,6 +26,9 @@ export interface ParamDescription {
   path: string;
   group: string;
   label: string;
+  /** Its Faust address (`/Patch/filter/cutoff`, an effect's in the effect's own) — a host that knows the patch's JSON
+   *  finds it there. */
+  address: string;
   /** Faust's widget: hslider, vslider, nentry, button, checkbox. */
   type: string;
   min: number;
@@ -45,6 +48,8 @@ export interface ParamDescription {
 export interface BargraphDescription {
   path: string;
   label: string;
+  /** Its Faust address, as a param's. */
+  address: string;
   min: number;
   max: number;
 }
