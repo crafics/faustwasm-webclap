@@ -3,49 +3,113 @@
   Copyright (c) 2026 Mani Weber
   SPDX-License-Identifier: MIT
 
-  faust-webclap in a browser: a patch compiled by faustwasm, made a WebCLAP plugin, played and offered as a download —
-  all on this page, no server-side step. Part of the examples' site: `npm run example` (scripts/build-site.mjs lays
-  it out — this page at its root, the library in lib/, faustwasm in faustwasm/).
+  faust-webclap, shown by doing it: the patch in the editor is compiled by faustwasm and made a WebCLAP plugin on this
+  page — no server-side step. The examples' site's front page: `npm run example` (scripts/build-site.mjs lays the site
+  out — this page at its root, the library in lib/, faustwasm in faustwasm/, the examples built in plugins/).
 -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>faust-webclap in the browser</title>
-    <style>
-      :root { color-scheme: light dark; }
-      body { font: 15px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
-      textarea { width: 100%; height: 19rem; font: 13px/1.45 ui-monospace, Consolas, monospace; box-sizing: border-box; }
-      button, a.button { font: inherit; padding: 0.4rem 0.9rem; margin: 0.6rem 0.6rem 0.6rem 0; }
-      pre { font: 13px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
-    </style>
+    <title>faust-webclap — a Faust patch as a WebCLAP plugin</title>
+    <meta name="description" content="Write a Faust patch, get a WebCLAP plugin: one .wasm that speaks CLAP. Built in your browser." />
+    <link rel="stylesheet" href="site.css" />
   </head>
   <body>
-    <h1>faust-webclap in the browser</h1>
-    <p>
-      The patch below is compiled by faustwasm and made a WebCLAP plugin on this page — nothing leaves your browser.
-      A plugin with a page of its own: <a href="host/?plugin=../plugins/keys.wclap/">the example, played here</a>.
-    </p>
-    <textarea id="source" spellcheck="false">declare options "[nvoices:4]";
-import("stdfaust.lib");
+    <header>
+      <strong>faust-webclap</strong>
+      <span>Faust in, WebCLAP out</span>
+    </header>
 
-freq = hslider("freq", 440, 20, 8000, 0.01);
-gain = hslider("gain", 0.5, 0, 1, 0.01);
-gate = button("gate");
-bright = hslider("bright[unit:Hz]", 2400, 200, 9000, 1);
+    <main>
+      <div class="opening">
+        <h1>Write a Faust patch.<br />Get a WebCLAP plugin.</h1>
+        <p>
+          One <code>.wasm</code> that speaks CLAP and sounds exactly as the patch does in faustwasm. Try it: the patch below
+          is compiled and made a plugin right here, in your browser.
+        </p>
+      </div>
 
-process = os.sawtooth(freq) : fi.lowpass(2, bright) : *(en.adsr(0.005, 0.1, 0.6, 0.15, gate) * gain) <: _, _;
+      <div class="bench">
+        <section aria-labelledby="patch-title">
+          <h2 id="patch-title">The patch <small id="patch-name"></small></h2>
+          <textarea id="source" spellcheck="false" aria-label="The Faust patch"></textarea>
+          <div class="row">
+            <button id="build" disabled>Build the plugin</button>
+            <span id="said" role="status">Loading the Faust compiler …</span>
+          </div>
+        </section>
+        <section aria-labelledby="plugin-title">
+          <h2 id="plugin-title">The plugin <small id="plugin-name">not built yet</small></h2>
+          <canvas id="wave" width="900" height="192" aria-label="The first two seconds of the plugin's sound"></canvas>
+          <dl class="facts" id="facts"></dl>
+          <ul class="controls" id="controls" aria-label="The plugin's controls"></ul>
+          <div class="spring"></div>
+          <div class="row">
+            <button id="play" disabled>Play two seconds</button>
+            <a id="download" class="button plain" hidden>Download</a>
+          </div>
+        </section>
+      </div>
 
-time = hslider("time[unit:s]", 0.3, 0.01, 1, 0.01);
-echo = hslider("echo", 0.3, 0, 0.9, 0.01);
-effect = par(i, 2, _ <: _, de.fdelay(96000, ma.SR * time) * echo :> _);
-</textarea>
-    <div>
-      <button id="build" disabled>Build the plugin</button>
-      <button id="play" disabled>Play it</button>
-      <a id="download" class="button" hidden>Download</a>
-    </div>
-    <pre id="status">Loading the Faust compiler …</pre>
+      <section aria-labelledby="examples-title">
+        <h2 id="examples-title">Patches to start from</h2>
+        <p>Load one into the editor above, or open it as it comes out: a plugin with a page of its own, played on this site.</p>
+        <ul class="examples" id="examples"></ul>
+      </section>
+
+      <section aria-labelledby="how-title">
+        <h2 id="how-title">Three modules, made one</h2>
+        <div class="merge" aria-label="The adapter, the patch and its effect are merged into one module">
+          <div><b>The adapter</b><span id="size-adapter">speaks CLAP</span></div>
+          <div><b>The patch</b><span>compiled by Faust — an instrument's voice</span></div>
+          <div><b>Its effect</b><span>over all voices, or a plain wire</span></div>
+          <div class="into" aria-hidden="true">›</div>
+          <div class="one"><b>module.wasm</b><span id="size-module">one module, no imports</span></div>
+        </div>
+        <div class="two">
+          <p>
+            Faust compiles a patch to a small WebAssembly module that cannot run alone: it has no memory of its own and
+            asks for its maths from outside. In a browser, faustwasm's JavaScript gives it both and calls it block by
+            block.
+          </p>
+          <p>
+            Here an adapter takes that place. It is a complete CLAP plugin without a sound of its own — it brings the
+            memory and the maths, plays the voices, and tells a host about controls, ports and state. A small linker
+            merges it with the patch's modules. The Faust code is not touched, which is why it sounds the same to the
+            sample.
+          </p>
+        </div>
+      </section>
+
+      <section aria-labelledby="use-title">
+        <h2 id="use-title">On your machine</h2>
+        <div class="two">
+          <div>
+            <h3>From a patch to a plugin</h3>
+            <p>The command writes the plugin as a folder and as the archive a web host takes.</p>
+            <pre><code>faust-webclap keys.dsp
+faust-webclap keys.dsp --ui my-page/</code></pre>
+            <p>
+              What the patch declares of itself — its name, author, version, its voices — is the plugin's. Groups become the
+              host's param groups, a menu's values keep their names.
+            </p>
+          </div>
+          <div>
+            <h3>A page of your own</h3>
+            <p>Any web page can be the plugin's interface. It reaches the plugin through one small module.</p>
+            <pre><code>import { connect } from './faust-webclap-ui.js';
+
+const plugin = await connect();
+plugin.onState((state) => draw(state));
+plugin.set('filter/bright', 1200);</code></pre>
+            <p>Sliders, a canvas, WebGL, a framework — the plugin does not mind.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>faust-webclap is built on <a href="https://faust.grame.fr">Faust</a> and faustwasm, and speaks <a href="https://cleveraudio.org">CLAP</a>.</footer>
 
     <script type="module">
       import * as faustwasm from './faustwasm/dist/esm/index.js';
@@ -53,65 +117,145 @@ effect = par(i, 2, _ <: _, de.fdelay(96000, ma.SR * time) * echo :> _);
 
       const SR = 48000;
       const BLOCK = 128;
-      const NAME = 'Browser Keys';
       const $ = (id) => document.getElementById(id);
-      const say = (text) => ($('status').textContent = text);
+      const el = (tag, props = {}, ...children) => {
+        const node = Object.assign(document.createElement(tag), props);
+        node.append(...children);
+        return node;
+      };
+      const kb = (bytes) => `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} kB`;
+      const say = (text, fail = false) => {
+        $('said').textContent = text;
+        $('said').classList.toggle('fail', fail);
+      };
 
+      // ---- the examples: listed at once, their patches loaded when asked for
+      const examples = await (await fetch('examples.json')).json();
+      let loaded = '';
+      async function load(example) {
+        $('source').value = await (await fetch(`examples/${example.file}`)).text();
+        loaded = example.file;
+        $('patch-name').textContent = example.file;
+      }
+      for (const example of examples) {
+        const edit = el('button', { textContent: 'Load into the editor' });
+        edit.onclick = async () => {
+          await load(example);
+          $('patch-title').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+          build();
+        };
+        $('examples').append(
+          el(
+            'li',
+            {},
+            el('div', {}, el('h3', { textContent: example.name }), el('span', { className: 'kind', textContent: example.kind })),
+            el('p', { textContent: example.description }),
+            el(
+              'div',
+              { className: 'acts' },
+              edit,
+              el('a', { className: 'button plain', href: `host/?plugin=../plugins/${encodeURIComponent(example.bundle)}/`, textContent: 'Open with its page' }),
+              el('a', { className: 'button plain', href: `plugins/${encodeURIComponent(example.bundle)}.tar.gz`, download: '', textContent: 'Download' }),
+            ),
+          ),
+        );
+      }
+      await load(examples.find((e) => e.slug === 'keys') ?? examples[0]);
+      $('source').oninput = () => ($('patch-name').textContent = loaded ? `${loaded}, changed` : '');
+
+      // ---- the compiler and the adapter
       const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile(new URL('faustwasm/libfaust-wasm/libfaust-wasm.js', document.baseURI).href)));
       const adapter = new Uint8Array(await (await fetch(new URL('lib/faust-webclap.wasm', document.baseURI))).arrayBuffer());
+      $('size-adapter').textContent = `speaks CLAP — ${kb(adapter.length)}`;
       /** What the plugin last built plays in two seconds, a channel each. */
       let preview = null;
 
-      /** Two seconds of the plugin: an instrument plays a note for one of them, an effect is given a click each quarter. */
+      /** Two seconds of the plugin: an instrument plays a note for one of them, an effect is given a tone. */
       async function render(module) {
         const host = await ClapHost.load(module);
         host.activate(SR, BLOCK);
+        host.play(true);
         const blocks = Math.ceil((2 * SR) / BLOCK);
         const out = Array.from({ length: Math.max(host.audioOut, 1) }, () => new Float32Array(blocks * BLOCK));
+        const sings = host.notes && host.audioIn === 0;
         for (let b = 0; b < blocks; b++) {
-          const events = !host.notes ? [] : b === 0 ? [{ time: 0, type: 'on', key: 60, velocity: 0.8 }] : b === Math.floor(blocks / 2) ? [{ time: 0, type: 'off', key: 60 }] : [];
-          const inputs = Array.from({ length: host.audioIn }, () => Float32Array.from({ length: BLOCK }, (_, i) => ((b * BLOCK + i) % (SR / 2) < 64 ? 0.8 : 0)));
+          const events = !sings ? [] : b === 0 ? [{ time: 0, type: 'on', key: 57, velocity: 0.8 }] : b === Math.floor(blocks / 2) ? [{ time: 0, type: 'off', key: 57 }] : [];
+          const inputs = Array.from({ length: host.audioIn }, () => Float32Array.from({ length: BLOCK }, (_, i) => Math.sin(((b * BLOCK + i) * 2 * Math.PI * 220) / SR) * 0.5));
           host.process(events, inputs).forEach((ch, c) => out[c].set(ch, b * BLOCK));
         }
         return { host, out };
+      }
+
+      /** The sound as a picture: each column the least and the most of its samples. */
+      function draw(channel) {
+        const canvas = $('wave');
+        const g = canvas.getContext('2d');
+        const { width, height } = canvas;
+        g.clearRect(0, 0, width, height);
+        // (the colour of sound, as the theme has it now: the canvas's own colour is that token, resolved)
+        g.fillStyle = getComputedStyle(canvas).color;
+        const per = channel.length / width;
+        for (let x = 0; x < width; x++) {
+          let lo = 0;
+          let hi = 0;
+          for (let i = Math.floor(x * per); i < (x + 1) * per; i++) {
+            if (channel[i] < lo) lo = channel[i];
+            if (channel[i] > hi) hi = channel[i];
+          }
+          const top = (0.5 - Math.min(1, hi) * 0.5) * height;
+          g.fillRect(x, top, 1, Math.max(1, (Math.min(1, hi) - Math.max(-1, lo)) * 0.5 * height));
+        }
       }
 
       async function build() {
         $('build').disabled = true;
         say('Building …');
         try {
-          const built = await compilePlugin(faustwasm, compiler, adapter, $('source').value, { id: 'com.example.browser-keys', name: NAME, vendor: 'faust-webclap', version: '1.0.0' });
+          const built = await compilePlugin(faustwasm, compiler, adapter, $('source').value, {}, { name: loaded.replace(/[.]dsp$/, '') || 'patch' });
           const { host, out } = await render(built.module);
           preview = out;
-          const peak = out.reduce((m, ch) => ch.reduce((n, v) => Math.max(n, Math.abs(v)), m), 0);
+          draw(out[0]);
+          const { info, description } = built;
+          const kind = built.voices ? `an instrument of ${built.voices} voices` : host.audioIn ? `an effect, ${host.audioIn} in and ${host.audioOut} out` : 'an instrument';
+          $('plugin-name').textContent = `${info.name} ${info.version}`;
+          const facts = [
+            ['It is', kind],
+            ['By', info.vendor],
+            ['Its id', info.id],
+            ['Rings on for', built.tail < 0 ? 'as long as it is played' : `${built.tail.toFixed(2)} s`],
+            ['module.wasm', kb(built.module.length)],
+          ];
+          $('facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
+          const unit = (p) => (p.unit ? ` ${p.unit}` : '');
+          $('controls').replaceChildren(
+            ...description.params.map((p) => el('li', {}, el('span', { textContent: p.path }), el('span', { textContent: p.values.length ? p.values.map((v) => v.label).join(', ') : `${p.min} to ${p.max}${unit(p)}` }))),
+            ...description.bargraphs.map((b) => el('li', {}, el('span', { textContent: b.path }), el('span', { textContent: 'tells a value' }))),
+          );
+          $('size-module').textContent = `one module, no imports — ${kb(built.module.length)}`;
           // the package, as a web host takes it: <Name>.wclap.tar.gz
-          const folder = packageFolder(NAME);
-          const archive = tar(folder, pluginPackage(built.module, `${NAME}\n`));
+          const folder = packageFolder(info.name);
+          const archive = tar(folder, pluginPackage(built.module, `${info.name}\n`));
           const gz = await new Response(new Blob([archive]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
           const link = $('download');
+          if (link.href) URL.revokeObjectURL(link.href);
           link.href = URL.createObjectURL(gz);
           link.download = `${folder}.tar.gz`;
           link.textContent = `Download ${folder}.tar.gz`;
           link.hidden = false;
           $('play').disabled = false;
-          say(
-            [
-              `Built: ${built.voices ? `an instrument of ${built.voices} voices` : host.audioIn ? 'an effect' : 'an instrument'} — ${host.descriptor.features.join(', ')}`,
-              `module.wasm ${built.module.length} bytes, the package ${gz.size} bytes`,
-              `params: ${host.params.map((p) => `${p.name} (${p.min}..${p.max})`).join(', ') || 'none'}`,
-              `tail: ${built.tail < 0 ? 'endless' : built.tail.toFixed(2) + ' s'}`,
-              `two seconds played here: peak ${peak.toFixed(3)}`,
-            ].join('\n'),
-          );
+          say(`Built: ${info.name}, ${kind}.`);
         } catch (e) {
-          say(`It did not build:\n${e?.message ?? e}`);
+          say(`It did not build.\n${String(e?.message ?? e).trim()}`, true);
         }
         $('build').disabled = false;
       }
 
       $('build').onclick = build;
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => preview && draw(preview[0]));
+      let playing = null;
       $('play').onclick = () => {
-        const ctx = new AudioContext();
+        playing?.close();
+        const ctx = (playing = new AudioContext());
         const buffer = ctx.createBuffer(preview.length, preview[0].length, SR);
         preview.forEach((ch, c) => buffer.copyToChannel(ch, c));
         const node = new AudioBufferSourceNode(ctx, { buffer });
