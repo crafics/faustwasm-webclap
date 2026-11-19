@@ -244,6 +244,7 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
     name: info.name,
     vendor: info.vendor,
     version: info.version,
+    instrument: info.voices !== undefined || faust.inputs === 0,
     ...(info.voices !== undefined ? { voices: info.voices } : {}),
     params: params.map(({ it }, i) => ({
       id: ids[i],

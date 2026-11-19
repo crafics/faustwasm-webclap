@@ -1,0 +1,24 @@
+/*
+ * Copyright (c) 2026 Mani Weber
+ * SPDX-License-Identifier: MIT
+ *
+ * How the page for any patch looks (examples/ui/index.html) where no host's own look lies over it (themes/): its
+ * colours, its type, its corners. A look of your own is this file with other values — in a folder given after
+ * examples/ui: `--ui examples/ui --ui my-look/`.
+ * The page marks what the plugin is, html[data-kind='instrument'] or html[data-kind='effect'], should a look care.
+ */
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#eef1f4, #10161d);
+  --panel: light-dark(#ffffff, #18212b);
+  --ink: light-dark(#16202b, #e4eaf0);
+  --quiet: light-dark(#566473, #93a1b0);
+  --line: light-dark(#c5cdd6, #2c3947);
+  /* what you can move, and what the patch shows of itself (its bargraphs) */
+  --accent: light-dark(#1f5fd1, #7aabff);
+  --meter: light-dark(#b97f00, #f2b93b);
+  --font: system-ui, sans-serif;
+  --weight: 400;
+  --strong: 600;
+  --radius: 8px;
+}

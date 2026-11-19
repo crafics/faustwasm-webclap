@@ -9,5 +9,5 @@ export { measureTail } from './tail.js';
 export { ClapHost, type ClapEvent, type ClapOut, type ClapParam } from './host.js';
 export { MAX_SOUNDFILE_PARTS, type PluginSample } from './samples.js';
 export { configure, soundfilesOf, pluginModule, pluginDescription, paramId, withTail, MAX_PARAMS, MAX_BARGRAPHS, type FaustJson, type FaustPart, type PluginInfo } from './plugin.js';
-export { PluginUi, askMessage, connect, gestureMessage, readState, valueMessage, type BargraphDescription, type ParamDescription, type ParamRef, type PluginDescription, type PluginState } from './ui.js';
+export { PluginUi, askMessage, connect, gestureMessage, hostMessage, readHost, readState, valueMessage, type BargraphDescription, type ParamDescription, type ParamRef, type PluginDescription, type PluginState } from './ui.js';
 export { compilePlugin, declaredOf, faustParts, voicesOf, type Compiler, type Declared, type Faustwasm, type Sounds } from './compile.js';

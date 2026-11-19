@@ -8,7 +8,7 @@
  *
  *   index.html      the front page: a patch made a plugin on the page (examples/browser)
  *   host/           a plugin and its page without a DAW (examples/host)
- *   ui/             the page for any patch (examples/ui) — the front page puts it into what it builds
+ *   ui/             the page for any patch, with its looks (examples/ui) — the front page puts it into what it builds
  *   examples/       the example patches, and examples.json — what the front page lists
  *   plugins/        each example built with the example page (examples/ui)
  *   lib/            this package, built (dist/)

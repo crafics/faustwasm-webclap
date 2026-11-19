@@ -94,6 +94,8 @@ function utf8Decode(b: Uint8Array): string {
 export class ClapHost {
   /** Where this host says the plugin's bundle is (clap_entry.init) — the plugin's page is a `file:` URI under it. */
   static readonly BUNDLE = '/plugin.wclap';
+  /** The name this host gives itself (clap_host.name) — a plugin's page may look by it; set before a plugin is loaded. */
+  static NAME = 'faust-webclap host';
   readonly descriptor: { id: string; name: string; vendor: string; version: string; features: string[] };
   readonly params: ClapParam[] = [];
   readonly audioIn: number;
@@ -172,6 +174,7 @@ export class ClapHost {
     this.host = x.malloc(48);
     new Uint8Array(x.memory.buffer, this.host, 48).fill(0);
     this.view().setUint32(this.host + 32, this.base + 5, true);
+    this.view().setUint32(this.host + 16, this.text(ClapHost.NAME), true);
     this.hostWebview = x.malloc(4);
     this.view().setUint32(this.hostWebview, this.base + 6, true);
     // clap_host_params: rescan, clear (never called here), request_flush

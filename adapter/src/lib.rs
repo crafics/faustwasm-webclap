@@ -1748,6 +1748,26 @@ unsafe fn bargraph(k: usize) -> f64 {
     let index = cfg_u32(at + 4) as i32;
     if cfg_u32(at) == 1 { effect_get(EFFECT, index) } else { voice_get(VOICES[0].dsp, index) }
 }
+/** What the page is told when it asks where it is (a message of kind 2): 0 kind u8 (2), then the host's own name
+ *  (clap_host.name, UTF-8, at most 127 bytes) — a page may look at home in the host it is shown in. */
+unsafe fn tell_host() -> bool {
+    if HOST.is_null() {
+        return false;
+    }
+    let view = ((*HOST).get_extension)(HOST, b"clap.webview/3\0".as_ptr().cast()) as *const clap_host_webview;
+    if view.is_null() {
+        return false;
+    }
+    let mut told = [0u8; 128];
+    told[0] = 2;
+    let mut n = 1;
+    let name = (*HOST).name as *const u8;
+    while !name.is_null() && n < told.len() && *name.add(n - 1) != 0 {
+        told[n] = *name.add(n - 1);
+        n += 1;
+    }
+    ((*view).send)(HOST, told.as_ptr().cast(), n as u32)
+}
 unsafe fn tell_page() -> bool {
     if HOST.is_null() {
         return false;
@@ -1781,7 +1801,8 @@ unsafe fn tell_page() -> bool {
     ((*view).send)(HOST, t.as_ptr().cast(), (TOLD_HEAD + n * 12 + m * 8) as u32)
 }
 
-/** A message from the page, one of fixed layout (little endian): [kind u8] — 0: how things stand (answered at once, by
+/** A message from the page, one of fixed layout (little endian): [kind u8] — 2: which host this is (tell_host), 0: how
+ *  things stand (answered at once, by
  *  the host's clap.webview send: tell_page) — or [kind u8][param id u32] and, for a value, [value f64]: kind 5 the
  *  value, 7 a gesture begins, 8 it ends (CLAP's own event numbers). Queued — applied on the audio side at the next
  *  process or flush, where the host hears of it too. */
@@ -1789,6 +1810,9 @@ unsafe extern "C" fn webview_receive(_p: *const clap_plugin, buffer: *const c_vo
     let b = buffer as *const u8;
     if !b.is_null() && size >= 1 && *b == 0 {
         return tell_page();
+    }
+    if !b.is_null() && size >= 1 && *b == 2 {
+        return tell_host();
     }
     if b.is_null() || size < 5 || PENDING_N >= MAX_PENDING {
         return false;

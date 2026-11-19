@@ -7,6 +7,10 @@
   It is also the pattern for a page of your own — all it knows of the plugin comes through `connect()`:
 
     faust-webclap patch.dsp --ui examples/ui
+
+  How it looks is theme.css beside it: the colours, the type, the corners. Over it lies the look of the host the plugin
+  is shown in, when themes/ has one for it — the plugin tells the page the host's own name. A look of your own: a
+  theme.css in a folder given after this one (`--ui examples/ui --ui my-look/`), or one more file in themes/.
 -->
 <html lang="en">
   <head>
@@ -14,36 +18,29 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Plugin</title>
     <style>
-      :root {
-        color-scheme: light dark;
-        --ground: light-dark(#eef1f4, #10161d);
-        --panel: light-dark(#ffffff, #18212b);
-        --ink: light-dark(#16202b, #e4eaf0);
-        --quiet: light-dark(#566473, #93a1b0);
-        --line: light-dark(#c5cdd6, #2c3947);
-        --accent: light-dark(#1f5fd1, #7aabff);
-      }
       * { box-sizing: border-box; }
-      body { margin: 0; padding: 14px 16px; font: 13px/1.4 system-ui, sans-serif; background: var(--ground); color: var(--ink); }
+      [hidden] { display: none !important; }
+      body { margin: 0; padding: 14px 16px; font: var(--weight) 13px/1.4 var(--font); background: var(--ground); color: var(--ink); }
       header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
-      h1 { font-size: 15px; margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      h1 { font-size: 15px; font-weight: var(--strong); margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #transport { color: var(--quiet); font-variant-numeric: tabular-nums; white-space: nowrap; }
       #transport.playing { color: var(--accent); }
-      .rows { display: grid; grid-template-columns: minmax(70px, max-content) 1fr minmax(64px, max-content); gap: 7px 12px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+      .rows { display: grid; grid-template-columns: minmax(70px, max-content) 1fr minmax(64px, max-content); gap: 7px 12px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
       .rows + .rows { margin-top: 10px; }
       label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       output { color: var(--quiet); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
       input[type='range'] { width: 100%; accent-color: var(--accent); margin: 0; }
-      h2 { grid-column: 1 / -1; margin: 8px 0 0; font-size: 13px; font-weight: 600; color: var(--quiet); }
+      h2 { grid-column: 1 / -1; margin: 8px 0 0; font-size: 13px; font-weight: var(--strong); color: var(--quiet); }
       h2:first-child { margin-top: 0; }
-      select { font: inherit; justify-self: start; }
+      select { font: inherit; justify-self: start; color: var(--ink); background: var(--ground); border: 1px solid var(--line); border-radius: calc(var(--radius) / 2); padding: 2px 6px; }
       input[type='checkbox'] { accent-color: var(--accent); justify-self: start; margin: 0; }
-      button { font: inherit; justify-self: start; padding: 3px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--ground); color: var(--ink); }
+      button { font: inherit; justify-self: start; padding: 3px 14px; border-radius: calc(var(--radius) / 2); border: 1px solid var(--line); background: var(--ground); color: var(--ink); }
       button:active { background: var(--accent); color: var(--panel); }
-      .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
-      .bar > i { display: block; height: 100%; width: 0; background: var(--accent); }
+      .bar { height: 8px; border-radius: calc(var(--radius) / 2); background: var(--line); overflow: hidden; }
+      .bar > i { display: block; height: 100%; width: 0; background: var(--meter); }
       #none { color: var(--quiet); }
     </style>
+    <link rel="stylesheet" href="theme.css" />
   </head>
   <body>
     <header>
@@ -59,6 +56,17 @@
       const plugin = await connect();
       const { description } = plugin;
       document.title = description.name;
+      // (a look may tell an instrument from an effect: html[data-kind])
+      document.documentElement.dataset.kind = description.instrument ? 'instrument' : 'effect';
+      // the look of the host this page is shown in, when there is one for it: themes/<look>.css over theme.css
+      const looks = [
+        [/opendaw/i, 'opendaw'],
+        [/bitwig/i, 'bitwig'],
+        [/ableton/i, 'ableton'],
+      ];
+      const look = looks.find(([name]) => name.test(plugin.host))?.[1];
+      if (look) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `themes/${look}.css` }));
+      document.documentElement.dataset.look = look ?? '';
       document.getElementById('name').textContent = description.name;
 
       const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);

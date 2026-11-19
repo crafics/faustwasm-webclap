@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { faustParts } from '../src/compile.js';
 import { ClapHost } from '../src/host.js';
 import { pluginDescription, pluginModule, type PluginInfo } from '../src/plugin.js';
-import { askMessage, gestureMessage, readState, valueMessage, type PluginDescription } from '../src/ui.js';
+import { askMessage, gestureMessage, hostMessage, readHost, readState, valueMessage, type PluginDescription } from '../src/ui.js';
 
 const SOURCE = `declare options "[nvoices:2]";
 import("stdfaust.lib");
@@ -54,7 +54,7 @@ const ask = () => {
 
 describe("a plugin's page", () => {
   it('plugin.json names what the plugin has: its controls with the ids the host knows, its bargraphs', () => {
-    expect(description).toMatchObject({ id: 'com.example.ui', name: 'Ui', vendor: 'Example', version: '1.0.0', voices: 2 });
+    expect(description).toMatchObject({ id: 'com.example.ui', name: 'Ui', vendor: 'Example', version: '1.0.0', instrument: true, voices: 2 });
     expect(description.params.map((p) => [p.path, p.group, p.label, p.type, p.min, p.max, p.init, p.step, p.unit, p.scale, p.style])).toEqual([
       ['filter/cut', 'filter', 'cut', 'hslider', 200, 9000, 2400, 1, 'Hz', 'log', ''],
       ['hard', '', 'hard', 'checkbox', 0, 1, 0, 1, '', 'linear', ''],
@@ -76,6 +76,13 @@ describe("a plugin's page", () => {
       ['level', 'level', 0, 1],
       ['lfo', 'lfo', -1, 1],
     ]);
+  });
+
+  it('is told which host it is in — by the name the host gives itself, to look at home there', () => {
+    expect(host.fromPage(hostMessage())).toBe(true);
+    expect(readHost(host.toPage.at(-1)!)).toBe(ClapHost.NAME);
+    expect(readHost(askMessage())).toBeNull();
+    expect(readState(host.toPage.at(-1)!)).toBeNull();
   });
 
   it('is told how things stand: the transport, every value by its id, every bargraph in its order', () => {

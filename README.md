@@ -97,7 +97,10 @@ plugin.end('filter/cutoff'); // … and lets go: the host records automation bet
 ```
 
 `examples/ui` is such a page for any patch — every control by its groups, menus, bargraphs, the transport — and the
-pattern for one of your own. `examples/host` shows a plugin with its page without a DAW:
+pattern for one of your own. How it looks is one file beside it, `theme.css`. The plugin tells its page the host's own name
+(`plugin.host`), so the page can look at home where it is shown: `themes/` holds a look for openDAW (its own colours)
+and first approximations for Bitwig and Ableton Live. A look of your own is one more file there, or a `theme.css` in a
+folder given after — `--ui examples/ui --ui my-look/`. `examples/host` shows a plugin with its page without a DAW:
 
 ```
 npm run build

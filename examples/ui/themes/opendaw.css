@@ -1,0 +1,45 @@
+/*
+ * Copyright (c) 2026 Mani Weber
+ * SPDX-License-Identifier: MIT
+ *
+ * The page in the colours of openDAW — taken when the host names itself so (index.html, the looks).
+ *
+ * The values are openDAW's "classic" scheme as its source has them (its neutrals at hue 197, its device colours): an
+ * instrument is green there, an audio effect blue. Its typeface is Rubik, light; a bundle does not carry it, so the system's stands in
+ * where it is not installed.
+ */
+:root {
+  color-scheme: dark;
+  --ground: hsl(197 14% 12%);
+  --panel: hsl(197 13% 16%);
+  --ink: hsl(197 31% 91%);
+  --quiet: hsl(197 10% 60%);
+  --line: hsl(197 10% 30%);
+  --accent: hsl(189 100% 65%);
+  --meter: hsl(31 100% 73%);
+  --font: Rubik, 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --weight: 300;
+  --strong: 400;
+  --radius: 4px;
+}
+:root[data-kind='instrument'] {
+  --accent: hsl(150 77% 69%);
+}
+
+/* openDAW's devices are flat: no outline around the rows, a hairline under the name */
+body {
+  font-variant-numeric: tabular-nums;
+}
+header {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+h1 {
+  color: var(--accent);
+}
+.rows {
+  border-color: transparent;
+}
+#transport.playing {
+  color: var(--ink);
+}

@@ -172,6 +172,8 @@ plugin.set('filter/bright', 1200);</code></pre>
       const bytesOf = async (path) => new Uint8Array(await (await fetch(new URL(path, document.baseURI))).arrayBuffer());
       const pageFiles = [
         ['index.html', await bytesOf('ui/index.html')],
+        ['theme.css', await bytesOf('ui/theme.css')],
+        ...(await Promise.all(['opendaw', 'bitwig', 'ableton'].map(async (look) => [`themes/${look}.css`, await bytesOf(`ui/themes/${look}.css`)]))),
         ['faust-webclap-ui.js', await bytesOf('lib/ui.js')],
       ];
       /** What the plugin last built plays in two seconds, a channel each. */
@@ -231,7 +233,7 @@ plugin.set('filter/bright', 1200);</code></pre>
             ['Its id', info.id],
             ['Rings on for', built.tail < 0 ? 'as long as it is played' : `${built.tail.toFixed(2)} s`],
             ['module.wasm', kb(built.module.length)],
-            ['Its page', 'every control, as sliders and menus'],
+            ['Its page', 'every control, in the look of the host it is shown in'],
           ];
           $('facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
           const unit = (p) => (p.unit ? ` ${p.unit}` : '');

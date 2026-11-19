@@ -277,6 +277,7 @@ describe('from a source to its plugin in one step', () => {
     expect(worst).toBe(0);
     const effect = await compilePlugin(fw, compiler, adapter, EFFECT, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0' });
     expect(effect.voices).toBeUndefined();
+    expect([built.description.instrument, effect.description.instrument]).toEqual([true, false]);
     // what the patch declares of itself, where nothing else is said: its name, its author as the vendor, its version
     const DECLARED = `declare name "Warm Pad";
 declare author "Ada";

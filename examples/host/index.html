@@ -46,6 +46,9 @@
       const bundle = new URL(new URLSearchParams(location.search).get('plugin') ?? '', location.href);
       if (!bundle.pathname.endsWith('/')) bundle.pathname += '/';
 
+      // (?as=Bitwig Studio: this host under another's name — to see the look a page takes there)
+      const as = new URLSearchParams(location.search).get('as');
+      if (as) ClapHost.NAME = as;
       const ctx = new AudioContext({ sampleRate: 48000 });
       const host = await ClapHost.load(new Uint8Array(await (await fetch(new URL('module.wasm', bundle))).arrayBuffer()));
       host.activate(ctx.sampleRate, BLOCK);

@@ -10,6 +10,7 @@
  *
  *   import { connect } from './faust-webclap-ui.js';
  *   const plugin = await connect();
+ *   plugin.host;                           // the host's own name: a page may look at home in it
  *   plugin.onState((state) => …);          // every picture: the params' values, the bargraphs, the transport
  *   plugin.begin('filter/cutoff'); plugin.set('filter/cutoff', 1200); plugin.end('filter/cutoff');   // a hand on a control
  *
@@ -53,6 +54,8 @@ export interface PluginDescription {
   name: string;
   vendor: string;
   version: string;
+  /** An instrument (it has voices, or takes no sound in) — else an effect. */
+  instrument: boolean;
   /** A polyphonic instrument's voices. */
   voices?: number;
   params: ParamDescription[];
@@ -95,6 +98,15 @@ export function gestureMessage(id: number, begin: boolean): Uint8Array<ArrayBuff
   d.setUint32(1, id, true);
   return b;
 }
+/** The message that asks which host the plugin is in. */
+export function hostMessage(): Uint8Array<ArrayBuffer> {
+  return new Uint8Array([2]);
+}
+/** The host's name read from the plugin's answer; null when the bytes are no such answer. */
+export function readHost(bytes: ArrayBuffer | ArrayBufferView): string | null {
+  const b = ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes);
+  return b.length >= 1 && b[0] === 2 ? new TextDecoder().decode(b.subarray(1)) : null;
+}
 /** The plugin's answer read; null when the bytes are no such answer. */
 export function readState(bytes: ArrayBuffer | ArrayBufferView): PluginState | null {
   const d = ArrayBuffer.isView(bytes) ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new DataView(bytes);
@@ -119,13 +131,23 @@ export type ParamRef = ParamDescription | number | string;
 
 /** The plugin, from its page. */
 export class PluginUi {
+  /** The host the plugin is in, by the name the host gives itself ("openDAW", "Bitwig Studio" …) — '' when it was not
+   *  told. A page may look at home by it. */
+  host = '';
   /** How things stood at the last answer; null before the first. */
   state: PluginState | null = null;
+  private toldHost: (() => void) | null = null;
   private readonly listeners = new Set<(state: PluginState) => void>();
   private frame = 0;
   private readonly onMessage = (e: MessageEvent) => {
     const data = e.data as unknown;
     if (!(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data)) return;
+    const host = readHost(data);
+    if (host !== null) {
+      this.host = host;
+      this.toldHost?.();
+      return;
+    }
     const state = readState(data);
     if (!state) return;
     this.state = state;
@@ -144,6 +166,19 @@ export class PluginUi {
     ask();
   }
 
+  /** The host's name asked for and awaited — a moment at most (a plugin that does not tell leaves it ''). */
+  whichHost(wait = 300): Promise<string> {
+    return new Promise((done) => {
+      const end = () => {
+        clearTimeout(timer);
+        this.toldHost = null;
+        done(this.host);
+      };
+      const timer = setTimeout(end, wait);
+      this.toldHost = end;
+      this.post(hostMessage());
+    });
+  }
   /** The param's description. */
   param(ref: ParamRef): ParamDescription {
     const found = typeof ref === 'object' ? ref : this.description.params.find((p) => (typeof ref === 'number' ? p.id === ref : p.path === ref || p.label === ref));
@@ -180,8 +215,11 @@ export class PluginUi {
   }
 }
 
-/** The plugin this page belongs to: its description read (`plugin.json` beside the page), the talk with it begun. */
+/** The plugin this page belongs to: its description read (`plugin.json` beside the page), the talk with it begun, the
+ *  host it is in asked for. */
 export async function connect(): Promise<PluginUi> {
   const description = (await (await fetch(new URL('plugin.json', document.baseURI))).json()) as PluginDescription;
-  return new PluginUi(description, (message) => window.parent.postMessage(message.buffer, '*'));
+  const plugin = new PluginUi(description, (message) => window.parent.postMessage(message.buffer, '*'));
+  await plugin.whichHost();
+  return plugin;
 }

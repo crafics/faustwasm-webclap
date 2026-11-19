@@ -20,7 +20,8 @@ import { compilePlugin } from './compile.js';
 const USAGE = `faust-webclap <patch.dsp> [options]
 
   --ui <dir>          the plugin's page: a folder with an index.html (examples/ui is one for any patch); the
-                      bundle gets plugin.json and faust-webclap-ui.js beside it
+                      bundle gets plugin.json and faust-webclap-ui.js beside it. Given again, a folder lies
+                      over the ones before it: --ui examples/ui --ui my-look/ (that page, another theme.css)
   --ui-size <WxH>     the page's size (default: 640x400)
   --name <name>       the plugin's name (default: the patch's \`declare name\`, else the file's)
   --id <id>           its CLAP id, a reverse domain name (default: faust.<name>)
@@ -42,7 +43,7 @@ const { values, positionals } = parseArgs({
     args: { type: 'string' },
     license: { type: 'string' },
     out: { type: 'string' },
-    ui: { type: 'string' },
+    ui: { type: 'string', multiple: true },
     'ui-size': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -64,20 +65,22 @@ const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustw
 const here = path.dirname(fileURLToPath(import.meta.url));
 const adapter = new Uint8Array(readFileSync(path.join(here, 'faust-webclap.wasm')));
 
-// the page: its folder's files, by their path in it
+// the page: its folders' files, by their path in them — a later folder's over an earlier one's
 const page = new Map<string, Uint8Array>();
 let size: { width: number; height: number } | undefined;
-if (values.ui) {
-  const root = path.resolve(values.ui);
-  const walk = (dir: string) => {
-    for (const f of readdirSync(dir)) {
-      const at = path.join(dir, f);
-      if (statSync(at).isDirectory()) walk(at);
-      else page.set(path.relative(root, at).split(path.sep).join('/'), new Uint8Array(readFileSync(at)));
-    }
-  };
-  walk(root);
-  if (!page.has('index.html')) throw new Error(`--ui ${values.ui}: no index.html in it`);
+if (values.ui?.length) {
+  for (const folder of values.ui) {
+    const root = path.resolve(folder);
+    const walk = (dir: string) => {
+      for (const f of readdirSync(dir)) {
+        const at = path.join(dir, f);
+        if (statSync(at).isDirectory()) walk(at);
+        else page.set(path.relative(root, at).split(path.sep).join('/'), new Uint8Array(readFileSync(at)));
+      }
+    };
+    walk(root);
+  }
+  if (!page.has('index.html')) throw new Error(`--ui ${values.ui.join(', ')}: no index.html in it`);
   const wh = /^(\d+)x(\d+)$/.exec(values['ui-size'] ?? '640x400');
   if (!wh) throw new Error(`--ui-size ${values['ui-size']}: as 640x400`);
   size = { width: Number(wh[1]), height: Number(wh[2]) };
