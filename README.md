@@ -122,7 +122,8 @@ npm run build
 npm run example    # http://localhost:8080/
 ```
 
-The page (`examples/browser`, one file, no bundler) compiles the patch in its text field, shows what the plugin is,
+The page (`examples/browser`, no bundler) compiles the patch in its text field, shows what the plugin is and — live,
+in a small host of its own — the page the plugin brings along, in the look of a host of your choice,
 plays two seconds of it and gives the package as a download; below it the example patches (`examples/*.dsp`: a synth,
 a plucked string, an echo, a tremolo with a bargraph, a gate on the host's clock), each to load, to open with its
 page, to download. Tried in Chrome. `npm run example` lays the examples

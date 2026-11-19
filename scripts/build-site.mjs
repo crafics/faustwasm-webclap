@@ -31,7 +31,7 @@ if (!existsSync(path.join(dist, 'index.js')) || !existsSync(path.join(dist, 'fau
 rmSync(site, { recursive: true, force: true });
 mkdirSync(path.join(site, 'lib'), { recursive: true });
 mkdirSync(path.join(site, 'examples'), { recursive: true });
-for (const f of ['index.html', 'site.css']) cpSync(path.join(examples, 'browser', f), path.join(site, f));
+for (const f of ['index.html', 'site.css', 'sw.js']) cpSync(path.join(examples, 'browser', f), path.join(site, f));
 cpSync(path.join(examples, 'host'), path.join(site, 'host'), { recursive: true });
 // (the page every plugin made on the front page brings along)
 cpSync(path.join(examples, 'ui'), path.join(site, 'ui'), { recursive: true });

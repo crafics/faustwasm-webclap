@@ -51,6 +51,22 @@
           </div>
           <p id="where" class="where"></p>
         </section>
+        <section class="live" aria-labelledby="page-title">
+          <h2 id="page-title">
+            Its page
+            <small>
+              <label for="as">as it looks in</label>
+              <select id="as">
+                <option value="">a host it does not know</option>
+                <option>openDAW</option>
+                <option>Bitwig Studio</option>
+                <option>Ableton Live</option>
+              </select>
+            </small>
+          </h2>
+          <iframe id="live" title="The plugin just built, with its page" hidden></iframe>
+          <p id="live-said" class="where">Build the plugin to see its page.</p>
+        </section>
       </div>
 
       <section aria-labelledby="examples-title">
@@ -222,6 +238,35 @@ plugin.set('filter/bright', 1200);</code></pre>
         }
       }
 
+      // ---- the plugin's page, live: the bundle just built lies in a cache under live/ (sw.js answers from it), and the
+      // small host of this site shows it — the very files of the download
+      const worker = 'serviceWorker' in navigator ? navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready) : Promise.reject(new Error('no service worker'));
+      worker.catch(() => {});
+      let builds = 0;
+      const types = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript', json: 'application/json', wasm: 'application/wasm' };
+      function frameLive() {
+        const as = $('as').value;
+        $('live').src = `host/?plugin=../live/&embed=1&build=${builds}${as ? `&as=${encodeURIComponent(as)}` : ''}`;
+        $('live').hidden = false;
+        $('live-said').textContent = 'Played here by a small host of this page: turn the sound on, move a control.';
+      }
+      async function showPage(files) {
+        try {
+          await worker;
+          await caches.delete('faust-webclap-live');
+          const cache = await caches.open('faust-webclap-live');
+          for (const [path, bytes] of files) {
+            const type = types[path.split('.').pop()] ?? 'text/plain; charset=utf-8';
+            await cache.put(new URL(`live/${path}`, document.baseURI).href, new Response(bytes, { headers: { 'Content-Type': type } }));
+          }
+          builds++;
+          frameLive();
+        } catch {
+          $('live-said').textContent = 'This browser cannot show the page here (it needs a service worker). The download carries it all the same.';
+        }
+      }
+      $('as').onchange = () => builds && frameLive();
+
       async function build() {
         $('build').disabled = true;
         say('Building …');
@@ -251,7 +296,9 @@ plugin.set('filter/bright', 1200);</code></pre>
           // the package, as a web host takes it: <Name>.wclap.tar.gz — the plugin, its page, what the page needs
           const folder = packageFolder(info.name);
           const page = new Map([...pageFiles, ['plugin.json', new TextEncoder().encode(JSON.stringify(description, null, 2))]]);
-          const archive = tar(folder, pluginPackage(built.module, `${info.name}\n`, page));
+          const files = pluginPackage(built.module, `${info.name}\n`, page);
+          const archive = tar(folder, files);
+          await showPage(files);
           const gz = await new Response(new Blob([archive]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
           const link = $('download');
           if (link.href) URL.revokeObjectURL(link.href);

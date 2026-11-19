@@ -48,6 +48,8 @@
 
       // (?as=Bitwig Studio: this host under another's name — to see the look a page takes there)
       const as = new URLSearchParams(location.search).get('as');
+      // (?embed: within the front page — the buttons and the plugin's page alone)
+      document.body.classList.toggle('embed', new URLSearchParams(location.search).has('embed'));
       if (as) ClapHost.NAME = as;
       const ctx = new AudioContext({ sampleRate: 48000 });
       const host = await ClapHost.load(new Uint8Array(await (await fetch(new URL('module.wasm', bundle))).arrayBuffer()));
@@ -106,7 +108,16 @@
       $('note').onpointerdown = () => key(true);
       $('note').onpointerup = $('note').onpointerleave = () => key(false);
 
+      let flushed = 0;
       const show = () => {
+        // (while no sound runs, what the page did reaches the plugin as the plugin asks: clap.params request_flush)
+        if (host.flushesAsked !== flushed) {
+          flushed = host.flushesAsked;
+          if (ctx.state !== 'running') {
+            host.flush();
+            told.push(...host.told());
+          }
+        }
         $('sound').textContent = ctx.state === 'running' ? 'Turn the sound off' : 'Turn the sound on';
         const last = told.splice(0).map((t) => (t.type === 'value' ? `value ${t.value.toFixed(3)}` : t.type) + ` of ${host.params.find((p) => p.id === t.id)?.name}`);
         if (last.length) $('status').dataset.told = last.at(-1);
