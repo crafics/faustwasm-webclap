@@ -533,6 +533,15 @@ static mut PENDING_N: usize = 0;
 static mut HAS_CLOCK: bool = false;
 static mut CLOCK_WAIT: f64 = 0.0;
 static mut CLOCK_STATE: bool = false;
+/** An instrument's "effect" module runs once over the block, after the voices: what changes its controls while the
+ *  voices play (an event, the transport's sync) waits here with its sample, and the effect is cut there — each change
+ *  on its sample, as a voice's. Unchanged, the effect plays as in one piece (Faust computes on, sample by sample). */
+const EFFECT_QUEUE: usize = 256;
+static mut EFFECT_CHANGES: [(usize, i32, f64); EFFECT_QUEUE] = [(0, 0, 0.0); EFFECT_QUEUE];
+static mut EFFECT_CHANGES_N: usize = 0;
+/** The voices are being played (the effect's changes wait), and the sample they have reached. */
+static mut IN_VOICES: bool = false;
+static mut VOICES_AT: usize = 0;
 
 static FEATURE_INSTRUMENT: &[u8] = b"instrument\0";
 static FEATURE_SYNTH: &[u8] = b"synthesizer\0";
@@ -610,6 +619,9 @@ unsafe fn apply(id: usize, value: f64) {
     VALUES[id] = value;
     if cfg_u32(at) == 0 {
         set_all(cfg_u32(at + 4), value);
+    } else if IN_VOICES && EFFECT_CHANGES_N < EFFECT_QUEUE {
+        EFFECT_CHANGES[EFFECT_CHANGES_N] = (VOICES_AT, cfg_u32(at + 4) as i32, value);
+        EFFECT_CHANGES_N += 1;
     } else {
         effect_set(EFFECT, cfg_u32(at + 4) as i32, value);
     }
@@ -1140,6 +1152,7 @@ unsafe fn run_to(to: usize, at: &mut usize) {
         slice(tick - *at, *at);
         CLOCK_WAIT += period - (tick - *at) as f64;
         *at = tick;
+        VOICES_AT = tick;
         CLOCK_STATE = !CLOCK_STATE;
         sync_controls(SYNC_CLOCK, Some(CLOCK_STATE as u8 as f64));
     }
@@ -1153,6 +1166,10 @@ unsafe fn run_to(to: usize, at: &mut usize) {
 unsafe extern "C" fn plugin_process(_p: *const clap_plugin, process: *const clap_process) -> i32 {
     let pr = &*process;
     let frames = (pr.frames_count as usize).min(MAX_FRAMES);
+    // an instrument's effect: its changes from here on wait for their sample (the effect is played after the voices)
+    IN_VOICES = instrument();
+    VOICES_AT = 0;
+    EFFECT_CHANGES_N = 0;
     if !pr.transport.is_null() {
         let t = &*pr.transport;
         if t.flags & TRANSPORT_HAS_TEMPO != 0 {
@@ -1211,6 +1228,7 @@ unsafe extern "C" fn plugin_process(_p: *const clap_plugin, process: *const clap
                 if t > at {
                     run_to(t, &mut at);
                 }
+                VOICES_AT = at;
                 take_event(h);
             }
             i += 1;
@@ -1227,12 +1245,27 @@ unsafe extern "C" fn plugin_process(_p: *const clap_plugin, process: *const clap
             v += 1;
         }
     }
+    IN_VOICES = false;
     // what the page did, applied and told to the host
     push_pending(pr.out_events);
-    // the "effect" module once over the block
-    pointers(ptr::addr_of_mut!(MIX_PTRS), &MIX, 0);
-    pointers(ptr::addr_of_mut!(OUT_PTRS), &OUT, 0);
-    effect_compute(EFFECT, frames as i32, ptr::addr_of!(MIX_PTRS) as u32, ptr::addr_of!(OUT_PTRS) as u32);
+    // the "effect" module over the block, cut where one of its controls changed while the voices played
+    let mut from = 0usize;
+    let mut k = 0usize;
+    while k <= EFFECT_CHANGES_N {
+        let to = if k < EFFECT_CHANGES_N { EFFECT_CHANGES[k].0.min(frames) } else { frames };
+        if to > from {
+            pointers(ptr::addr_of_mut!(MIX_PTRS), &MIX, from);
+            pointers(ptr::addr_of_mut!(OUT_PTRS), &OUT, from);
+            effect_compute(EFFECT, (to - from) as i32, ptr::addr_of!(MIX_PTRS) as u32, ptr::addr_of!(OUT_PTRS) as u32);
+            from = to;
+        }
+        if k < EFFECT_CHANGES_N {
+            let (_, index, value) = EFFECT_CHANGES[k];
+            effect_set(EFFECT, index, value);
+        }
+        k += 1;
+    }
+    EFFECT_CHANGES_N = 0;
     if pr.audio_outputs_count > 0 {
         let b = &*pr.audio_outputs;
         let oc = out_channels();

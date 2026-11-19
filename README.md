@@ -41,7 +41,9 @@ needed to make a plugin — the built adapter ships with the package.
 - **Params**: every other control, automatable, with its unit and steps as text, its groups (`hgroup`, `vgroup`) as
   the param's module, a menu's or radio's values (`[style:menu{'Sine':0;'Saw':1}]`) by their names. A param's id is a hash of its Faust
   path — it stays the same while the control is where it is, so automation and saved states survive a changed patch.
-- **Events on their sample**: notes, param values and MIDI split the block where they fall.
+- **Events on their sample**: notes, param values and MIDI split the block where they fall — an instrument's
+  `effect` too, which plays after the voices: it is cut where one of its controls changed (faustwasm sets them at the
+  block's start).
 - **MIDI as faustwasm maps it**: `[midi:ctrl N]`, `[midi:ctrl N M]`, `[midi:pitchwheel]`, `[midi:key N]`,
   `[midi:keyon N]`, `[midi:keyoff N]`, `[midichannel:N]`; CC 120 / 123.
 - **Transport** through Faust's own MIDI sync metadata: `[midi:start]` is 1 as the host's transport begins,

@@ -254,6 +254,33 @@ process = clk, play;`;
     expect(edges(after.clk)).toEqual([]);
   }, 30_000);
 
+  it("an instrument's effect: a control changed inside the block on its sample, as a voice's — the clock's ticks too", async () => {
+    const source = `declare options "[nvoices:2]";
+freq = hslider("freq", 440, 20, 8000, 0.01);
+gate = button("gate");
+process = 0 * freq * gate;
+counter = +(1) ~ *(1 - button("zero"));
+clk = checkbox("clk[midi:clock]");
+effect = _ * 0 + counter + 1000000 * clk;`;
+    const host = await pluginOf(source, 2);
+    const zero = host.params.find((p) => p.name === 'zero')!.id;
+    for (let b = 0; b < 3; b++) host.process();
+    // 1 on sample 50, 0 on 51: the counter starts again on 50
+    const out = host.process([
+      { time: 50, type: 'param', id: zero, value: 1 },
+      { time: 51, type: 'param', id: zero, value: 0 },
+    ])[0];
+    expect([out[49], out[50], out[51], out[127]]).toEqual([3 * BLOCK + 50, 1, 2, 78]);
+    // the clock toggles on its tick, not at the block's start: the first tick on the first sample played, the next
+    // 923.07… samples on (130 bpm at 48 kHz) — sample 27 of the eighth block
+    host.play(true);
+    const seen: number[] = [];
+    for (let b = 0; b < 9; b++) seen.push(...host.process()[0].map((v) => (v >= 1000000 ? 1 : 0)));
+    const edges = seen.flatMap((v, i) => (i > 0 && v !== seen[i - 1] ? [i] : []));
+    expect(seen[0]).toBe(1);
+    expect(edges[0]).toBe(Math.ceil((SR * 60) / (BPM * 24)));
+  }, 30_000);
+
   it("a tempo ramp: each tick where the host's beats say, during it and after (the wait rescaled as the tempo moves)", async () => {
     const host = await pluginOf(SYNC);
     // 120 → 140 bpm over 2 s, block by block, then steady: 3 s
