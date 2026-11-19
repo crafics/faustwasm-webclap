@@ -167,6 +167,13 @@ plugin.set('filter/bright', 1200);</code></pre>
       const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile(new URL('faustwasm/libfaust-wasm/libfaust-wasm.js', document.baseURI).href)));
       const adapter = new Uint8Array(await (await fetch(new URL('lib/faust-webclap.wasm', document.baseURI))).arrayBuffer());
       $('size-adapter').textContent = `speaks CLAP — ${kb(adapter.length)}`;
+      // the page every plugin made here brings along (examples/ui), and the module it talks to its plugin through
+      const PAGE = { width: 640, height: 400 };
+      const bytesOf = async (path) => new Uint8Array(await (await fetch(new URL(path, document.baseURI))).arrayBuffer());
+      const pageFiles = [
+        ['index.html', await bytesOf('ui/index.html')],
+        ['faust-webclap-ui.js', await bytesOf('lib/ui.js')],
+      ];
       /** What the plugin last built plays in two seconds, a channel each. */
       let preview = null;
 
@@ -211,7 +218,7 @@ plugin.set('filter/bright', 1200);</code></pre>
         $('build').disabled = true;
         say('Building …');
         try {
-          const built = await compilePlugin(faustwasm, compiler, adapter, $('source').value, {}, { name: loaded.replace(/[.]dsp$/, '') || 'patch' });
+          const built = await compilePlugin(faustwasm, compiler, adapter, $('source').value, { ui: PAGE }, { name: loaded.replace(/[.]dsp$/, '') || 'patch' });
           const { host, out } = await render(built.module);
           preview = out;
           draw(out[0]);
@@ -224,6 +231,7 @@ plugin.set('filter/bright', 1200);</code></pre>
             ['Its id', info.id],
             ['Rings on for', built.tail < 0 ? 'as long as it is played' : `${built.tail.toFixed(2)} s`],
             ['module.wasm', kb(built.module.length)],
+            ['Its page', 'every control, as sliders and menus'],
           ];
           $('facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
           const unit = (p) => (p.unit ? ` ${p.unit}` : '');
@@ -232,9 +240,10 @@ plugin.set('filter/bright', 1200);</code></pre>
             ...description.bargraphs.map((b) => el('li', {}, el('span', { textContent: b.path }), el('span', { textContent: 'tells a value' }))),
           );
           $('size-module').textContent = `one module, no imports — ${kb(built.module.length)}`;
-          // the package, as a web host takes it: <Name>.wclap.tar.gz
+          // the package, as a web host takes it: <Name>.wclap.tar.gz — the plugin, its page, what the page needs
           const folder = packageFolder(info.name);
-          const archive = tar(folder, pluginPackage(built.module, `${info.name}\n`));
+          const page = new Map([...pageFiles, ['plugin.json', new TextEncoder().encode(JSON.stringify(description, null, 2))]]);
+          const archive = tar(folder, pluginPackage(built.module, `${info.name}\n`, page));
           const gz = await new Response(new Blob([archive]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
           const link = $('download');
           if (link.href) URL.revokeObjectURL(link.href);

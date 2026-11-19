@@ -8,6 +8,7 @@
  *
  *   index.html      the front page: a patch made a plugin on the page (examples/browser)
  *   host/           a plugin and its page without a DAW (examples/host)
+ *   ui/             the page for any patch (examples/ui) — the front page puts it into what it builds
  *   examples/       the example patches, and examples.json — what the front page lists
  *   plugins/        each example built with the example page (examples/ui)
  *   lib/            this package, built (dist/)
@@ -32,6 +33,8 @@ mkdirSync(path.join(site, 'lib'), { recursive: true });
 mkdirSync(path.join(site, 'examples'), { recursive: true });
 for (const f of ['index.html', 'site.css']) cpSync(path.join(examples, 'browser', f), path.join(site, f));
 cpSync(path.join(examples, 'host'), path.join(site, 'host'), { recursive: true });
+// (the page every plugin made on the front page brings along)
+cpSync(path.join(examples, 'ui'), path.join(site, 'ui'), { recursive: true });
 // the library: its modules and the adapter (no types, no command)
 for (const f of readdirSync(dist)) if ((f.endsWith('.js') && f !== 'cli.js') || f.endsWith('.wasm')) cpSync(path.join(dist, f), path.join(site, 'lib', f));
 // faustwasm: its module and the compiler it loads
