@@ -108,7 +108,7 @@ pub extern "C" fn m_copysign(x: f64, y: f64) -> f64 {
 
 // ---- the patch, as it is written in (little endian) ---------------------------------------------------------------------
 // 0 magic[8] | 8 flags (1: an instrument) | 12 faust_size | 16 effect_size | 20 voices | 24 faust_in | 28 faust_out | 32 out
-// 36 freq | 40 gain | 44 gate | 48, 52 unused | 56 key | 60 vel  (indices in the "faust" module, NONE when absent)
+// 36 freq | 40 gain | 44 gate | 48 menus u32, 52 their table u32 | 56 key | 60 vel  (indices in the "faust" module, NONE when absent)
 // 64 params | 68 id[64] | 132 name[64] | 196 vendor[64] | 260 version[16] | 276, 280 unused
 // 284 ui u32 (1: the package carries a page — clap.gui + clap.webview) | 288 tail f64 (seconds; < 0: endless)
 // 296 ui width u32 | 300 ui height u32 | 304 bargraphs u32 (how many, at most MAX_BARGRAPHS)
@@ -116,14 +116,18 @@ pub extern "C" fn m_copysign(x: f64, y: f64) -> f64 {
 // 316 the patch's MIDI channel u32 ([midichannel:N]: 1..16; 0 every channel)
 // 320 freq[128] f64 — each MIDI key's frequency as faustwasm computes it (its pow, not ours: the same last bit)
 // 1344 params × { 0 target u32 (0 "faust", 1 "effect"), 4 index u32, 8 min f64, 16 max f64, 24 init f64, 32 step f64,
-//                40 name[32], 72 unit[16], 88 flags u32 (1 stepped), 92 clap id u32 (a hash of its Faust path: stable) }
+//                40 name[32], 72 unit[16], 88 flags u32 (1 stepped), 92 clap id u32 (a hash of its Faust path: stable),
+//                96 module[64] (the groups it lies in, `a/b`) }
+// the menus' table (config 52, from the block's start): menus × { 0 param u32 (its place above), 8 value f64, 16 label[24] }
+// — a control's named values (`[style:menu{…}]`, `[style:radio{…}]`)
 // CFG_BARGRAPHS, the block's end: bargraphs × { 0 target u32 (0 "faust" — read from voice 0 —, 1 "effect"), 4 index u32 } —
 // the patch's bargraphs, read as the page is told (faustwasm reads a poly patch's output from its effect, else voice 0)
-// (64 KB: about 670 controls)
+// (64 KB: about 400 controls)
 pub const CFG_LEN: usize = 65536;
 const CFG_FREQ: usize = 320;
 const CFG_PARAMS: usize = 1344;
-const CFG_PARAM: usize = 96;
+const CFG_PARAM: usize = 160;
+const CFG_MENU: usize = 40;
 const MAX_BARGRAPHS: usize = 64;
 const CFG_BARGRAPHS: usize = CFG_LEN - MAX_BARGRAPHS * 8;
 const MAX_PARAMS: usize = (CFG_BARGRAPHS - CFG_PARAMS) / CFG_PARAM;
@@ -136,7 +140,7 @@ const STOP_LEVEL: f64 = 3162e-8;
 #[no_mangle]
 pub static mut FAUST_WEBCLAP_CONFIG: [u8; CFG_LEN] = {
     let mut a = [0xAAu8; CFG_LEN];
-    let m = *b"FAUSTWC1";
+    let m = *b"FAUSTWC2";
     let mut i = 0;
     while i < 8 {
         a[i] = m[i];
@@ -856,7 +860,7 @@ unsafe fn note_off(key: i32, chan: i32) {
 }
 
 // ---- MIDI onto the patch's controls, as faustwasm maps them (FaustBaseWebAudioDsp.ctrlChange / pitchWheel) -------------
-// A param's flags (config +88): bit 0 stepped, bit 1 `[midi:pitchwheel]`, bits 2, 3, 4 `[midi:start]`, `[midi:stop]`, `[midi:clock]`, bits 8..15 its ctrl's or key's number + 1 (0:
+// A param's flags (config +88): bit 0 stepped, bit 1 `[midi:pitchwheel]`, bits 2, 3, 4 `[midi:start]`, `[midi:stop]`, `[midi:clock]`, bit 5 its values have names, bits 8..15 its ctrl's or key's number + 1 (0:
 // none), bits 16..23 its channel (0: any, else 1..16), bits 24..25 which: 0 `[midi:ctrl N]`, 1 `[midi:key N]`,
 // 2 `[midi:keyon N]`, 3 `[midi:keyoff N]`. A value laid linearly onto the param's range (faustwasm's remap).
 const PITCHWHEEL: u32 = 2;
@@ -1278,6 +1282,44 @@ unsafe extern "C" fn notes_get(_p: *const clap_plugin, index: u32, is_input: boo
 }
 static NOTE_PORTS: clap_plugin_note_ports = clap_plugin_note_ports { count: notes_count, get: notes_get };
 
+const PARAM_NAMED: u32 = 1 << 5;
+unsafe fn menus() -> usize {
+    (cfg_u32(48) as usize).min((CFG_LEN - CFG_PARAMS) / CFG_MENU)
+}
+unsafe fn menu(k: usize) -> usize {
+    cfg_u32(52) as usize + k * CFG_MENU
+}
+/** The named value of param `i` nearest to `value` — its entry's place; usize::MAX when the param has none. */
+unsafe fn menu_nearest(i: usize, value: f64) -> usize {
+    let (mut best, mut least) = (usize::MAX, f64::INFINITY);
+    let mut k = 0;
+    while k < menus() {
+        let e = menu(k);
+        let d = libm::fabs(cfg_f64(e + 8) - value);
+        if cfg_u32(e) as usize == i && d < least {
+            least = d;
+            best = e;
+        }
+        k += 1;
+    }
+    best
+}
+/** Whether the text is a name of the config (NUL-ended within `cap`), to the letter. */
+unsafe fn text_is(text: *const c_char, name: *const u8, cap: usize) -> bool {
+    let mut i = 0;
+    while i < cap {
+        let c = ptr::read_volatile(name.add(i));
+        if *text.add(i) as u8 != c {
+            return false;
+        }
+        if c == 0 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 unsafe extern "C" fn params_count(_p: *const clap_plugin) -> u32 {
     params() as u32
 }
@@ -1288,10 +1330,11 @@ unsafe extern "C" fn params_info(_p: *const clap_plugin, index: u32, info: *mut 
     let at = param(index as usize);
     (*info).id = param_id(index as usize);
     // CLAP_PARAM_IS_AUTOMATABLE, and CLAP_PARAM_IS_STEPPED for a whole-number one (a button, a checkbox, a step of 1)
-    (*info).flags = 1 << 5 | (cfg_u32(at + 88) & 1);
+    let flags = cfg_u32(at + 88);
+    (*info).flags = 1 << 5 | (flags & 1) | if flags & PARAM_NAMED != 0 { 1 << 16 } else { 0 }; // …, CLAP_PARAM_IS_ENUM
     (*info).cookie = ptr::null_mut();
     copy_text((*info).name.as_mut_ptr(), 256, cfg(at + 40), 32);
-    (*info).module[0] = 0;
+    copy_text((*info).module.as_mut_ptr(), 1024, cfg(at + 96), 64);
     (*info).min_value = cfg_f64(at + 8);
     (*info).max_value = cfg_f64(at + 16);
     (*info).default_value = cfg_f64(at + 24);
@@ -1306,13 +1349,21 @@ unsafe extern "C" fn params_value(_p: *const clap_plugin, id: u32, out: *mut f64
     true
 }
 
-/** A value as text: as many decimals as its step asks (none for a step of 1, at most 4), then its unit. */
+/** A value as text: a named value's name; else as many decimals as its step asks (none for a step of 1, at most 4), then
+ *  its unit. */
 unsafe extern "C" fn params_to_text(_p: *const clap_plugin, id: u32, value: f64, out: *mut c_char, cap: u32) -> bool {
     let i = index_of(id);
     if i == usize::MAX || out.is_null() || cap < 2 {
         return false;
     }
     let at = param(i);
+    if cfg_u32(at + 88) & PARAM_NAMED != 0 {
+        let e = menu_nearest(i, value);
+        if e != usize::MAX {
+            copy_text(out, cap as usize, cfg(e + 16), 24);
+            return true;
+        }
+    }
     let step = cfg_f64(at + 32);
     let mut decimals = 0usize;
     let mut s = if step > 0.0 { step } else { 0.01 };
@@ -1386,10 +1437,20 @@ fn format_number(buf: &mut [u8; 64], value: f64, decimals: usize) -> usize {
     }
     n
 }
-/** Text as a value: a number at its start (a sign, digits, a point), whatever unit follows. */
+/** Text as a value: a named value's name; else a number at its start (a sign, digits, a point), whatever unit follows. */
 unsafe extern "C" fn params_from_text(_p: *const clap_plugin, id: u32, text: *const c_char, out: *mut f64) -> bool {
-    if index_of(id) == usize::MAX || text.is_null() {
+    let index = index_of(id);
+    if index == usize::MAX || text.is_null() {
         return false;
+    }
+    let mut k = 0;
+    while k < menus() {
+        let e = menu(k);
+        if cfg_u32(e) as usize == index && text_is(text, cfg(e + 16), 24) {
+            *out = cfg_f64(e + 8);
+            return true;
+        }
+        k += 1;
     }
     let mut i = 0;
     while *text.add(i) as u8 == b' ' {

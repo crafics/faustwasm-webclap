@@ -31,12 +31,16 @@ export interface ClapParam {
   stepped: boolean;
   /** CLAP_PARAM_IS_AUTOMATABLE. */
   automatable: boolean;
+  /** CLAP_PARAM_IS_ENUM: its values have names. */
+  named: boolean;
+  /** The groups it lies in (`a/b`). */
+  module: string;
 }
 
 // the C structs on wasm32, their offsets
 const PLUGIN = { init: 8, activate: 16, process: 36, extension: 40 };
 const DESC = { id: 12, name: 16, vendor: 20, version: 36, features: 44 };
-const INFO = { id: 0, flags: 4, name: 12, min: 1296, max: 1304, init: 1312, size: 1320 };
+const INFO = { id: 0, flags: 4, name: 12, module: 268, min: 1296, max: 1304, init: 1312, size: 1320 };
 const EVENT_SIZE = 48;
 const EVENTS = 256;
 
@@ -222,6 +226,8 @@ export class ClapHost {
           init: d.getFloat64(this.scratch + INFO.init, true),
           stepped: (this.u32(this.scratch + INFO.flags) & 1) !== 0,
           automatable: (this.u32(this.scratch + INFO.flags) & (1 << 5)) !== 0,
+          named: (this.u32(this.scratch + INFO.flags) & (1 << 16)) !== 0,
+          module: this.cstr(this.scratch + INFO.module),
         });
       }
     }

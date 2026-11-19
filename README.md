@@ -38,7 +38,8 @@ needed to make a plugin — the built adapter ships with the package.
   `declare nvoices "N";`) or `--nvoices N`; a patch that takes no sound in is an instrument, as with `faust2clap`.
   A polyphonic instrument plays as faustwasm's poly dsp does: `freq` / `gain` / `gate` (and
   `key`, `vel`), voice stealing with its crossfade, a released voice free again below −90 dB.
-- **Params**: every other control, automatable, with its unit and steps as text. A param's id is a hash of its Faust
+- **Params**: every other control, automatable, with its unit and steps as text, its groups (`hgroup`, `vgroup`) as
+  the param's module, a menu's or radio's values (`[style:menu{'Sine':0;'Saw':1}]`) by their names. A param's id is a hash of its Faust
   path — it stays the same while the control is where it is, so automation and saved states survive a changed patch.
 - **Events on their sample**: notes, param values and MIDI split the block where they fall.
 - **MIDI as faustwasm maps it**: `[midi:ctrl N]`, `[midi:ctrl N M]`, `[midi:pitchwheel]`, `[midi:key N]`,
@@ -51,7 +52,7 @@ needed to make a plugin — the built adapter ships with the package.
   API and `clap.webview/3` — see below.
 
 Limits: 32 voices, 8 channels, one audio port in and out, 16 soundfiles; as many params as the config block holds
-(`MAX_PARAMS`, 663) and 64 bargraphs.
+(`MAX_PARAMS`, 398) and 64 bargraphs.
 
 ## The library
 
@@ -61,14 +62,11 @@ import { compilePlugin, pluginPackage, packageFolder, tar } from '@crafics/faust
 
 // faustwasm and a FaustCompiler of it, loaded as you load them (in Node: src/cli.ts shows how)
 const adapter = new Uint8Array(readFileSync(new URL(import.meta.resolve('@crafics/faust-webclap/adapter.wasm'))));
-const { module, voices, tail } = await compilePlugin(faustwasm, compiler, adapter, source, {
-  id: 'com.example.warm-keys',
-  name: 'Warm Keys',
-  vendor: 'Example',
-  version: '1.0.0',
+const { module, info, description, tail } = await compilePlugin(faustwasm, compiler, adapter, source, {
+  id: 'com.example.warm-keys', // what is left out the patch's own `declare name / author / version` fill
 });
 const files = pluginPackage(module, licenseText);
-const archive = tar(packageFolder('Warm Keys'), files); // gzip it: zlib, or a browser's CompressionStream
+const archive = tar(packageFolder(info.name), files); // gzip it: zlib, or a browser's CompressionStream
 ```
 
 Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
@@ -79,8 +77,8 @@ Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the 
 A plugin's interface is a web page — any page. `--ui <dir>` puts a folder with an `index.html` into the bundle, and
 beside it what the page needs to reach the plugin:
 
-- `plugin.json` — what the plugin is: its controls (their CLAP id, Faust path, label, widget, range, step, unit) and
-  its bargraphs;
+- `plugin.json` — what the plugin is: its controls (their CLAP id, path, groups, label, widget, range, step, unit,
+  `[scale:log]`, `[style:…]` and a menu's named values) and its bargraphs;
 - `faust-webclap-ui.js` — one small module without dependencies that talks to the plugin.
 
 ```js
@@ -93,9 +91,9 @@ plugin.onState((state) => {
   state.bargraphs; // each bargraph's value
   state.playing, state.tempo, state.beat; // the host's transport
 });
-plugin.begin('/patch/cutoff'); // a hand takes a control (by its description, id, path or label) …
-plugin.set('/patch/cutoff', 1200);
-plugin.end('/patch/cutoff'); // … and lets go: the host records automation between the two
+plugin.begin('filter/cutoff'); // a hand takes a control (by its description, id, path or label) …
+plugin.set('filter/cutoff', 1200);
+plugin.end('filter/cutoff'); // … and lets go: the host records automation between the two
 ```
 
 `examples/ui` is such a page for any patch — every control, every bargraph, the transport — and the pattern for one

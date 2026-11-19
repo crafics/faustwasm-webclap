@@ -11,7 +11,7 @@
  *   import { connect } from './faust-webclap-ui.js';
  *   const plugin = await connect();
  *   plugin.onState((state) => …);          // every picture: the params' values, the bargraphs, the transport
- *   plugin.begin(param); plugin.set(param, 0.5); plugin.end(param);   // a hand on a control
+ *   plugin.begin('filter/cutoff'); plugin.set('filter/cutoff', 1200); plugin.end('filter/cutoff');   // a hand on a control
  *
  * The messages are the adapter's (adapter/src/lib.rs, webview_receive and tell_page); they travel as clap.webview/3 has
  * them — to the plugin by `window.parent.postMessage`, from it as a `message` event, each an ArrayBuffer.
@@ -21,8 +21,9 @@
 export interface ParamDescription {
   /** Its CLAP id — the same in the host's automation. */
   id: number;
-  /** Its Faust path (`/Synth/filter/cutoff`) and its label. */
+  /** Its place in the patch (`filter/cutoff`: its groups, its label as Faust writes it), the groups alone, its label. */
   path: string;
+  group: string;
   label: string;
   /** Faust's widget: hslider, vslider, nentry, button, checkbox. */
   type: string;
@@ -32,6 +33,12 @@ export interface ParamDescription {
   /** 0: any value between. */
   step: number;
   unit: string;
+  /** How a control should lie along its range: `[scale:log]`, `[scale:exp]` — a frequency's knob is log. */
+  scale: 'linear' | 'log' | 'exp';
+  /** Faust's `[style:…]`: knob, menu, radio, led, numerical … — '' without. */
+  style: string;
+  /** A menu's or a radio's named values (`[style:menu{'Sine':0;'Saw':1}]`); none for any other. */
+  values: { label: string; value: number }[];
 }
 /** An output of the patch beside its sound (a bargraph). */
 export interface BargraphDescription {

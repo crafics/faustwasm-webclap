@@ -22,10 +22,11 @@ import("stdfaust.lib");
 freq = hslider("freq", 440, 20, 8000, 0.01);
 gain = hslider("gain", 0.5, 0, 1, 0.01);
 gate = button("gate");
-cut = hslider("h:filter/cut[unit:Hz]", 2400, 200, 9000, 1);
+cut = hslider("h:filter/cut[unit:Hz][scale:log]", 2400, 200, 9000, 1);
 hard = checkbox("hard");
+wave = nentry("v:osc/wave[style:menu{'Saw':0;'Soft saw':1}]", 0, 0, 1, 1);
 lfo = os.osc(3) : hbargraph("lfo", -1, 1);
-process = os.sawtooth(freq) : fi.lowpass(2, cut * (1 + lfo * 0.01)) : *(gate * gain * (1 + hard)) <: _, _;
+process = os.sawtooth(freq) * (1 - wave * 0.5) : fi.lowpass(2, cut * (1 + lfo * 0.01)) : *(gate * gain * (1 + hard)) <: _, _;
 effect = _, _ : attach(_, 0.75 : vbargraph("level", 0, 1)), _;`;
 
 const INFO: PluginInfo = { id: 'com.example.ui', name: 'Ui', vendor: 'Example', version: '1.0.0', voices: 2, ui: { width: 640, height: 400 } };
@@ -54,16 +55,26 @@ const ask = () => {
 describe("a plugin's page", () => {
   it('plugin.json names what the plugin has: its controls with the ids the host knows, its bargraphs', () => {
     expect(description).toMatchObject({ id: 'com.example.ui', name: 'Ui', vendor: 'Example', version: '1.0.0', voices: 2 });
-    expect(description.params.map((p) => [p.label, p.type, p.min, p.max, p.init, p.step, p.unit])).toEqual([
-      ['cut', 'hslider', 200, 9000, 2400, 1, 'Hz'],
-      ['hard', 'checkbox', 0, 1, 0, 1, ''],
+    expect(description.params.map((p) => [p.path, p.group, p.label, p.type, p.min, p.max, p.init, p.step, p.unit, p.scale, p.style])).toEqual([
+      ['filter/cut', 'filter', 'cut', 'hslider', 200, 9000, 2400, 1, 'Hz', 'log', ''],
+      ['hard', '', 'hard', 'checkbox', 0, 1, 0, 1, '', 'linear', ''],
+      ['osc/wave', 'osc', 'wave', 'nentry', 0, 1, 0, 1, '', 'linear', 'menu'],
     ]);
-    expect(description.params[0].path).toMatch(/\/filter\/cut$/);
+    expect(description.params.map((p) => p.values)).toEqual([[], [], [{ label: 'Saw', value: 0 }, { label: 'Soft saw', value: 1 }]]);
     // the same ids, in the same order, as the plugin offers a host
     expect(description.params.map(({ id, min, max }) => ({ id, min, max }))).toEqual(host.params.map(({ id, min, max }) => ({ id, min, max })));
-    expect(description.bargraphs.map((b) => [b.label, b.min, b.max])).toEqual([
-      ['level', 0, 1],
-      ['lfo', -1, 1],
+    // a host is told the same: the groups as the param's module, the named values as its text
+    expect(host.params.map((p) => [p.name, p.module, p.named, p.stepped])).toEqual([
+      ['cut', 'filter', false, true],
+      ['hard', '', false, true],
+      ['wave', 'osc', true, true],
+    ]);
+    const wave = description.params[2].id;
+    expect([host.valueToText(wave, 0), host.valueToText(wave, 1), host.valueToText(wave, 0.8)]).toEqual(['Saw', 'Soft saw', 'Soft saw']);
+    expect([host.textToValue(wave, 'Soft saw'), host.textToValue(wave, 'Saw'), host.textToValue(wave, '1'), host.textToValue(wave, 'Square')]).toEqual([1, 0, 1, null]);
+    expect(description.bargraphs.map((b) => [b.path, b.label, b.min, b.max])).toEqual([
+      ['level', 'level', 0, 1],
+      ['lfo', 'lfo', -1, 1],
     ]);
   });
 
@@ -85,7 +96,7 @@ describe("a plugin's page", () => {
   });
 
   it("a hand on a control: its gesture and its value reach the plugin and the host, the value held to the control's range", () => {
-    const [cut, hard] = description.params;
+    const [cut, hard, wave] = description.params;
     host.process();
     host.told();
     for (const m of [gestureMessage(cut.id, true), valueMessage(cut.id, 5000), gestureMessage(cut.id, false), valueMessage(hard.id, 7)]) expect(host.fromPage(m)).toBe(true);
@@ -96,6 +107,6 @@ describe("a plugin's page", () => {
       { type: 'end', id: cut.id },
       { type: 'value', id: hard.id, value: 1 },
     ]);
-    expect(Object.fromEntries(ask().values)).toEqual({ [cut.id]: 5000, [hard.id]: 1 });
+    expect(Object.fromEntries(ask().values)).toEqual({ [cut.id]: 5000, [hard.id]: 1, [wave.id]: 0 });
   });
 });

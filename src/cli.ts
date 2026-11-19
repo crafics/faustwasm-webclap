@@ -16,20 +16,19 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { packageFolder, pluginPackage, tar } from './bundle.js';
 import { compilePlugin } from './compile.js';
-import { pluginDescription, type PluginInfo } from './plugin.js';
 
 const USAGE = `faust-webclap <patch.dsp> [options]
 
   --ui <dir>          the plugin's page: a folder with an index.html (examples/ui is one for any patch); the
                       bundle gets plugin.json and faust-webclap-ui.js beside it
   --ui-size <WxH>     the page's size (default: 640x400)
-  --name <name>       the plugin's name (default: the file's)
+  --name <name>       the plugin's name (default: the patch's \`declare name\`, else the file's)
   --id <id>           its CLAP id, a reverse domain name (default: faust.<name>)
-  --vendor <vendor>   (default: Faust)
-  --version <x.y.z>   (default: 1.0.0)
+  --vendor <vendor>   (default: the patch's \`declare author\`, else Faust)
+  --version <x.y.z>   (default: the patch's \`declare version\`, else 1.0.0)
   --nvoices <n>       a polyphonic instrument of n voices (default: as the patch declares; 0: none)
   --args <args>       Faust compiler arguments (default: "-ftz 2"; -double is always added)
-  --license <file>    the LICENSE the package carries (default: a line naming the patch)
+  --license <file>    the LICENSE the package carries (default: the patch's name, author and \`declare license\`)
   --out <dir>         where the package goes (default: beside the patch)`;
 
 const { values, positionals } = parseArgs({
@@ -55,7 +54,6 @@ if (values.help || positionals.length !== 1) {
 
 const file = path.resolve(positionals[0]);
 const source = readFileSync(file, 'utf8');
-const name = values.name || path.basename(file).replace(/\.dsp$/i, '');
 const voices = values.nvoices ? Number(values.nvoices) : undefined;
 if (voices !== undefined && !(Number.isInteger(voices) && voices >= 0)) throw new Error(`--nvoices ${values.nvoices}: a whole number`);
 
@@ -85,28 +83,23 @@ if (values.ui) {
   size = { width: Number(wh[1]), height: Number(wh[2]) };
 }
 
-const info: PluginInfo = {
-  id: values.id || `faust.${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-  name,
-  vendor: values.vendor || 'Faust',
-  version: values.version || '1.0.0',
-  ...(voices === undefined ? {} : { voices }),
-  ...(size ? { ui: size } : {}),
-};
-const built = await compilePlugin(faustwasm, compiler, adapter, source, info, { args: values.args }).catch((e) => {
+// (what is not given here the patch's own declarations fill, then the file's name)
+const asked = { id: values.id, name: values.name, vendor: values.vendor, version: values.version, ...(voices === undefined ? {} : { voices }), ...(size ? { ui: size } : {}) };
+const fileName = path.basename(file).replace(/\.dsp$/i, '');
+const built = await compilePlugin(faustwasm, compiler, adapter, source, asked, { args: values.args, name: fileName }).catch((e) => {
   // (a patch with samples needs them decoded: the library takes them, this command has no decoder)
   if (/no such sound was given/.test(String(e))) console.error('A patch with soundfiles is built through the library (compilePlugin, its `sounds`).');
   throw e;
 });
 
 // the package: the plugin, the patch's licence, and the notices of what the adapter is built from
-const license = values.license ? readFileSync(values.license, 'utf8') : `${name}\n`;
+const { name } = built.info;
+const said = [name, built.declared.author && `by ${built.declared.author}`, built.declared.license && `Licence: ${built.declared.license}`].filter(Boolean);
+const license = values.license ? readFileSync(values.license, 'utf8') : `${said.join('\n')}\n`;
 const notices = readFileSync(path.join(here, 'THIRD-PARTY-NOTICES.md'));
 if (values.ui) {
   // what the page needs beside its own files: the plugin's description and the module that talks to the plugin
-  const { voices: _asked, ...rest } = info;
-  const description = pluginDescription(built.faust, built.effect, { ...rest, ...(built.voices ? { voices: built.voices } : {}) });
-  page.set('plugin.json', new TextEncoder().encode(JSON.stringify(description, null, 2)));
+  page.set('plugin.json', new TextEncoder().encode(JSON.stringify(built.description, null, 2)));
   if (!page.has('faust-webclap-ui.js')) page.set('faust-webclap-ui.js', new Uint8Array(readFileSync(path.join(here, 'ui.js'))));
 }
 const files = pluginPackage(built.module, license, new Map([['THIRD-PARTY-NOTICES.md', new Uint8Array(notices)], ...page]));
@@ -119,4 +112,4 @@ for (const [p, bytes] of files) {
 }
 writeFileSync(path.join(out, `${folder}.tar.gz`), gzipSync(tar(folder, files)));
 const tail = built.tail < 0 ? 'endless' : `${built.tail.toFixed(2)} s`;
-console.log(`${path.join(out, folder)} (+ .tar.gz): ${built.voices ? `an instrument of ${built.voices} voices` : built.faust.inputs ? 'an effect' : 'an instrument'}, tail ${tail}${values.ui ? ', with its page' : ''}`);
+console.log(`${path.join(out, folder)} (+ .tar.gz): "${name}" ${built.info.version} by ${built.info.vendor}, ${built.voices ? `an instrument of ${built.voices} voices` : built.faust.inputs ? 'an effect' : 'an instrument'}, tail ${tail}${values.ui ? ', with its page' : ''}`);

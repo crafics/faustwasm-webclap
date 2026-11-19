@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compilePlugin, faustParts, voicesOf } from '../src/compile.js';
 import { ClapHost, type ClapEvent } from '../src/host.js';
-import { paramId, pluginBargraphs, pluginModule, pluginParams, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
+import { paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
 import { measureTail } from '../src/tail.js';
 
 const SR = 48000;
@@ -277,6 +277,20 @@ describe('from a source to its plugin in one step', () => {
     expect(worst).toBe(0);
     const effect = await compilePlugin(fw, compiler, adapter, EFFECT, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0' });
     expect(effect.voices).toBeUndefined();
+    // what the patch declares of itself, where nothing else is said: its name, its author as the vendor, its version
+    const DECLARED = `declare name "Warm Pad";
+declare author "Ada";
+declare version "2.1";
+declare license "CC0";
+${EFFECT}`;
+    const own = await compilePlugin(fw, compiler, adapter, DECLARED, {}, { name: 'file-name' });
+    expect(own.info).toEqual({ id: 'faust.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
+    expect(own.declared.license).toBe('CC0');
+    expect((await ClapHost.load(own.module)).descriptor).toMatchObject({ id: 'faust.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
+    // what is given wins; without a declaration the name offered (a file's), then "Plugin"
+    expect((await compilePlugin(fw, compiler, adapter, DECLARED, { name: 'Mine', vendor: 'Me' })).info).toMatchObject({ id: 'faust.mine', name: 'Mine', vendor: 'Me', version: '2.1' });
+    expect((await compilePlugin(fw, compiler, adapter, EFFECT, {}, { name: 'file-name' })).info).toMatchObject({ id: 'faust.file-name', name: 'file-name', vendor: 'Faust', version: '1.0.0' });
+    expect((await compilePlugin(fw, compiler, adapter, EFFECT)).info.name).toBe('Plugin');
     // the voices declared the faust2xx way
     expect(voicesOf({ size: 0, inputs: 0, outputs: 1, ui: [], meta: [{ nvoices: '8' }] })).toBe(8);
     // a patch that plays a sample it was not given: said, not built silent
@@ -317,11 +331,16 @@ describe('what a host asks of the plugin', () => {
     expect(host.textToValue(echo, 'loud')).toBeNull();
   }, 30_000);
 
-  it("a control's id is a hash of its Faust path (the patch's own name left out, an effect's marked apart)", async () => {
+it("a control's id is a hash of its path (the patch's own name not in it, an effect's marked apart)", async () => {
     const host = await pluginOf(SYNTH, 2);
-    expect(host.params.map((p) => p.id)).toEqual([paramId(0, '/voice/bright'), paramId(1, '/effect/echo')]);
-    expect(paramId(0, '/A/bright')).toBe(paramId(0, '/B/bright'));
-    expect(paramId(0, '/A/echo')).not.toBe(paramId(1, '/A/echo'));
+    expect(host.params.map((p) => p.id)).toEqual([paramId(0, 'bright'), paramId(1, 'echo')]);
+    expect(paramId(0, 'echo')).not.toBe(paramId(1, 'echo'));
+    // a patch whose controls all lie in one group of their own has no root of its name: the group stays in the path
+    const grouped = await pluginOf('process = _ * hslider("h:amp/level", 0.5, 0, 1, 0.01) * hslider("h:amp/trim", 1, 0, 2, 0.01);');
+    expect(grouped.params.map((p) => [p.module, p.name, p.id])).toEqual([
+      ['amp', 'level', paramId(0, 'amp/level')],
+      ['amp', 'trim', paramId(0, 'amp/trim')],
+    ]);
   }, 30_000);
 
   it('the state: the controls where the hand left them, found by their id after the patch changed', async () => {
@@ -545,7 +564,7 @@ lfo = os.osc(3) : hbargraph("lfo", -1, 1);
 process = os.osc(freq) * gain * gate * (1 + lfo * 0.001) <: _, _;
 effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     const { faust, effect } = await partsOf(source, 2);
-    expect(pluginBargraphs(faust.json, effect.json).map((m) => m.label)).toEqual(['fxout', 'lfo']);
+    expect(pluginDescription(faust.json, effect.json, { id: 'a.b', name: 'P', vendor: 'V', version: '1', voices: 2 }).bargraphs.map((b) => b.label)).toEqual(['fxout', 'lfo']);
     const host = await pluginOf(source, 2, { ui: { width: 640, height: 360 } });
     const tell = () => {
       host.fromPage(new Uint8Array([0]));
@@ -626,6 +645,6 @@ effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     expect((await pluginOf(SYNTH, 2)).page).toBe(false);
     // the page knows the params as the plugin offers them: the same ids, in the same order, with their ranges
     const { faust, effect } = await partsOf(SYNTH, 2);
-    expect(pluginParams(faust.json, effect.json, 2).map(({ id, min, max }) => ({ id, min, max }))).toEqual(host.params.map(({ id, min, max }) => ({ id, min, max })));
+    expect(pluginDescription(faust.json, effect.json, { id: 'a.b', name: 'P', vendor: 'V', version: '1', voices: 2 }).params.map(({ id, min, max }) => ({ id, min, max }))).toEqual(host.params.map(({ id, min, max }) => ({ id, min, max })));
   }, 30_000);
 });

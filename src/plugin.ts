@@ -17,6 +17,8 @@ import type { PluginDescription } from './ui.js';
 
 /** What the adapter reads of a Faust module's JSON. */
 export interface FaustJson {
+  /** The module's name: the patch's `declare name`, else its file's. */
+  name?: string;
   size: number;
   inputs: number;
   outputs: number;
@@ -28,6 +30,8 @@ interface FaustUiItem {
   type: string;
   label?: string;
   address?: string;
+  /** Its place in the patch, as this package names it (itemsOf). */
+  path?: string;
   index?: number;
   /** A soundfile's: its parts' names, `{'a.wav';'b.wav'}`. */
   url?: string;
@@ -54,12 +58,14 @@ export interface PluginInfo {
   ui?: { width: number; height: number };
 }
 
-const MAGIC = 'FAUSTWC1';
-/** 64 KB: about 670 controls. */
+const MAGIC = 'FAUSTWC2';
+/** 64 KB: about 400 controls. */
 const CFG_LEN = 65536;
 const CFG_FREQ = 320;
 const CFG_PARAMS = 1344;
-const CFG_PARAM = 96;
+const CFG_PARAM = 160;
+/** A named value of a control: its entry in the table after the params. */
+const CFG_MENU = 40;
 /** The bargraphs a plugin reads for its page, at most; their table ends the block. */
 export const MAX_BARGRAPHS = 64;
 const CFG_BARGRAPHS = CFG_LEN - MAX_BARGRAPHS * 8;
@@ -69,17 +75,34 @@ const NONE = 0xffffffff;
 const CFG_SAMPLES = 308;
 const INPUTS = new Set(['hslider', 'vslider', 'nentry', 'button', 'checkbox']);
 
-function inputsOf(json: FaustJson): FaustUiItem[] {
+const BARGRAPHS = new Set(['hbargraph', 'vbargraph']);
+
+/**
+ * A module's items of these widgets, each with its path: its groups and its label, `filter/cutoff`. That is its Faust
+ * address without the patch's own name — libfaust wraps a patch's controls in a root group of that name. A patch whose
+ * controls all lie in one group of their own has no such wrapper (that group is its root): its paths are whole.
+ */
+function itemsOf(json: FaustJson, widgets: Set<string>): FaustUiItem[] {
+  const wrapped = json.ui.length === 1 && json.ui[0].label === json.name;
   const out: FaustUiItem[] = [];
   const walk = (items: FaustUiItem[]) => {
     for (const it of items) {
       if (it.items) walk(it.items);
-      else if (INPUTS.has(it.type) && it.index !== undefined) out.push(it);
+      else if (widgets.has(it.type) && it.index !== undefined)
+        out.push({
+          ...it,
+          path: (it.address ?? it.label ?? '')
+            .split('/')
+            .filter(Boolean)
+            .slice(wrapped ? 1 : 0)
+            .join('/'),
+        });
     }
   };
   walk(json.ui);
   return out;
 }
+const inputsOf = (json: FaustJson) => itemsOf(json, INPUTS);
 /** The soundfiles a Faust module names: their zone in its DSP and their parts' names, as faustwasm splits them
  *  (FaustBaseWebAudioDsp.splitSoundfileNames). */
 export function soundfilesOf(json: FaustJson): { label: string; index: number; names: string[] }[] {
@@ -106,37 +129,20 @@ export function soundfilesOf(json: FaustJson): { label: string; index: number; n
 /** A patch's bargraphs (its outputs beside the sound) as a plugin reads them for its page: the effect's, then the voice's
  *  that the effect does not have (faustwasm reads a poly patch's output from its effect when it is there, else voice 0). */
 function bargraphsOf(faust: FaustJson, effect: FaustJson): { target: 0 | 1; it: FaustUiItem }[] {
-  const outs = (json: FaustJson) => {
-    const out: FaustUiItem[] = [];
-    const walk = (items: FaustUiItem[]) => {
-      for (const it of items) {
-        if (it.items) walk(it.items);
-        else if ((it.type === 'hbargraph' || it.type === 'vbargraph') && it.index !== undefined) out.push(it);
-      }
-    };
-    walk(json.ui);
-    return out;
-  };
-  const fx = outs(effect);
-  const fxAt = new Set(fx.map((it) => it.address));
-  const all = [...fx.map((it) => ({ target: 1 as const, it })), ...outs(faust).filter((it) => !fxAt.has(it.address)).map((it) => ({ target: 0 as const, it }))];
+  const fx = itemsOf(effect, BARGRAPHS);
+  const fxAt = new Set(fx.map((it) => it.path));
+  const all = [...fx.map((it) => ({ target: 1 as const, it })), ...itemsOf(faust, BARGRAPHS).filter((it) => !fxAt.has(it.path)).map((it) => ({ target: 0 as const, it }))];
   if (all.length > MAX_BARGRAPHS) throw new Error(`${all.length} bargraphs — a plugin reads at most ${MAX_BARGRAPHS}`);
   return all;
 }
 
-/** The bargraphs as the plugin's page names them (by their Faust address), in the
- *  order the plugin tells their values. */
-export function pluginBargraphs(faust: FaustJson, effect: FaustJson): { address: string; label: string }[] {
-  return bargraphsOf(faust, effect).map(({ it }) => ({ address: it.address ?? '', label: it.label ?? it.address ?? '' }));
-}
-
 /**
- * A control's CLAP id: a hash (FNV-1a, 32 bits) of its Faust path without the patch's own name (the first part — a renamed
- * patch keeps its ids), an effect's marked apart from a voice's. Stable while the control is where it is: automation and
+ * A control's CLAP id: a hash (FNV-1a, 32 bits) of its path (itemsOf: without the patch's own name — a renamed patch
+ * keeps its ids), an effect's marked apart from a voice's. Stable while the control is where it is: automation and
  * saved states find it again after the patch changed (a DAW expects that).
  */
-export function paramId(target: 0 | 1, address: string): number {
-  const path = (target ? 'effect:' : '') + address.split('/').filter(Boolean).slice(1).join('/');
+export function paramId(target: 0 | 1, path: string): number {
+  path = (target ? 'effect:' : '') + path;
   let h = 0x811c9dc5;
   for (const byte of new TextEncoder().encode(path)) h = Math.imul(h ^ byte, 0x01000193) >>> 0;
   return h;
@@ -164,10 +170,25 @@ function controlsOf(faust: FaustJson, effect: FaustJson, instrument: boolean) {
     ...inputsOf(effect).map((it) => ({ target: 1, it })),
   ];
   if (params.length > MAX_PARAMS) throw new Error(`${params.length} controls — a plugin carries at most ${MAX_PARAMS}`);
-  const ids = params.map(({ target, it }) => paramId(target as 0 | 1, it.address ?? it.label ?? ''));
+  const ids = params.map(({ target, it }) => paramId(target as 0 | 1, it.path ?? ''));
   const twice = ids.findIndex((id, i) => ids.indexOf(id) !== i);
   if (twice >= 0) throw new Error(`two controls share a path — "${params[twice].it.address}"; name them apart`);
   return { roles, params, ids };
+}
+const pathOf = (it: FaustUiItem) => it.path ?? '';
+/** The groups a control lies in (`hgroup`, `vgroup`, `tgroup`), `a/b` — a host's module of the param. */
+const groupOf = (it: FaustUiItem) => pathOf(it).split('/').slice(0, -1).join('/');
+const metaOf = (it: FaustUiItem, key: string): string => it.meta?.find((m) => key in m)?.[key] ?? '';
+/** A control's named values: `[style:menu{'Sine':0;'Saw':1}]` or `[style:radio{…}]` — none for any other. (libfaust's
+ *  wasm backend writes the quotes of its JSON as `-`, as in a soundfile's url.) */
+function menuOf(it: FaustUiItem): { label: string; value: number }[] {
+  const found = /^(?:menu|radio) *[{](.*)[}] *$/.exec(metaOf(it, 'style').trim());
+  if (!found) return [];
+  return found[1]
+    .split(';')
+    .map((entry) => /^ *['-](.*)['-] *: *([-+0-9.eE]+) *$/.exec(entry))
+    .filter((m) => m !== null)
+    .map((m) => ({ label: m[1], value: Number(m[2]) }));
 }
 const isToggle = (it: FaustUiItem) => it.type === 'button' || it.type === 'checkbox';
 
@@ -214,13 +235,6 @@ export function midiChannelOf(json: FaustJson): number {
   return channel >= 0 && channel <= 16 ? channel : 0;
 }
 
-/** The plugin's params as its page knows them: each control's Faust path, its id, its range and start — the
- *  ones the config block carries, in its order. */
-export function pluginParams(faust: FaustJson, effect: FaustJson, voices?: number): { path: string; id: number; min: number; max: number; init: number }[] {
-  const { params, ids } = controlsOf(faust, effect, voices !== undefined);
-  return params.map(({ it }, i) => ({ path: it.address ?? it.label ?? '', id: ids[i], min: isToggle(it) ? 0 : (it.min ?? 0), max: isToggle(it) ? 1 : (it.max ?? 1), init: it.init ?? 0 }));
-}
-
 /** What a plugin's page needs to know of it — `plugin.json` beside the page: its controls in the config block's order
  *  (their ids the host's), its bargraphs in the order their values are told. */
 export function pluginDescription(faust: FaustJson, effect: FaustJson, info: PluginInfo): PluginDescription {
@@ -233,16 +247,20 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
     ...(info.voices !== undefined ? { voices: info.voices } : {}),
     params: params.map(({ it }, i) => ({
       id: ids[i],
-      path: it.address ?? it.label ?? '',
+      path: pathOf(it),
+      group: groupOf(it),
       label: it.label ?? '',
       type: it.type,
       min: isToggle(it) ? 0 : (it.min ?? 0),
       max: isToggle(it) ? 1 : (it.max ?? 1),
       init: it.init ?? 0,
       step: isToggle(it) ? 1 : (it.step ?? 0),
-      unit: it.meta?.find((m) => 'unit' in m)?.unit ?? '',
+      unit: metaOf(it, 'unit'),
+      scale: metaOf(it, 'scale') === 'log' ? 'log' : metaOf(it, 'scale') === 'exp' ? 'exp' : 'linear',
+      style: metaOf(it, 'style').replace(/[{].*$/, '').trim(),
+      values: menuOf(it),
     })),
-    bargraphs: bargraphsOf(faust, effect).map(({ it }) => ({ path: it.address ?? '', label: it.label ?? '', min: it.min ?? 0, max: it.max ?? 1 })),
+    bargraphs: bargraphsOf(faust, effect).map(({ it }) => ({ path: pathOf(it), label: it.label ?? '', min: it.min ?? 0, max: it.max ?? 1 })),
   };
 }
 
@@ -253,6 +271,11 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   if (at < 0) throw new Error(`the adapter has no config block ${MAGIC}`);
   const instrument = info.voices !== undefined;
   const { roles, params, ids } = controlsOf(faust, effect, instrument);
+
+  // the named values, a table after the params
+  const menus = params.flatMap(({ it }, i) => menuOf(it).map((entry) => ({ i, ...entry })));
+  const menusAt = CFG_PARAMS + params.length * CFG_PARAM;
+  if (menusAt + menus.length * CFG_MENU > CFG_BARGRAPHS) throw new Error(`${params.length} controls with ${menus.length} named values — more than a plugin carries`);
 
   const cfg = new Uint8Array(CFG_LEN);
   const d = new DataView(cfg.buffer);
@@ -269,8 +292,8 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     roles.freq,
     roles.gain,
     roles.gate,
-    0,
-    0,
+    menus.length,
+    menusAt,
     roles.key,
     roles.vel,
     params.length,
@@ -301,11 +324,19 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     d.setFloat64(o + 24, it.init ?? 0, true);
     d.setFloat64(o + 32, step, true);
     text(it.label ?? it.address ?? '', o + 40, 32);
-    text(it.meta?.find((m) => 'unit' in m)?.unit ?? '', o + 72, 16);
+    text(metaOf(it, 'unit'), o + 72, 16);
+    text(groupOf(it), o + 96, 64);
+    const named = menuOf(it).length > 0;
     const whole = (x: number) => Number.isInteger(x);
-    const stepped = toggle || (step > 0 && whole(step) && whole(min) && whole(max)) ? 1 : 0;
-    d.setUint32(o + 88, stepped | midiBits(it), true);
+    const stepped = toggle || named || (step > 0 && whole(step) && whole(min) && whole(max)) ? 1 : 0;
+    d.setUint32(o + 88, stepped | midiBits(it) | (named ? 32 : 0), true);
     d.setUint32(o + 92, ids[i], true);
+  });
+  menus.forEach(({ i, label, value }, k) => {
+    const o = menusAt + k * CFG_MENU;
+    d.setUint32(o, i, true);
+    d.setFloat64(o + 8, value, true);
+    text(label, o + 16, 24);
   });
   // the bargraphs: their count, their table at the block's end
   const bargraphs = bargraphsOf(faust, effect);
