@@ -1629,6 +1629,22 @@ unsafe extern "C" fn tail_get(_p: *const clap_plugin) -> u32 {
 }
 static TAIL: clap_plugin_tail = clap_plugin_tail { get: tail_get };
 
+// ---- io.github.crafics.faust-webclap.bargraphs/1: the patch's bargraphs for a host that reads them ---------------------
+// CLAP has no outputs beside the sound; a host that wants a patch's bargraphs (a meter, a value to modulate by) reads them
+// here after a block — the same values, in the same order, as the page is told (plugin.json names them).
+#[repr(C)]
+pub struct faust_webclap_bargraphs {
+    count: unsafe extern "C" fn(*const clap_plugin) -> u32,
+    get: unsafe extern "C" fn(*const clap_plugin, u32) -> f64,
+}
+unsafe extern "C" fn bargraphs_count(_p: *const clap_plugin) -> u32 {
+    cfg_u32(304).min(MAX_BARGRAPHS as u32)
+}
+unsafe extern "C" fn bargraphs_get(p: *const clap_plugin, k: u32) -> f64 {
+    if k >= bargraphs_count(p) { 0.0 } else { bargraph(k as usize) }
+}
+static BARGRAPHS: faust_webclap_bargraphs = faust_webclap_bargraphs { count: bargraphs_count, get: bargraphs_get };
+
 // ---- the page: clap.gui with the webview API, clap.webview/3 (only when the package carries one) -----------------------
 static WEBVIEW_API: &[u8] = b"webview\0";
 static PAGE: &[u8] = b"index.html";
@@ -1900,6 +1916,9 @@ unsafe extern "C" fn plugin_get_extension(_p: *const clap_plugin, id: *const c_c
     }
     if has_ui() && streq(id, b"clap.webview/3\0") {
         return ptr::addr_of!(WEBVIEW).cast();
+    }
+    if cfg_u32(304) > 0 && streq(id, b"io.github.crafics.faust-webclap.bargraphs/1\0") {
+        return ptr::addr_of!(BARGRAPHS).cast();
     }
     ptr::null()
 }

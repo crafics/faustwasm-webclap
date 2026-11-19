@@ -607,6 +607,27 @@ effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     // the voice's LFO moves while its note sounds
     expect(lfo2).not.toBe(lfo1);
     expect(Math.abs(lfo2)).toBeLessThanOrEqual(1);
+    // a host reads the same, in the same order (io.github.crafics.faust-webclap.bargraphs/1)
+    expect(host.bargraphCount).toBe(2);
+    expect([host.bargraph(0), host.bargraph(1)]).toEqual(tell());
+    expect(host.bargraph(2)).toBe(0);
+  }, 30_000);
+
+  it('a host reads the bargraphs without a page too; a patch without any offers no extension', async () => {
+    const host = await pluginOf(`import("stdfaust.lib");
+process = os.osc(2) : hbargraph("lfo", -1, 1);`);
+    expect(host.page).toBe(false);
+    expect(host.bargraphCount).toBe(1);
+    const seen = new Set<number>();
+    for (let k = 0; k < 100; k++) {
+      const [out] = host.process();
+      // the bargraph holds the block's last sample of what it measures
+      expect(Math.abs(host.bargraph(0) - out[out.length - 1])).toBeLessThan(1e-6);
+      seen.add(host.bargraph(0));
+    }
+    expect(seen.size).toBeGreaterThan(50);
+    const plain = await pluginOf(SYNTH, 2);
+    expect(plain.bargraphCount).toBe(0);
   }, 30_000);
 
   it("a hand's long drag while the host does not process: its begin, its last value and its end reach the host, a flush asked", async () => {

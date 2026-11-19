@@ -50,6 +50,10 @@ needed to make a plugin — the built adapter ships with the package.
 - **State** (`clap.state`), **latency** (none), **tail** (`clap.tail`, measured on the built plugin).
 - **A page of its own** (`--ui <dir>`): any `index.html` is the plugin's interface, through `clap.gui` with the webview
   API and `clap.webview/3` — see below.
+- **Bargraphs for a host**: CLAP has no outputs beside the sound, so a plugin with bargraphs offers its own extension,
+  `io.github.crafics.faust-webclap.bargraphs/1` — `count(plugin) → u32`, `get(plugin, k) → f64`, read after a block,
+  in the order `plugin.json` names them (the values its page is told). A host that does not know it passes it by.
+  `ClapHost` reads it: `bargraphCount`, `bargraph(k)`.
 
 Limits: 32 voices, 8 channels, one audio port in and out, 16 soundfiles; as many params as the config block holds
 (`MAX_PARAMS`, 398) and 64 bargraphs.

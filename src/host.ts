@@ -103,6 +103,9 @@ export class ClapHost {
   readonly notes: boolean;
   /** The plugin offers a page (clap.gui with the webview API, clap.webview/3). */
   readonly page: boolean;
+  /** How many bargraphs it lets a host read (io.github.crafics.faust-webclap.bargraphs/1; 0 without). */
+  readonly bargraphCount: number;
+  private bargraphsExt = 0;
   /** What the plugin sent its page (clap.webview/3 send), in order. */
   readonly toPage: Uint8Array[] = [];
   /** How often the plugin asked for a flush (clap.params request_flush). */
@@ -212,6 +215,8 @@ export class ClapHost {
     this.paramsExt = this.extension('clap.params');
     this.stateExt = this.extension('clap.state');
     this.page = !!this.extension('clap.gui') && !!this.extension('clap.webview/3');
+    this.bargraphsExt = this.extension('io.github.crafics.faust-webclap.bargraphs/1');
+    this.bargraphCount = this.bargraphsExt ? this.fn(this.u32(this.bargraphsExt))(this.plugin) >>> 0 : 0;
     this.outList = x.malloc(8);
     this.view().setUint32(this.outList, 0, true);
     this.view().setUint32(this.outList + 4, this.base + 4, true);
@@ -359,6 +364,10 @@ export class ClapHost {
   latency(): number | null {
     const ext = this.extension('clap.latency');
     return ext ? this.fn(this.u32(ext))(this.plugin) >>> 0 : null;
+  }
+  /** Its bargraph `k` now (after a block), in plugin.json's order. */
+  bargraph(k: number): number {
+    return this.bargraphsExt ? this.fn(this.u32(this.bargraphsExt + 4))(this.plugin, k) : 0;
   }
   tail(): number | null {
     const ext = this.extension('clap.tail');
