@@ -30,8 +30,7 @@
         <p id="what">This page is a small host: it plays the plugin and shows the page the plugin brought along.</p>
       </div>
       <div class="row">
-        <button id="sound">Turn the sound on</button>
-        <button id="note" class="plain" disabled>Hold for a note</button>
+        <button id="sound">Play</button>
         <button id="transport" class="plain">Play the transport</button>
       </div>
       <iframe id="page" title="The plugin's page"></iframe>
@@ -56,8 +55,12 @@
       host.activate(ctx.sampleRate, BLOCK);
       $('title').textContent = host.descriptor.name;
       document.title = `${host.descriptor.name} — faust-webclap`;
-      $('note').disabled = !host.notes;
-      $('what').textContent += host.descriptor.features.includes('instrument') ? ' This one is an instrument: hold the button for a note.' : ' This one is an effect: it is given a plucked tone to work on.';
+      // an instrument is played a few notes over and over, an effect is given a plucked tone to work on — so there is
+      // sound to hear while a hand is on a control of the page
+      const sings = host.descriptor.features.includes('instrument');
+      const labels = sings ? ['Play notes', 'Stop the notes'] : ['Play a tone through it', 'Stop the tone'];
+      $('sound').textContent = labels[0];
+      $('what').textContent += sings ? ' This one is an instrument: it is played a few notes, over and over.' : ' This one is an effect: it is given a plucked tone to work on.';
 
       // ---- the page: the plugin names it as a file: URI under the bundle's path it was given — mapped to where the bundle is
       const pageFrame = $('page');
@@ -77,36 +80,51 @@
       } else pageFrame.hidden = true;
 
       // ---- the sound: the plugin's blocks, its notes and what it tells the host
-      let events = [];
-      let frame = 0;
-      const tone = (n) => Math.sin((n * 2 * Math.PI * 220) / ctx.sampleRate) * 0.5 * Math.exp((-6 * (n % (ctx.sampleRate / 2))) / ctx.sampleRate);
+      const STEP = ctx.sampleRate / 2; // a note, or a pluck of the tone, twice a second
+      const KEYS = [57, 60, 64, 60];
+      const tone = (n) => Math.sin((n * 2 * Math.PI * 220) / ctx.sampleRate) * 0.5 * Math.exp((-6 * (n % STEP)) / ctx.sampleRate);
+      let sounding = false;
+      let frame = 0; // the samples since the playing began
+      let held = -1;
       let beats = 0;
       let playing = false;
       const told = [];
+      let level = 0; // the loudest sample since the status line was last written
       const node = ctx.createScriptProcessor(BLOCK * 2, Math.max(host.audioIn, 1), Math.max(host.audioOut, 1));
       node.onaudioprocess = (e) => {
         for (let at = 0; at < e.outputBuffer.length; at += BLOCK) {
           host.setTransport(playing, 120, beats);
           if (playing) beats += (BLOCK / ctx.sampleRate) * 2;
-          // (an effect is given something to work on: a plucked tone, twice a second)
-          const inputs = Array.from({ length: host.audioIn }, () => Float32Array.from({ length: BLOCK }, (_, i) => tone(frame + i)));
-          frame += BLOCK;
+          const events = [];
+          const place = frame % STEP;
+          if (sings && sounding && place < BLOCK) {
+            // a step begins: its note on
+            held = KEYS[Math.floor(frame / STEP) % KEYS.length];
+            events.push({ time: 0, type: 'on', key: held, velocity: 0.8 });
+          } else if (held >= 0 && (!sounding || place >= STEP * 0.6)) {
+            events.push({ time: 0, type: 'off', key: held });
+            held = -1;
+          }
+          const inputs = Array.from({ length: host.audioIn }, () => (sounding ? Float32Array.from({ length: BLOCK }, (_, i) => tone(frame + i)) : new Float32Array(BLOCK)));
+          if (sounding) frame += BLOCK;
           const out = host.process(events, inputs);
-          events = [];
           out.forEach((ch, c) => e.outputBuffer.getChannelData(c).set(ch, at));
+          for (const ch of out) for (const v of ch) if (Math.abs(v) > level) level = Math.abs(v);
           told.push(...host.told());
         }
       };
       node.connect(ctx.destination);
-      $('sound').onclick = () => (ctx.state === 'running' ? ctx.suspend() : ctx.resume());
+      $('sound').onclick = () => {
+        sounding = !sounding;
+        if (sounding) frame = 0;
+        $('sound').textContent = labels[sounding ? 1 : 0];
+        ctx.resume();
+      };
       $('transport').onclick = () => {
         playing = !playing;
         $('transport').textContent = playing ? 'Stop the transport' : 'Play the transport';
         ctx.resume();
       };
-      const key = (on) => events.push({ time: 0, type: on ? 'on' : 'off', key: 60, velocity: 0.8 });
-      $('note').onpointerdown = () => key(true);
-      $('note').onpointerup = $('note').onpointerleave = () => key(false);
 
       let flushed = 0;
       const show = () => {
@@ -118,14 +136,14 @@
             told.push(...host.told());
           }
         }
-        $('sound').textContent = ctx.state === 'running' ? 'Turn the sound off' : 'Turn the sound on';
         const last = told.splice(0).map((t) => (t.type === 'value' ? `value ${t.value.toFixed(3)}` : t.type) + ` of ${host.params.find((p) => p.id === t.id)?.name}`);
         if (last.length) $('status').dataset.told = last.at(-1);
         $('status').textContent = [
-          `sound ${ctx.state === 'running' ? 'on' : 'off — turn it on above'}; the page: ${host.page ? pageFrame.src : 'none in this bundle (build with --ui)'}`,
+          `${sounding ? 'playing' : 'not playing — press the first button'}, level ${level.toFixed(3)}; the page: ${host.page ? pageFrame.src : 'none in this bundle (build with --ui)'}`,
           `params: ${host.params.map((p) => `${p.name} ${host.value(p.id).toFixed(3)}`).join(', ') || 'none'}`,
           `the plugin told the host last: ${$('status').dataset.told ?? 'nothing yet'}`,
         ].join('\n');
+        level = 0;
         requestAnimationFrame(show);
       };
       show();

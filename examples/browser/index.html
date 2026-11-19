@@ -42,11 +42,11 @@
         <section aria-labelledby="plugin-title">
           <h2 id="plugin-title">The plugin <small id="plugin-name">not built yet</small></h2>
           <canvas id="wave" width="900" height="192" aria-label="The first two seconds of the plugin's sound"></canvas>
+          <p class="where caption">Its first two seconds, every control where the patch puts it. To hear it and to play with it: its page, below.</p>
           <dl class="facts" id="facts"></dl>
           <ul class="controls" id="controls" aria-label="The plugin's controls"></ul>
           <div class="spring"></div>
           <div class="row">
-            <button id="play" disabled>Play two seconds</button>
             <a id="download" class="button plain" hidden>Download</a>
           </div>
           <p id="where" class="where"></p>
@@ -64,8 +64,8 @@
               </select>
             </small>
           </h2>
+          <p id="live-said" class="where">Build the plugin to see its page and to hear it.</p>
           <iframe id="live" title="The plugin just built, with its page" hidden></iframe>
-          <p id="live-said" class="where">Build the plugin to see its page.</p>
         </section>
       </div>
 
@@ -248,7 +248,7 @@ plugin.set('filter/bright', 1200);</code></pre>
         const as = $('as').value;
         $('live').src = `host/?plugin=../live/&embed=1&build=${builds}${as ? `&as=${encodeURIComponent(as)}` : ''}`;
         $('live').hidden = false;
-        $('live-said').textContent = 'Played here by a small host of this page: turn the sound on, move a control.';
+        $('live-said').textContent = 'This is the plugin itself, played by a small host of this page: press the first button, then move a control and hear it.';
       }
       async function showPage(files) {
         try {
@@ -306,7 +306,6 @@ plugin.set('filter/bright', 1200);</code></pre>
           link.download = `${folder}.tar.gz`;
           link.textContent = `Download ${folder}.tar.gz`;
           link.hidden = false;
-          $('play').disabled = false;
           // (a host has one place for instruments and another for effects: which this is)
           $('where').textContent = description.instrument
             ? 'An instrument: in a host it goes where instruments go, and is played with notes.'
@@ -320,16 +319,6 @@ plugin.set('filter/bright', 1200);</code></pre>
 
       $('build').onclick = build;
       matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => preview && draw(preview[0]));
-      let playing = null;
-      $('play').onclick = () => {
-        playing?.close();
-        const ctx = (playing = new AudioContext());
-        const buffer = ctx.createBuffer(preview.length, preview[0].length, SR);
-        preview.forEach((ch, c) => buffer.copyToChannel(ch, c));
-        const node = new AudioBufferSourceNode(ctx, { buffer });
-        node.connect(ctx.destination);
-        node.start();
-      };
       await build();
     </script>
   </body>

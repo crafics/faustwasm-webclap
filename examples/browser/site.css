@@ -286,6 +286,12 @@ textarea {
   font-size: 0.9rem;
   color: var(--quiet);
 }
+.where.caption {
+  margin: 6px 0 0;
+}
+#live-said {
+  margin: 0 0 12px;
+}
 
 /* ---- the sections below */
 main > section {
