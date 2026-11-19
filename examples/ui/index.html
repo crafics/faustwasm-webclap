@@ -22,7 +22,8 @@
       [hidden] { display: none !important; }
       body { margin: 0; padding: 14px 16px; font: var(--weight) 13px/1.4 var(--font); background: var(--ground); color: var(--ink); }
       header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
-      h1 { font-size: 15px; font-weight: var(--strong); margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      h1 { font-size: 15px; font-weight: var(--strong); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #kind { flex: 1; color: var(--quiet); white-space: nowrap; }
       #transport { color: var(--quiet); font-variant-numeric: tabular-nums; white-space: nowrap; }
       #transport.playing { color: var(--accent); }
       .rows { display: grid; grid-template-columns: minmax(70px, max-content) 1fr minmax(64px, max-content); gap: 7px 12px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
@@ -45,6 +46,7 @@
   <body>
     <header>
       <h1 id="name">…</h1>
+      <span id="kind"></span>
       <span id="transport"></span>
     </header>
     <div class="rows" id="params"></div>
@@ -58,6 +60,7 @@
       document.title = description.name;
       // (a look may tell an instrument from an effect: html[data-kind])
       document.documentElement.dataset.kind = description.instrument ? 'instrument' : 'effect';
+      document.getElementById('kind').textContent = description.instrument ? (description.voices ? `Instrument, ${description.voices} voices` : 'Instrument') : 'Effect';
       // the look of the host this page is shown in, when there is one for it: themes/<look>.css over theme.css
       const looks = [
         [/opendaw/i, 'opendaw'],

@@ -55,7 +55,7 @@
       $('title').textContent = host.descriptor.name;
       document.title = `${host.descriptor.name} — faust-webclap`;
       $('note').disabled = !host.notes;
-      if (host.audioIn) $('what').textContent += ' An effect is given a plucked tone to work on.';
+      $('what').textContent += host.descriptor.features.includes('instrument') ? ' This one is an instrument: hold the button for a note.' : ' This one is an effect: it is given a plucked tone to work on.';
 
       // ---- the page: the plugin names it as a file: URI under the bundle's path it was given — mapped to where the bundle is
       const pageFrame = $('page');

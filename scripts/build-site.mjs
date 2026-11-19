@@ -35,8 +35,8 @@ for (const f of ['index.html', 'site.css']) cpSync(path.join(examples, 'browser'
 cpSync(path.join(examples, 'host'), path.join(site, 'host'), { recursive: true });
 // (the page every plugin made on the front page brings along)
 cpSync(path.join(examples, 'ui'), path.join(site, 'ui'), { recursive: true });
-// the library: its modules and the adapter (no types, no command)
-for (const f of readdirSync(dist)) if ((f.endsWith('.js') && f !== 'cli.js') || f.endsWith('.wasm')) cpSync(path.join(dist, f), path.join(site, 'lib', f));
+// the library: its modules, the adapter and the adapter's notices (no types, no command)
+for (const f of readdirSync(dist)) if ((f.endsWith('.js') && f !== 'cli.js') || f.endsWith('.wasm') || f === 'THIRD-PARTY-NOTICES.md') cpSync(path.join(dist, f), path.join(site, 'lib', f));
 // faustwasm: its module and the compiler it loads
 const faustwasm = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
 cpSync(path.join(faustwasm, 'dist', 'esm', 'index.js'), path.join(site, 'faustwasm', 'dist', 'esm', 'index.js'));

@@ -254,6 +254,11 @@ textarea {
 .spring {
   flex: 1;
 }
+.where {
+  margin: 10px 0 0;
+  font-size: 0.9rem;
+  color: var(--quiet);
+}
 
 /* ---- the sections below */
 main > section {
@@ -276,8 +281,8 @@ main > section {
 .examples .kind {
   display: block;
   margin-top: 4px;
-  font-size: 0.86rem;
-  color: var(--quiet);
+  font-size: 0.9rem;
+  font-weight: 600;
 }
 .examples p {
   margin: 0;

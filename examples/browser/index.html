@@ -49,12 +49,16 @@
             <button id="play" disabled>Play two seconds</button>
             <a id="download" class="button plain" hidden>Download</a>
           </div>
+          <p id="where" class="where"></p>
         </section>
       </div>
 
       <section aria-labelledby="examples-title">
         <h2 id="examples-title">Patches to start from</h2>
-        <p>Load one into the editor above, or open it as it comes out: a plugin with a page of its own, played on this site.</p>
+        <p>
+          Load one into the editor above, or open it as it comes out: a plugin with a page of its own, played on this site.
+          Each says what it is — a host has one place for instruments and another for effects.
+        </p>
         <ul class="examples" id="examples"></ul>
       </section>
 
@@ -175,6 +179,8 @@ plugin.set('filter/bright', 1200);</code></pre>
         ['theme.css', await bytesOf('ui/theme.css')],
         ...(await Promise.all(['opendaw', 'bitwig', 'ableton'].map(async (look) => [`themes/${look}.css`, await bytesOf(`ui/themes/${look}.css`)]))),
         ['faust-webclap-ui.js', await bytesOf('lib/ui.js')],
+        // (the notices of what the adapter is built from go with every plugin)
+        ['THIRD-PARTY-NOTICES.md', await bytesOf('lib/THIRD-PARTY-NOTICES.md')],
       ];
       /** What the plugin last built plays in two seconds, a channel each. */
       let preview = null;
@@ -254,6 +260,10 @@ plugin.set('filter/bright', 1200);</code></pre>
           link.textContent = `Download ${folder}.tar.gz`;
           link.hidden = false;
           $('play').disabled = false;
+          // (a host has one place for instruments and another for effects: which this is)
+          $('where').textContent = description.instrument
+            ? 'An instrument: in a host it goes where instruments go, and is played with notes.'
+            : 'An effect: in a host it goes after an instrument or on a track with sound — not where instruments go.';
           say(`Built: ${info.name}, ${kind}.`);
         } catch (e) {
           say(`It did not build.\n${String(e?.message ?? e).trim()}`, true);
