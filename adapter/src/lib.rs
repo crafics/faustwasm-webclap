@@ -1156,6 +1156,11 @@ unsafe extern "C" fn plugin_process(_p: *const clap_plugin, process: *const clap
     if !pr.transport.is_null() {
         let t = &*pr.transport;
         if t.flags & TRANSPORT_HAS_TEMPO != 0 {
+            // the wait for the next tick is in samples at the old tempo: what is left of the tick, at the new one —
+            // else every tick of a tempo ramp comes late and the clock stays behind the host's beat after it
+            if t.tempo >= 1.0 && TRANSPORT_BPM >= 1.0 && t.tempo != TRANSPORT_BPM {
+                CLOCK_WAIT *= TRANSPORT_BPM / t.tempo;
+            }
             TRANSPORT_BPM = t.tempo;
         }
         // (CLAP_BEATTIME_FACTOR: a beat is 2^31)

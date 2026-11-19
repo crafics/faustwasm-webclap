@@ -254,6 +254,29 @@ process = clk, play;`;
     expect(edges(after.clk)).toEqual([]);
   }, 30_000);
 
+  it("a tempo ramp: each tick where the host's beats say, during it and after (the wait rescaled as the tempo moves)", async () => {
+    const host = await pluginOf(SYNC);
+    // 120 → 140 bpm over 2 s, block by block, then steady: 3 s
+    const blocks = Math.round((3 * SR) / BLOCK);
+    const clk: number[] = [];
+    const ideal: number[] = [];
+    let beats = 0;
+    for (let b = 0; b < blocks; b++) {
+      const t = (b * BLOCK) / SR;
+      const bpm = t < 2 ? 120 + 10 * t : 140;
+      host.setTransport(true, bpm, beats);
+      clk.push(...host.process()[0]);
+      // the ticks this block holds: where beats·24 passes a whole number (the first on the first sample)
+      const step = bpm / 60 / SR;
+      for (let k = Math.ceil(beats * 24 - 1e-9); k < (beats + BLOCK * step) * 24 - 1e-9; k++) if (k > 0) ideal.push(b * BLOCK + (k / 24 - beats) / step);
+      beats += BLOCK * step;
+    }
+    const got = edges(clk);
+    expect(got.length).toBe(ideal.length);
+    // each within the sample it falls in (the adapter rounds a tick up to its sample)
+    expect(Math.max(...got.map((g, k) => Math.abs(g - ideal[k])))).toBeLessThanOrEqual(1);
+  }, 30_000);
+
   it('a patch without a clock control is not cut at the ticks — it plays as in faustwasm while the transport runs', async () => {
     const host = await pluginOf(SYNTH, 2);
     host.play(true);
