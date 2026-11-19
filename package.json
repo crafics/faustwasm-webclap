@@ -41,7 +41,8 @@
     "build:ts": "tsc -p tsconfig.json",
     "build": "npm run build:adapter && npm run build:ts",
     "test": "vitest run",
-    "example": "node scripts/serve.mjs"
+    "site": "node scripts/build-site.mjs",
+    "example": "node scripts/build-site.mjs && node scripts/serve.mjs"
   },
   "peerDependencies": {
     "@grame/faustwasm": ">=0.21.1"

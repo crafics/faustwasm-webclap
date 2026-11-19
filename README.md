@@ -100,8 +100,8 @@ plugin.end('filter/cutoff'); // … and lets go: the host records automation bet
 of your own. `examples/host` shows a plugin with its page without a DAW:
 
 ```
-faust-webclap examples/keys.dsp --ui examples/ui --out examples/out
-npm run example    # http://localhost:8080/examples/host/?plugin=/examples/out/keys.wclap/
+npm run build
+npm run example    # http://localhost:8080/host/?plugin=../plugins/keys.wclap/
 ```
 
 The page's address is a `file:` URI under the bundle's path the host gave at init, as `clap.webview/3` asks; the
@@ -116,11 +116,12 @@ itself needs no server: with faustwasm on the page, a patch is compiled, made a 
 
 ```
 npm run build
-npm run example    # http://localhost:8080/ — examples/browser/index.html
+npm run example    # http://localhost:8080/
 ```
 
-The page (one file, no bundler) compiles the patch in its text field, shows what the plugin is, plays two seconds of
-it and gives the package as a download. Tried in Chrome.
+The page (`examples/browser`, one file, no bundler) compiles the patch in its text field, shows what the plugin is,
+plays two seconds of it and gives the package as a download. Tried in Chrome. `npm run example` lays the examples
+out as a small site (`site/`) and serves it on this machine; the same site is the repository's GitHub Pages.
 
 ## Building
 

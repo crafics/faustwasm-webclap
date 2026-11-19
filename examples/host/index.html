@@ -6,8 +6,9 @@
   A plugin and its page tried without a DAW: this page is a small host — it plays the plugin of a bundle and shows the
   bundle's page in a frame, the two talking as clap.webview/3 has them talk. For working on a page of your own:
 
-    faust-webclap examples/keys.dsp --ui examples/ui --out examples/out
-    npm run example      →  http://localhost:8080/examples/host/?plugin=/examples/out/keys.wclap/
+    npm run example      →  http://localhost:8080/host/?plugin=../plugins/keys.wclap/
+
+  (the example patch with the example page; a bundle of your own: build it into site/plugins/ and name it there.)
 
   (The host is this package's test host, src/host.ts: it speaks what these plugins speak, not all of CLAP.)
 -->
@@ -35,7 +36,7 @@
     <pre id="status">Loading …</pre>
 
     <script type="module">
-      import { ClapHost } from '/dist/index.js';
+      import { ClapHost } from '../lib/index.js';
 
       const BLOCK = 128;
       const $ = (id) => document.getElementById(id);

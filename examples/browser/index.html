@@ -4,7 +4,8 @@
   SPDX-License-Identifier: MIT
 
   faust-webclap in a browser: a patch compiled by faustwasm, made a WebCLAP plugin, played and offered as a download —
-  all on this page, no server-side step. Served by `npm run example` (it needs the package built: `npm run build`).
+  all on this page, no server-side step. Part of the examples' site: `npm run example` (scripts/build-site.mjs lays
+  it out — this page at its root, the library in lib/, faustwasm in faustwasm/).
 -->
 <html lang="en">
   <head>
@@ -21,7 +22,10 @@
   </head>
   <body>
     <h1>faust-webclap in the browser</h1>
-    <p>The patch below is compiled by faustwasm and made a WebCLAP plugin on this page.</p>
+    <p>
+      The patch below is compiled by faustwasm and made a WebCLAP plugin on this page — nothing leaves your browser.
+      A plugin with a page of its own: <a href="host/?plugin=../plugins/keys.wclap/">the example, played here</a>.
+    </p>
     <textarea id="source" spellcheck="false">declare options "[nvoices:4]";
 import("stdfaust.lib");
 
@@ -44,8 +48,8 @@ effect = par(i, 2, _ <: _, de.fdelay(96000, ma.SR * time) * echo :> _);
     <pre id="status">Loading the Faust compiler …</pre>
 
     <script type="module">
-      import * as faustwasm from '/node_modules/@grame/faustwasm/dist/esm/index.js';
-      import { ClapHost, compilePlugin, packageFolder, pluginPackage, tar } from '/dist/index.js';
+      import * as faustwasm from './faustwasm/dist/esm/index.js';
+      import { ClapHost, compilePlugin, packageFolder, pluginPackage, tar } from './lib/index.js';
 
       const SR = 48000;
       const BLOCK = 128;
@@ -53,8 +57,8 @@ effect = par(i, 2, _ <: _, de.fdelay(96000, ma.SR * time) * echo :> _);
       const $ = (id) => document.getElementById(id);
       const say = (text) => ($('status').textContent = text);
 
-      const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile('/node_modules/@grame/faustwasm/libfaust-wasm/libfaust-wasm.js')));
-      const adapter = new Uint8Array(await (await fetch('/dist/faust-webclap.wasm')).arrayBuffer());
+      const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile(new URL('faustwasm/libfaust-wasm/libfaust-wasm.js', document.baseURI).href)));
+      const adapter = new Uint8Array(await (await fetch(new URL('lib/faust-webclap.wasm', document.baseURI))).arrayBuffer());
       /** What the plugin last built plays in two seconds, a channel each. */
       let preview = null;
 
