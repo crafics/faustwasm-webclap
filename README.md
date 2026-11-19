@@ -76,7 +76,8 @@ const archive = tar(packageFolder(info.name), files); // gzip it: zlib, or a bro
 ```
 
 Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
-`ClapHost` is a small CLAP host for the plugins made here — the tests and the tail measurement play through it.
+`ClapHost` is a small CLAP host for the plugins made here — the tests and the tail measurement play through it. On
+its own (`@crafics/faust-webclap/host`, no imports) it plays in an AudioWorklet too, which has no `TextEncoder`.
 
 ## A page for your plugin
 

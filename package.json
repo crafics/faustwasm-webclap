@@ -18,6 +18,10 @@
       "types": "./dist/ui.d.ts",
       "default": "./dist/ui.js"
     },
+    "./host": {
+      "types": "./dist/host.d.ts",
+      "default": "./dist/host.js"
+    },
     "./adapter.wasm": "./dist/faust-webclap.wasm"
   },
   "bin": {
