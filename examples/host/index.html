@@ -90,8 +90,19 @@
       let playing = false;
       const told = [];
       let level = 0; // the loudest sample since the status line was last written
-      const node = ctx.createScriptProcessor(BLOCK * 2, Math.max(host.audioIn, 1), Math.max(host.audioOut, 1));
+      // The frames the browser asks for at a time (?buffer=… for another). This host makes its sound on the page's own
+      // thread, where the browser calls for small buffers unevenly: at 256 frames every second one came too late to be
+      // played — it crackled — at 2048 none (measured in Chrome, 2026-11-19). That is 43 ms from a control to the ear:
+      // fine for trying a page. A host for playing makes its sound on the audio thread.
+      const BUFFER = Number(new URLSearchParams(location.search).get('buffer')) || 2048;
+      // how the sound's work goes: the longest a buffer took to make, and how often one came too late to be played
+      const work = { worst: 0, late: 0, buffers: 0, last: 0 };
+      const node = ctx.createScriptProcessor(BUFFER, Math.max(host.audioIn, 1), Math.max(host.audioOut, 1));
       node.onaudioprocess = (e) => {
+        const began = performance.now();
+        if (work.last && began - work.last > (1000 * BUFFER * 1.6) / ctx.sampleRate) work.late++;
+        work.last = began;
+        work.buffers++;
         for (let at = 0; at < e.outputBuffer.length; at += BLOCK) {
           host.setTransport(playing, 120, beats);
           if (playing) beats += (BLOCK / ctx.sampleRate) * 2;
@@ -112,8 +123,10 @@
           for (const ch of out) for (const v of ch) if (Math.abs(v) > level) level = Math.abs(v);
           told.push(...host.told());
         }
+        work.worst = Math.max(work.worst, performance.now() - began);
       };
       node.connect(ctx.destination);
+      window.work = work;
       $('sound').onclick = () => {
         sounding = !sounding;
         if (sounding) frame = 0;
@@ -139,7 +152,7 @@
         const last = told.splice(0).map((t) => (t.type === 'value' ? `value ${t.value.toFixed(3)}` : t.type) + ` of ${host.params.find((p) => p.id === t.id)?.name}`);
         if (last.length) $('status').dataset.told = last.at(-1);
         $('status').textContent = [
-          `${sounding ? 'playing' : 'not playing — press the first button'}, level ${level.toFixed(3)}; the page: ${host.page ? pageFrame.src : 'none in this bundle (build with --ui)'}`,
+          `${sounding ? 'playing' : 'not playing — press the first button'}, level ${level.toFixed(3)}, ${work.late} of ${work.buffers} buffers late; the page: ${host.page ? pageFrame.src : 'none in this bundle (build with --ui)'}`,
           `params: ${host.params.map((p) => `${p.name} ${host.value(p.id).toFixed(3)}`).join(', ') || 'none'}`,
           `the plugin told the host last: ${$('status').dataset.told ?? 'nothing yet'}`,
         ].join('\n');
