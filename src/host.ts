@@ -1,0 +1,454 @@
+/*
+ * Copyright (c) 2026 Mani Weber
+ * SPDX-License-Identifier: MIT
+ */
+
+/**
+ * A small CLAP host for one WebCLAP module without imports — the ones this package builds: the tests play
+ * a plugin through it against faustwasm, and its tail is measured through it. It speaks what the adapter
+ * speaks: the factory, audio and note ports, params (with text), state, notes and param values on their sample, the
+ * transport's tempo, what the plugin tells the host (values, gestures), latency and tail, the page (clap.gui webview,
+ * clap.webview/3: its uri, a message from it). Not a host for anyone's plugin.
+ *
+ * The plugin calls back into the host (the event list, the state streams) through its function table, and a table holds
+ * only wasm functions — so a few lines of wasm, written here as bytes, wrap the JavaScript ones.
+ */
+
+export type ClapEvent =
+  | { time: number; type: 'on' | 'off'; key: number; velocity?: number; channel?: number }
+  | { time: number; type: 'param'; id: number; value: number }
+  | { time: number; type: 'midi'; data: [number, number, number] };
+
+/** What the plugin told the host in a block or a flush: a value, or a gesture's begin or end. */
+export type ClapOut = { type: 'value'; id: number; value: number } | { type: 'begin' | 'end'; id: number };
+
+export interface ClapParam {
+  id: number;
+  name: string;
+  min: number;
+  max: number;
+  init: number;
+  stepped: boolean;
+  /** CLAP_PARAM_IS_AUTOMATABLE. */
+  automatable: boolean;
+}
+
+// the C structs on wasm32, their offsets
+const PLUGIN = { init: 8, activate: 16, process: 36, extension: 40 };
+const DESC = { id: 12, name: 16, vendor: 20, version: 36, features: 44 };
+const INFO = { id: 0, flags: 4, name: 12, min: 1296, max: 1304, init: 1312, size: 1320 };
+const EVENT_SIZE = 48;
+const EVENTS = 256;
+
+/** The wrappers: size(list), get(list, i), write(stream, ptr, n), read(stream, ptr, n), push(list, event), the host's
+ *  get_extension(host, id) and its clap.webview send(host, ptr, n) — each calls its import. */
+function trampolineBytes(): Uint8Array<ArrayBuffer> {
+  const str = (s: string) => [s.length, ...[...s].map((c) => c.charCodeAt(0))];
+  const section = (id: number, body: number[]) => [id, body.length, ...body];
+  const names = ['size', 'get', 'write', 'read', 'push', 'ext', 'send', 'flush'];
+  const types = [0, 1, 2, 2, 1, 1, 3, 4];
+  const params = [1, 2, 3, 3, 2, 2, 3, 1];
+  const bodies = names.map((_, i) => {
+    const b = [0, ...Array.from({ length: params[i] }, (_, k) => [0x20, k]).flat(), 0x10, i, 0x0b];
+    return [b.length, ...b];
+  });
+  return new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...section(1, [5, 0x60, 1, 0x7f, 1, 0x7f, 0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 3, 0x7f, 0x7f, 0x7e, 1, 0x7e, 0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 1, 0x7f, 0]),
+    ...section(2, [names.length, ...names.flatMap((n, i) => [...str('h'), ...str(n), 0x00, types[i]])]),
+    ...section(3, [names.length, ...types]),
+    ...section(7, [names.length, ...names.flatMap((n, i) => [...str(n), 0x00, names.length + i])]),
+    ...section(10, [names.length, ...bodies.flat()]),
+  ]); // prettier-ignore
+}
+
+/** UTF-8 by hand: an AudioWorklet's scope has no TextEncoder / TextDecoder, and a host may play there. */
+function utf8Encode(s: string): Uint8Array {
+  const out: number[] = [];
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  return Uint8Array.from(out);
+}
+function utf8Decode(b: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < b.length; ) {
+    const x = b[i++];
+    let c = x;
+    if (x >= 0xf0) c = ((x & 7) << 18) | ((b[i++] & 63) << 12) | ((b[i++] & 63) << 6) | (b[i++] & 63);
+    else if (x >= 0xe0) c = ((x & 15) << 12) | ((b[i++] & 63) << 6) | (b[i++] & 63);
+    else if (x >= 0xc0) c = ((x & 31) << 6) | (b[i++] & 63);
+    s += String.fromCodePoint(c);
+  }
+  return s;
+}
+
+export class ClapHost {
+  /** Where this host says the plugin's bundle is (clap_entry.init) — the plugin's page is a `file:` URI under it. */
+  static readonly BUNDLE = '/plugin.wclap';
+  readonly descriptor: { id: string; name: string; vendor: string; version: string; features: string[] };
+  readonly params: ClapParam[] = [];
+  readonly audioIn: number;
+  readonly audioOut: number;
+  readonly notes: boolean;
+  /** The plugin offers a page (clap.gui with the webview API, clap.webview/3). */
+  readonly page: boolean;
+  /** What the plugin sent its page (clap.webview/3 send), in order. */
+  readonly toPage: Uint8Array[] = [];
+  /** How often the plugin asked for a flush (clap.params request_flush). */
+  flushesAsked = 0;
+  private x: any;
+  private host = 0;
+  private hostWebview = 0;
+  private hostParams = 0;
+  private outEvents: ClapOut[] = [];
+  private outList = 0;
+  private plugin = 0;
+  private paramsExt = 0;
+  private stateExt = 0;
+  private events: number[] = [];
+  private stream: number[] = [];
+  private readAt = 0;
+  private base = 0;
+  private pool = 0;
+  private list = 0;
+  private transport = 0;
+  private proc = 0;
+  private ins: number[] = [];
+  private outs: number[] = [];
+  private scratch = 0;
+  private frames = 0;
+
+  private constructor(x: any) {
+    this.x = x;
+    const table: WebAssembly.Table = x.__indirect_function_table;
+    const t: any = new WebAssembly.Instance(new WebAssembly.Module(trampolineBytes()), {
+      h: {
+        size: () => this.events.length,
+        get: (_l: number, i: number) => this.events[i],
+        write: (_s: number, p: number, n: bigint) => {
+          this.stream.push(...new Uint8Array(this.x.memory.buffer, p, Number(n)));
+          return n;
+        },
+        read: (_s: number, p: number, n: bigint) => {
+          const k = Math.min(Number(n), this.stream.length - this.readAt);
+          new Uint8Array(this.x.memory.buffer).set(this.stream.slice(this.readAt, this.readAt + k), p);
+          this.readAt += k;
+          return BigInt(k);
+        },
+        push: (_l: number, e: number) => {
+          const d = this.view();
+          const type = d.getUint16(e + 10, true);
+          const id = d.getUint32(e + 16, true);
+          if (type === 5) this.outEvents.push({ type: 'value', id, value: d.getFloat64(e + 40, true) });
+          else if (type === 7 || type === 8) this.outEvents.push({ type: type === 7 ? 'begin' : 'end', id });
+          return 1;
+        },
+        ext: (_h: number, id: number) => {
+          const name = this.cstr(id);
+          return name === 'clap.webview/3' ? this.hostWebview : name === 'clap.params' ? this.hostParams : 0;
+        },
+        flush: () => {
+          this.flushesAsked++;
+        },
+        send: (_h: number, p: number, n: number) => {
+          this.toPage.push(new Uint8Array(this.x.memory.buffer.slice(p, p + n)));
+          return 1;
+        },
+      },
+    }).exports;
+    this.base = table.length;
+    table.grow(8);
+    ['size', 'get', 'write', 'read', 'push', 'ext', 'send', 'flush'].forEach((k, i) => table.set(this.base + i, t[k]));
+    // the host: its get_extension (offset 32 of clap_host) — clap.webview/3, whose send keeps what the page is told
+    this.host = x.malloc(48);
+    new Uint8Array(x.memory.buffer, this.host, 48).fill(0);
+    this.view().setUint32(this.host + 32, this.base + 5, true);
+    this.hostWebview = x.malloc(4);
+    this.view().setUint32(this.hostWebview, this.base + 6, true);
+    // clap_host_params: rescan, clear (never called here), request_flush
+    this.hostParams = x.malloc(12);
+    new Uint8Array(x.memory.buffer, this.hostParams, 12).fill(0);
+    this.view().setUint32(this.hostParams + 8, this.base + 7, true);
+
+    const entry = x.clap_entry.value;
+    if (!this.fn(this.u32(entry + 12))(this.text(ClapHost.BUNDLE))) throw new Error('clap_entry.init failed');
+    const factory = this.fn(this.u32(entry + 20))(this.text('clap.plugin-factory'));
+    if (!factory) throw new Error('no plugin factory');
+    const desc = this.fn(this.u32(factory + 4))(factory, 0);
+    const features: string[] = [];
+    for (let f = this.u32(desc + DESC.features); f && this.u32(f); f += 4) features.push(this.cstr(this.u32(f)));
+    this.descriptor = {
+      id: this.cstr(this.u32(desc + DESC.id)),
+      name: this.cstr(this.u32(desc + DESC.name)),
+      vendor: this.cstr(this.u32(desc + DESC.vendor)),
+      version: this.cstr(this.u32(desc + DESC.version)),
+      features,
+    };
+    this.plugin = this.fn(this.u32(factory + 8))(factory, this.host, this.u32(desc + DESC.id));
+    if (!this.plugin || !this.fn(this.u32(this.plugin + PLUGIN.init))(this.plugin)) throw new Error('the plugin did not start');
+    const ports = this.extension('clap.audio-ports');
+    const channels = (input: boolean) => {
+      if (!ports || !this.fn(this.u32(ports))(this.plugin, input)) return 0;
+      const info = x.malloc(296);
+      this.fn(this.u32(ports + 4))(this.plugin, 0, input, info);
+      return this.u32(info + 264);
+    };
+    this.audioIn = channels(true);
+    this.audioOut = channels(false);
+    const notes = this.extension('clap.note-ports');
+    this.notes = !!notes && this.fn(this.u32(notes))(this.plugin, true) > 0;
+    this.paramsExt = this.extension('clap.params');
+    this.stateExt = this.extension('clap.state');
+    this.page = !!this.extension('clap.gui') && !!this.extension('clap.webview/3');
+    this.outList = x.malloc(8);
+    this.view().setUint32(this.outList, 0, true);
+    this.view().setUint32(this.outList + 4, this.base + 4, true);
+    this.scratch = x.malloc(INFO.size);
+    if (this.paramsExt) {
+      const n = this.fn(this.u32(this.paramsExt))(this.plugin);
+      for (let i = 0; i < n; i++) {
+        this.fn(this.u32(this.paramsExt + 4))(this.plugin, i, this.scratch);
+        const d = this.view();
+        this.params.push({
+          id: this.u32(this.scratch + INFO.id),
+          name: this.cstr(this.scratch + INFO.name),
+          min: d.getFloat64(this.scratch + INFO.min, true),
+          max: d.getFloat64(this.scratch + INFO.max, true),
+          init: d.getFloat64(this.scratch + INFO.init, true),
+          stepped: (this.u32(this.scratch + INFO.flags) & 1) !== 0,
+          automatable: (this.u32(this.scratch + INFO.flags) & (1 << 5)) !== 0,
+        });
+      }
+    }
+  }
+
+  /** The plugin in `bytes`, started (not yet activated). */
+  static async load(bytes: Uint8Array<ArrayBuffer>): Promise<ClapHost> {
+    return ClapHost.of(await WebAssembly.compile(bytes));
+  }
+  /** The plugin of a compiled module, started (not yet activated). */
+  static of(module: WebAssembly.Module): ClapHost {
+    return new ClapHost(new WebAssembly.Instance(module, {}).exports);
+  }
+
+  /** Ready to play at `sampleRate`, blocks of up to `frames`, at `bpm` (the transport not playing). */
+  activate(sampleRate: number, frames: number, bpm = 120): void {
+    const x = this.x;
+    this.frames = frames;
+    if (!this.fn(this.u32(this.plugin + PLUGIN.activate))(this.plugin, sampleRate, 1, frames)) throw new Error('activate failed');
+    const buffer = (n: number, chans: number[]) => {
+      const arr = x.malloc(4 * Math.max(n, 1));
+      for (let c = 0; c < n; c++) {
+        chans.push(x.malloc(4 * frames));
+        this.view().setUint32(arr + 4 * c, chans[c], true);
+      }
+      const b = x.malloc(24);
+      const d = this.view();
+      d.setUint32(b, arr, true);
+      d.setUint32(b + 4, 0, true);
+      d.setUint32(b + 8, n, true);
+      d.setUint32(b + 12, 0, true);
+      d.setBigUint64(b + 16, 0n, true);
+      return b;
+    };
+    const ain = buffer(this.audioIn, this.ins);
+    const aout = buffer(this.audioOut, this.outs);
+    this.pool = x.malloc(EVENT_SIZE * EVENTS);
+    this.list = x.malloc(12);
+    this.transport = x.malloc(48);
+    this.proc = x.malloc(40);
+    const d = this.view();
+    d.setUint32(this.list, 0, true);
+    d.setUint32(this.list + 4, this.base, true);
+    d.setUint32(this.list + 8, this.base + 1, true);
+    d.setUint32(this.transport, 48, true);
+    d.setUint16(this.transport + 10, 9, true); // CLAP_EVENT_TRANSPORT
+    d.setUint32(this.transport + 16, 1, true); // has tempo, not playing
+    d.setFloat64(this.transport + 40, bpm, true);
+    d.setUint32(this.proc + 8, frames, true);
+    d.setUint32(this.proc + 12, this.transport, true);
+    d.setUint32(this.proc + 16, this.audioIn ? ain : 0, true);
+    d.setUint32(this.proc + 20, aout, true);
+    d.setUint32(this.proc + 24, this.audioIn ? 1 : 0, true);
+    d.setUint32(this.proc + 28, 1, true);
+    d.setUint32(this.proc + 32, this.list, true);
+    d.setUint32(this.proc + 36, this.outList, true);
+  }
+
+  /** One block: `events` (sorted by time) on their samples, `inputs` per input channel; the output channels (copies).
+   *  What the plugin told the host meanwhile: `told()`. */
+  process(events: ClapEvent[] = [], inputs: Float32Array[] = []): Float32Array[] {
+    if (events.length > EVENTS) throw new Error(`at most ${EVENTS} events a block`);
+    this.events = events.map((e, i) => this.event(e, this.pool + i * EVENT_SIZE));
+    const f = new Float32Array(this.x.memory.buffer);
+    this.ins.forEach((p, c) => f.set(inputs[c] ?? new Float32Array(this.frames), p / 4));
+    this.fn(this.u32(this.plugin + PLUGIN.process))(this.plugin, this.proc);
+    this.events = [];
+    const g = new Float32Array(this.x.memory.buffer);
+    return this.outs.map((p) => g.slice(p / 4, p / 4 + this.frames));
+  }
+
+  /** The host's transport plays (from the next block) or stands. */
+  play(playing: boolean): void {
+    this.view().setUint32(this.transport + 16, 1 | (playing ? 1 << 4 : 0), true);
+  }
+  /** The whole transport the next block is given: playing, its tempo, its position in beats. */
+  setTransport(playing: boolean, bpm: number, beats: number): void {
+    const d = this.view();
+    d.setUint32(this.transport + 16, 1 | 2 | (playing ? 1 << 4 : 0), true); // has tempo, has beat time, playing
+    d.setBigInt64(this.transport + 24, BigInt(Math.round(beats * 2147483648)), true);
+    d.setFloat64(this.transport + 40, bpm, true);
+  }
+
+  /** `n` frames (at most the activated block) with `events` (their time from the range's start) into `outputs` from
+   *  `from` on — a block split where the transport changes; an effect's `inputs` read from the same place (none: silence). */
+  render(outputs: Float32Array[], from: number, n: number, events: ClapEvent[] = [], inputs: Float32Array[] = []): void {
+    if (events.length > EVENTS) throw new Error(`at most ${EVENTS} events a block`);
+    this.events = events.map((e, i) => this.event(e, this.pool + i * EVENT_SIZE));
+    const d = this.view();
+    d.setUint32(this.proc + 8, n, true);
+    if (this.ins.length) {
+      const f = new Float32Array(this.x.memory.buffer);
+      this.ins.forEach((p, c) => (inputs[c] ? f.set(inputs[c].subarray(from, from + n), p / 4) : f.fill(0, p / 4, p / 4 + n)));
+    }
+    this.fn(this.u32(this.plugin + PLUGIN.process))(this.plugin, this.proc);
+    this.events = [];
+    d.setUint32(this.proc + 8, this.frames, true);
+    const g = new Float32Array(this.x.memory.buffer);
+    for (let c = 0; c < outputs.length && c < this.outs.length; c++) outputs[c].set(g.subarray(this.outs[c] / 4, this.outs[c] / 4 + n), from);
+  }
+
+  value(id: number): number {
+    this.fn(this.u32(this.paramsExt + 8))(this.plugin, id, this.scratch);
+    return this.view().getFloat64(this.scratch, true);
+  }
+  valueToText(id: number, value: number): string | null {
+    return this.fn(this.u32(this.paramsExt + 12))(this.plugin, id, value, this.scratch, 256) ? this.cstr(this.scratch) : null;
+  }
+  textToValue(id: number, text: string): number | null {
+    const at = this.text(text);
+    return this.fn(this.u32(this.paramsExt + 16))(this.plugin, id, at, this.scratch) ? this.view().getFloat64(this.scratch, true) : null;
+  }
+  /** Param values set outside processing (params.flush) — what the plugin tells back lands in `told()`. */
+  flush(events: ClapEvent[] = []): void {
+    this.events = events.map((e, i) => this.event(e, this.pool + i * EVENT_SIZE));
+    this.fn(this.u32(this.paramsExt + 20))(this.plugin, this.list, this.outList);
+    this.events = [];
+  }
+  /** What the plugin told the host since the last call (values, gestures) — taken. */
+  told(): ClapOut[] {
+    const out = this.outEvents;
+    this.outEvents = [];
+    return out;
+  }
+  /** Its latency in samples (clap.latency), its tail in samples (clap.tail; 4294967295: endless) — null without. */
+  latency(): number | null {
+    const ext = this.extension('clap.latency');
+    return ext ? this.fn(this.u32(ext))(this.plugin) >>> 0 : null;
+  }
+  tail(): number | null {
+    const ext = this.extension('clap.tail');
+    return ext ? this.fn(this.u32(ext))(this.plugin) >>> 0 : null;
+  }
+  /** The page: its uri (clap.webview/3 get_uri) and its size (clap.gui get_size). */
+  pageUri(): string {
+    const ext = this.extension('clap.webview/3');
+    // (its length with the NUL — clap.webview/3)
+    const n = this.fn(this.u32(ext))(this.plugin, 0, 0);
+    const at = this.x.malloc(n);
+    this.fn(this.u32(ext))(this.plugin, at, n);
+    return this.cstr(at);
+  }
+  pageSize(): { width: number; height: number } {
+    const ext = this.extension('clap.gui');
+    const at = this.x.malloc(8);
+    if (!this.fn(this.u32(ext + 20))(this.plugin, at, at + 4)) throw new Error('no size');
+    return { width: this.u32(at), height: this.u32(at + 4) };
+  }
+  /** A message from the page (clap.webview/3 receive): whether the plugin took it. */
+  fromPage(bytes: Uint8Array): boolean {
+    const ext = this.extension('clap.webview/3');
+    const at = this.x.malloc(Math.max(bytes.length, 1));
+    new Uint8Array(this.x.memory.buffer).set(bytes, at);
+    return !!this.fn(this.u32(ext + 8))(this.plugin, at, bytes.length);
+  }
+  saveState(): Uint8Array | null {
+    const s = this.stateStream(2);
+    this.stream = [];
+    return this.fn(this.u32(this.stateExt))(this.plugin, s) ? new Uint8Array(this.stream) : null;
+  }
+  loadState(bytes: Uint8Array): boolean {
+    const s = this.stateStream(3);
+    this.stream = [...bytes];
+    this.readAt = 0;
+    return !!this.fn(this.u32(this.stateExt + 4))(this.plugin, s);
+  }
+
+  // ---- memory ----
+  private view() {
+    return new DataView(this.x.memory.buffer);
+  }
+  private u32(p: number): number {
+    return this.view().getUint32(p, true);
+  }
+  private fn(i: number): any {
+    return (this.x.__indirect_function_table as WebAssembly.Table).get(i);
+  }
+  private cstr(p: number): string {
+    const b = new Uint8Array(this.x.memory.buffer);
+    let end = p;
+    while (b[end]) end++;
+    return utf8Decode(b.subarray(p, end));
+  }
+  private text(s: string): number {
+    const bytes = utf8Encode(s);
+    const p = this.x.malloc(bytes.length + 1);
+    const b = new Uint8Array(this.x.memory.buffer);
+    b.set(bytes, p);
+    b[p + bytes.length] = 0;
+    return p;
+  }
+  private extension(id: string): number {
+    return this.fn(this.u32(this.plugin + PLUGIN.extension))(this.plugin, this.text(id));
+  }
+  private stateStream(slot: number): number {
+    const s = this.x.malloc(8);
+    this.view().setUint32(s, 0, true);
+    this.view().setUint32(s + 4, this.base + slot, true);
+    return s;
+  }
+  private event(e: ClapEvent, at: number): number {
+    const d = this.view();
+    new Uint8Array(this.x.memory.buffer, at, EVENT_SIZE).fill(0);
+    d.setUint32(at + 4, e.time, true);
+    if (e.type === 'param') {
+      d.setUint32(at, 48, true);
+      d.setUint16(at + 10, 5, true); // CLAP_EVENT_PARAM_VALUE
+      d.setUint32(at + 16, e.id, true);
+      d.setInt32(at + 24, -1, true);
+      d.setInt16(at + 28, -1, true);
+      d.setInt16(at + 30, -1, true);
+      d.setInt16(at + 32, -1, true);
+      d.setFloat64(at + 40, e.value, true);
+    } else if (e.type === 'midi') {
+      d.setUint32(at, 24, true);
+      d.setUint16(at + 10, 10, true); // CLAP_EVENT_MIDI
+      d.setUint16(at + 16, 0, true);
+      e.data.forEach((b, k) => d.setUint8(at + 18 + k, b));
+    } else {
+      d.setUint32(at, 40, true);
+      d.setUint16(at + 10, e.type === 'on' ? 0 : 1, true); // CLAP_EVENT_NOTE_ON / OFF
+      d.setInt32(at + 16, -1, true);
+      d.setInt16(at + 20, 0, true);
+      d.setInt16(at + 22, e.channel ?? 0, true);
+      d.setInt16(at + 24, e.key, true);
+      d.setFloat64(at + 32, e.velocity ?? 0, true);
+    }
+    return at;
+  }
+}

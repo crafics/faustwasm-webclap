@@ -1,0 +1,631 @@
+/*
+ * Copyright (c) 2026 Mani Weber
+ * SPDX-License-Identifier: MIT
+ */
+
+// A patch as a WebCLAP plugin sounds as it does in faustwasm: the plugin, played
+// through a small CLAP host, against faustwasm's own offline processor — sample by sample, the difference 0. An
+// instrument with its effect, with more notes than voices (a playing and a released voice stolen), one without an
+// effect (the pass-through module), an effect with its input. Then what a host asks besides the sound:
+// the descriptor, the ports, the params with their text, the state.
+//
+// The adapter is built here (cargo, the wasm32 target; a build that is fresh takes a moment).
+
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { compilePlugin, faustParts, voicesOf } from '../src/compile.js';
+import { ClapHost, type ClapEvent } from '../src/host.js';
+import { paramId, pluginBargraphs, pluginModule, pluginParams, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
+import { measureTail } from '../src/tail.js';
+
+const SR = 48000;
+const BLOCK = 128;
+const BPM = 130;
+const ARGS = '-ftz 2 -double';
+
+const SYNTH = `declare options "[nvoices:2]";
+import("stdfaust.lib");
+freq = hslider("freq", 440, 20, 8000, 0.01);
+gain = hslider("gain", 0.5, 0, 1, 0.01);
+gate = button("gate");
+bright = hslider("bright[unit:Hz]", 2400, 200, 9000, 1);
+process = os.sawtooth(freq) : fi.lowpass(2, bright) : *(en.adsr(0.005, 0.1, 0.6, 0.15, gate) * gain) <: _, _;
+effect = par(i, 2, _ <: _, de.fdelay(9600, ma.SR * 0.115) * hslider("echo", 0.3, 0, 0.9, 0.01) :> _);
+`;
+const PLAIN = `declare options "[nvoices:4]";
+import("stdfaust.lib");
+freq = hslider("freq", 440, 20, 8000, 0.01);
+gate = button("gate");
+vel = hslider("vel", 64, 0, 127, 1);
+process = os.triangle(freq) * en.ar(0.002, 0.3, gate) * vel / 127;
+`;
+const EFFECT = `import("stdfaust.lib");
+cut = hslider("cut[unit:Hz]", 800, 50, 5000, 1);
+process = par(i, 2, fi.highpass(1, cut) : ef.cubicnl(0.3, 0));
+`;
+
+let fw: any;
+let compiler: any;
+let adapter: Uint8Array;
+
+beforeAll(async () => {
+  const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
+  fw = await import(pathToFileURL(path.join(dir, 'dist/esm/index.js')).href);
+  compiler = new fw.FaustCompiler(new fw.LibFaust(await fw.instantiateFaustModuleFromFile(path.join(dir, 'libfaust-wasm/libfaust-wasm.js'))));
+  const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
+  execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'pipe' });
+  adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faust_webclap.wasm')));
+}, 180_000);
+
+/** A patch's two Faust modules as the build makes them: an instrument's voice and effect, or the patch and a pass-through. */
+const partsOf = (source: string, voices?: number): Promise<{ faust: FaustPart; effect: FaustPart }> => faustParts(fw, compiler, source, { voices: voices ?? 0, args: ARGS });
+
+/** Decoded samples by name, as faustwasm's addSoundfiles takes them. */
+type Sounds = Record<string, { sampleRate: number; audioBuffer: Float32Array[] }>;
+
+async function bytesOf(source: string, voices?: number, extra: Partial<PluginInfo> = {}, sounds: Sounds = {}): Promise<Uint8Array<ArrayBuffer>> {
+  const { faust, effect } = await partsOf(source, voices);
+  const samples = soundfilesOf(faust.json).map((sf) => ({
+    index: sf.index,
+    parts: sf.names.map((n) => ({ sampleRate: sounds[n].sampleRate, channels: sounds[n].audioBuffer })),
+  }));
+  const bytes = pluginModule(adapter, faust, effect, {
+    id: 'com.example.test.patch',
+    name: 'Patch',
+    vendor: 'Example',
+    version: '1.2.3',
+    ...(voices ? { voices } : {}),
+    ...extra,
+  }, samples);
+  expect(WebAssembly.Module.imports(new WebAssembly.Module(bytes))).toEqual([]);
+  return bytes;
+}
+async function pluginOf(source: string, voices?: number, extra: Partial<PluginInfo> = {}, sounds: Sounds = {}): Promise<ClapHost> {
+  const host = await ClapHost.load(await bytesOf(source, voices, extra, sounds));
+  host.activate(SR, BLOCK, BPM);
+  return host;
+}
+
+interface Note {
+  block: number;
+  key: number;
+  on: boolean;
+  /** All voices are busy: faustwasm's offline keyOn steals at once, a note within a block (the worklet's, the plugin's)
+   *  crossfades at the top of the next one — so the plugin gets it a block early, on its last sample. */
+  steals?: boolean;
+}
+const input = (c: number, i: number) => (i % 9000 === 0 ? 0.9 : 0) + 0.2 * Math.sin((2 * Math.PI * (110 + 55 * c) * i) / SR);
+
+/** The largest difference between the plugin and faustwasm over `blocks`, and the reference's peak. */
+async function compare(host: ClapHost, source: string, blocks: number, voices?: number, notes: Note[] = [], sounds: Sounds = {}) {
+  const g = voices ? new fw.FaustPolyDspGenerator() : new fw.FaustMonoDspGenerator();
+  await g.compile(compiler, 'reference', source, ARGS);
+  if (Object.keys(sounds).length) g.addSoundfiles(sounds);
+  const ref = voices ? await g.createOfflineProcessor(SR, BLOCK, voices) : await g.createOfflineProcessor(SR, BLOCK);
+  let worst = 0;
+  let peak = 0;
+  for (let b = 0; b < blocks; b++) {
+    const inputs = Array.from({ length: host.audioIn }, (_, c) => Float32Array.from({ length: BLOCK }, (_, i) => input(c, b * BLOCK + i)));
+    for (const n of notes) if (n.block === b) n.on ? ref.keyOn(0, n.key, 100) : ref.keyOff(0, n.key, 0);
+    const expected: Float32Array[] = ref.render(inputs, BLOCK);
+    const events: ClapEvent[] = notes
+      .filter((n) => (n.steals ? n.block - 1 : n.block) === b)
+      .map((n) => ({ time: n.steals ? BLOCK - 1 : 0, type: n.on ? 'on' : 'off', key: n.key, velocity: 100 / 127 }));
+    const got = host.process(events, inputs);
+    expect(got.length).toBe(expected.length);
+    got.forEach((ch, c) =>
+      ch.forEach((v, i) => {
+        worst = Math.max(worst, Math.abs(v - expected[c][i]));
+        peak = Math.max(peak, Math.abs(expected[c][i]));
+      }),
+    );
+  }
+  return { worst, peak };
+}
+
+describe('a patch as a WebCLAP plugin sounds as in faustwasm', () => {
+  it('an instrument with its effect — a chord on two voices: a playing voice stolen, then a released one', async () => {
+    const host = await pluginOf(SYNTH, 2);
+    const notes: Note[] = [
+      { block: 0, key: 48, on: true },
+      { block: 0, key: 55, on: true },
+      { block: 60, key: 60, on: true, steals: true },
+      { block: 150, key: 55, on: false },
+      { block: 150, key: 60, on: false },
+      { block: 160, key: 64, on: true, steals: true },
+      { block: 260, key: 64, on: false },
+      { block: 260, key: 48, on: false },
+    ];
+    const { worst, peak } = await compare(host, SYNTH, 400, 2, notes);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 30_000);
+
+  it('an instrument without an effect — through the pass-through module, the velocity on vel', async () => {
+    const host = await pluginOf(PLAIN, 4);
+    const notes: Note[] = [60, 64, 67].flatMap((key, i) => [
+      { block: i * 10, key, on: true },
+      { block: 120 + i * 10, key, on: false },
+    ]);
+    const { worst, peak } = await compare(host, PLAIN, 250, 4, notes);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 30_000);
+
+  it('an instrument playing samples — a soundfile of two parts (stereo 48 kHz, mono 44.1 kHz), carried in the module', async () => {
+    const SAMPLER = `declare options "[nvoices:2]";
+import("stdfaust.lib");
+freq = hslider("freq", 440, 20, 8000, 0.01);
+gain = hslider("gain", 0.5, 0, 1, 0.01);
+gate = button("gate");
+part = int(freq > 300);
+at = ba.countup(1000000, gate > gate');
+process = part, at : soundfile("smp[url:{'a.wav';'b.wav'}]", 2) : !, !, *(gain * gate), *(gain * gate);
+`;
+    const tone = (n: number, f: number, rate: number) => Float32Array.from({ length: n }, (_, i) => Math.sin((2 * Math.PI * f * i) / rate) * (1 - i / n));
+    const sounds: Sounds = {
+      'a.wav': { sampleRate: 48000, audioBuffer: [tone(9000, 220, 48000), tone(9000, 330, 48000)] },
+      'b.wav': { sampleRate: 44100, audioBuffer: [tone(7000, 550, 44100)] },
+    };
+    const host = await pluginOf(SAMPLER, 2, {}, sounds);
+    const notes: Note[] = [
+      { block: 0, key: 57, on: true },
+      { block: 20, key: 67, on: true },
+      { block: 50, key: 57, on: false },
+      { block: 70, key: 67, on: false },
+      { block: 80, key: 67, on: true },
+      { block: 120, key: 67, on: false },
+    ];
+    const { worst, peak } = await compare(host, SAMPLER, 140, 2, notes, sounds);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 30_000);
+
+  it("the maths faustwasm gives a patch, as it computes them — abs of an int, isnan, round (half up), remainder (by that round)", async () => {
+    // (-2.5 rounds to -2 in JavaScript, to -3 in libm; remainder(2.5, 1) is -0.5 by Math.round, 0.5 by IEEE)
+    const MATHS = `import("stdfaust.lib");
+h = hslider("h", -2.5, -5, 5, 0.5);
+r = hslider("r", 2.5, -5, 5, 0.5);
+process = _ <: (abs(int(_ * 10)) * 0.01), round(h) * 0.1, remainder(r, 1), ma.isnan(_) * 0.5, round(_ * 7) * 0.05 :> _;
+`;
+    const host = await pluginOf(MATHS);
+    const { worst, peak } = await compare(host, MATHS, 40);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 30_000);
+
+  it('a patch of 200 controls', async () => {
+    const BIG = `process = _ * (${Array.from({ length: 200 }, (_, i) => `hslider("k${i}", 0.001, 0, 1, 0.001)`).join(' + ')});`;
+    const host = await pluginOf(BIG);
+    expect(host.params).toHaveLength(200);
+    const { worst, peak } = await compare(host, BIG, 20);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 60_000);
+
+  it('an effect — its input through it', async () => {
+    const host = await pluginOf(EFFECT);
+    expect([host.audioIn, host.audioOut]).toEqual([2, 2]);
+    const { worst, peak } = await compare(host, EFFECT, 200);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 30_000);
+});
+
+describe("the host's transport plays Faust's MIDI sync controls", () => {
+  const SYNC = `play = checkbox("play[midi:start][midi:stop]");
+clk = checkbox("clk[midi:clock]");
+process = clk, play;`;
+  /** `blocks` blocks, one after another: the clock's channel and the play's. */
+  const run = (host: ClapHost, blocks: number) => {
+    const clk: number[] = [];
+    const play: number[] = [];
+    for (let b = 0; b < blocks; b++) {
+      const out = host.process();
+      clk.push(...out[0]);
+      play.push(...out[1]);
+    }
+    return { clk, play };
+  };
+  /** The samples where a signal changes. */
+  const edges = (x: number[]) => x.flatMap((v, i) => (i > 0 && v !== x[i - 1] ? [i] : []));
+
+  it('[midi:start] 1 as the transport begins, [midi:stop] 0 as it ends; [midi:clock] toggles 24 times a quarter note, on its sample', async () => {
+    const host = await pluginOf(SYNC);
+    expect(host.params.map((p) => p.name)).toEqual(['clk', 'play']);
+    // standing: nothing moves
+    const still = run(host, 4);
+    expect([...new Set(still.clk), ...new Set(still.play)]).toEqual([0, 0]);
+    // 130 bpm at 48 kHz: a tick every 48000·60 / (130·24) = 923.07… samples, the first on the first sample played
+    host.play(true);
+    const { clk, play } = run(host, 40);
+    expect(new Set(play)).toEqual(new Set([1]));
+    expect(clk[0]).toBe(1);
+    const period = (SR * 60) / (BPM * 24);
+    expect(edges(clk)).toEqual(Array.from({ length: 5 }, (_, k) => Math.ceil((k + 1) * period)));
+    // it stands again: play falls, the clock rests where it was
+    host.play(false);
+    const after = run(host, 4);
+    expect(new Set(after.play)).toEqual(new Set([0]));
+    expect(edges(after.clk)).toEqual([]);
+  }, 30_000);
+
+  it('a patch without a clock control is not cut at the ticks — it plays as in faustwasm while the transport runs', async () => {
+    const host = await pluginOf(SYNTH, 2);
+    host.play(true);
+    const { worst, peak } = await compare(host, SYNTH, 120, 2, [{ block: 0, key: 57, on: true }, { block: 80, key: 57, on: false }]);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 30_000);
+});
+
+describe('from a source to its plugin in one step', () => {
+  it('the voices as the patch declares them, the tail measured and written in; without [nvoices] an effect', async () => {
+    const built = await compilePlugin(fw, compiler, adapter, SYNTH, { id: 'com.example.synth', name: 'Synth', vendor: 'Example', version: '1.0.0' }, { args: ARGS });
+    expect(built.voices).toBe(2);
+    expect(built.tail).toBeGreaterThan(0.15);
+    const host = await ClapHost.load(built.module);
+    host.activate(SR, BLOCK, BPM);
+    expect(host.descriptor.features).toEqual(['instrument', 'synthesizer']);
+    expect(host.tail()).toBe(Math.ceil(built.tail * SR));
+    const { worst, peak } = await compare(host, SYNTH, 120, 2, [{ block: 0, key: 57, on: true }, { block: 80, key: 57, on: false }]);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+    const effect = await compilePlugin(fw, compiler, adapter, EFFECT, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0' });
+    expect(effect.voices).toBeUndefined();
+    // the voices declared the faust2xx way
+    expect(voicesOf({ size: 0, inputs: 0, outputs: 1, ui: [], meta: [{ nvoices: '8' }] })).toBe(8);
+    // a patch that plays a sample it was not given: said, not built silent
+    await expect(compilePlugin(fw, compiler, adapter, `process = 0, 0 : soundfile("s[url:{'x.wav'}]", 1) : !, !, _;`, { id: 'a.b', name: 'S', vendor: 'E', version: '1' })).rejects.toThrow('the patch plays "x.wav"');
+  }, 60_000);
+});
+
+describe('what a host asks of the plugin', () => {
+  it('the descriptor and the ports say what it is', async () => {
+    const synth = await pluginOf(SYNTH, 2);
+    expect(synth.descriptor).toEqual({
+      id: 'com.example.test.patch',
+      name: 'Patch',
+      vendor: 'Example',
+      version: '1.2.3',
+      features: ['instrument', 'synthesizer'],
+    });
+    expect([synth.notes, synth.audioIn, synth.audioOut]).toEqual([true, 0, 2]);
+    const effect = await pluginOf(EFFECT);
+    expect(effect.descriptor.features).toEqual(['audio-effect']);
+    // a patch that takes no sound in is an instrument, with voices or without (as faust2clap tells a host)
+    expect((await pluginOf('import("stdfaust.lib");' + String.fromCharCode(10) + 'process = os.osc(440);')).descriptor.features).toEqual(['instrument']);
+    expect(effect.notes).toBe(false);
+  }, 30_000);
+
+  it("the params: the patch's controls (not those the notes and the transport play), with unit and steps", async () => {
+    const host = await pluginOf(SYNTH, 2);
+    expect(host.params.map((p) => [p.name, p.min, p.max, p.init, p.stepped])).toEqual([
+      ['bright', 200, 9000, 2400, true],
+      ['echo', 0, 0.9, 0.3, false],
+    ]);
+    // (CLAP_PARAM_IS_AUTOMATABLE, bit 5: a host records and plays their automation)
+    expect(host.params.every((p) => p.automatable)).toBe(true);
+    const [bright, echo] = host.params.map((p) => p.id);
+    expect(host.valueToText(bright, 2400)).toBe('2400 Hz');
+    expect(host.valueToText(echo, 0.3)).toBe('0.30');
+    expect(host.textToValue(bright, '1234.5 Hz')).toBe(1234.5);
+    expect(host.textToValue(echo, 'loud')).toBeNull();
+  }, 30_000);
+
+  it("a control's id is a hash of its Faust path (the patch's own name left out, an effect's marked apart)", async () => {
+    const host = await pluginOf(SYNTH, 2);
+    expect(host.params.map((p) => p.id)).toEqual([paramId(0, '/voice/bright'), paramId(1, '/effect/echo')]);
+    expect(paramId(0, '/A/bright')).toBe(paramId(0, '/B/bright'));
+    expect(paramId(0, '/A/echo')).not.toBe(paramId(1, '/A/echo'));
+  }, 30_000);
+
+  it('the state: the controls where the hand left them, found by their id after the patch changed', async () => {
+    const host = await pluginOf(SYNTH, 2);
+    const [bright, echo] = host.params.map((p) => p.id);
+    host.flush([
+      { time: 0, type: 'param', id: bright, value: 5000 },
+      { time: 0, type: 'param', id: echo, value: 0.6 },
+    ]);
+    const saved = host.saveState()!;
+    host.flush([{ time: 0, type: 'param', id: bright, value: 300 }]);
+    expect(host.value(bright)).toBe(300);
+    expect(host.loadState(saved)).toBe(true);
+    expect([host.value(bright), host.value(echo)]).toEqual([5000, 0.6]);
+    expect(host.loadState(new Uint8Array([1, 2, 3]))).toBe(false);
+    // a control added before them: theirs come back, the new one keeps its own
+    // (a control the sound uses — one it did not use, Faust would drop — and named before them: the places move)
+    const grown = await pluginOf(
+      SYNTH.replace('bright = ', 'drive = hslider("[0]drive", 0.2, 0, 1, 0.01);\nbright = ').replace('os.sawtooth(freq) :', 'os.sawtooth(freq) * (1 + drive) :'),
+      2,
+    );
+    expect(grown.params.map((p) => p.name)).toEqual(['drive', 'bright', 'echo']);
+    expect(grown.loadState(saved)).toBe(true);
+    expect(grown.params.map((p) => [p.name, grown.value(p.id)])).toEqual([
+      ['drive', 0.2],
+      ['bright', 5000],
+      ['echo', 0.6],
+    ]);
+  }, 30_000);
+
+  it('latency none; the tail as long as it sounds on — measured on the built plugin, endless when it never falls silent', async () => {
+    const synth = await bytesOf(SYNTH, 2);
+    const { seconds, silent } = await measureTail(synth);
+    expect(silent).toBe(false);
+    // (the voice's release, 0.15 s, and the echo's feedback at 0.3: a few repeats)
+    expect(seconds).toBeGreaterThan(0.15);
+    expect(seconds).toBeLessThan(5);
+    const host = await ClapHost.load(withTail(synth, seconds));
+    host.activate(SR, BLOCK);
+    expect(host.latency()).toBe(0);
+    expect(host.tail()).toBe(Math.ceil(seconds * SR));
+    expect((await measureTail(await bytesOf(EFFECT))).seconds).toBeLessThan(0.01);
+    expect(await measureTail(await bytesOf('process = +~_;'))).toEqual({ seconds: -1, silent: false });
+    // a level knob scales the sound, not how long it rings; at zero there is nothing to measure — said, and endless
+    const quiet = await measureTail(await bytesOf(SYNTH.replace('* gain) <: _, _;', '* gain * hslider("level", 0.01, 0, 1, 0.01)) <: _, _;'), 2));
+    expect(Math.abs(quiet.seconds - seconds)).toBeLessThan(0.05);
+    expect(await measureTail(await bytesOf(SYNTH.replace('* gain) <: _, _;', '* gain * hslider("level", 0, 0, 1, 0.01)) <: _, _;'), 2))).toEqual({ seconds: -1, silent: true });
+    // (not measured yet: endless, as configure writes it)
+    const unmeasured = await ClapHost.load(synth);
+    unmeasured.activate(SR, BLOCK);
+    expect(unmeasured.tail()).toBe(0xffffffff);
+  }, 60_000);
+
+  it('the page: clap.gui with the webview API and clap.webview/3 when the package carries one — its values and gestures reach the host', async () => {
+    expect((await pluginOf(SYNTH, 2)).page).toBe(false);
+    const host = await pluginOf(SYNTH, 2, { ui: { width: 640, height: 360 } });
+    expect(host.page).toBe(true);
+    // a file: URI under the bundle's path the host gave at init — a host maps it to where the bundle's files are
+    expect(host.pageUri()).toBe('file:///plugin.wclap/index.html');
+    expect(host.pageSize()).toEqual({ width: 640, height: 360 });
+    const bright = host.params[0].id;
+    const message = (kind: number, value?: number) => {
+      const b = new Uint8Array(value === undefined ? 5 : 13);
+      const d = new DataView(b.buffer);
+      d.setUint8(0, kind);
+      d.setUint32(1, bright, true);
+      if (value !== undefined) d.setFloat64(5, value, true);
+      return b;
+    };
+    expect(host.fromPage(message(7))).toBe(true);
+    expect(host.fromPage(message(5, 99999))).toBe(true);
+    expect(host.fromPage(message(8))).toBe(true);
+    expect(host.fromPage(new Uint8Array([5, 1, 2, 3, 4]))).toBe(false);
+    // applied on the audio side at the next block, and told to the host — the value held to its range
+    host.process();
+    expect(host.told()).toEqual([
+      { type: 'begin', id: bright },
+      { type: 'value', id: bright, value: 9000 },
+      { type: 'end', id: bright },
+    ]);
+    expect(host.value(bright)).toBe(9000);
+  }, 30_000);
+
+  it('MIDI onto the controls as faustwasm maps them: [midi:ctrl N], [midi:ctrl N M] on its channel, [midi:pitchwheel]; CC 123 lets the voices go', async () => {
+    const source = `declare options "[nvoices:2]";
+import("stdfaust.lib");
+freq = hslider("freq", 440, 20, 2000, 0.01);
+gain = hslider("gain", 0.5, 0, 1, 0.01);
+gate = button("gate");
+cut = hslider("cut[midi:ctrl 74]", 0.5, 0, 1, 0.001);
+ch2 = hslider("ch2[midi:ctrl 7 2]", 0, 0, 10, 0.1);
+bend = hslider("bend[midi:pitchwheel]", 0, -2, 2, 0.001);
+process = os.osc(freq * (1 + bend * 0.01)) * gain * gate * (cut + ch2) <: _, _;`;
+    const host = await pluginOf(source, 2);
+    const id = (name: string) => host.params.find((p) => p.name === name)!.id;
+    const midi = (...data: [number, number, number]): ClapEvent => ({ time: 0, type: 'midi', data });
+    host.process([midi(0xb0, 74, 127)]);
+    expect(host.value(id('cut'))).toBe(1);
+    host.process([midi(0xb0, 74, 0)]);
+    expect(host.value(id('cut'))).toBe(0);
+    // [midi:ctrl 7 2]: channel 2 only (status 0xB1), not channel 1
+    host.process([midi(0xb0, 7, 127)]);
+    expect(host.value(id('ch2'))).toBe(0);
+    host.process([midi(0xb1, 7, 127)]);
+    expect(host.value(id('ch2'))).toBe(10);
+    // the wheel: 0..16383 laid onto -2..2 — its middle (8192) a hair above 0, as faustwasm's remap has it
+    host.process([midi(0xe0, 0, 0x40)]);
+    expect(host.value(id('bend'))).toBeCloseTo(-2 + (8192 / 16383) * 4, 12);
+    // a note sounding; CC 123 on its channel lets it go — the gate falls, the patch (no envelope) is silent
+    const loud = (out: Float32Array[]) => out[0].some((x) => Math.abs(x) > 1e-4);
+    expect(loud(host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }]))).toBe(true);
+    host.process([midi(0xb0, 123, 0)]);
+    expect(loud(host.process())).toBe(false);
+    // an effect that listens to MIDI has a note input, one that does not has none
+    expect((await pluginOf('process = _ * hslider("vol[midi:ctrl 1]", 1, 0, 1, 0.01);')).notes).toBe(true);
+    expect((await pluginOf('process = _ * hslider("vol", 1, 0, 1, 0.01);')).notes).toBe(false);
+  }, 30_000);
+
+  /** The plugin and faustwasm given the same MIDI bytes before the same blocks: the largest difference, the peak. */
+  async function compareMidi(source: string, voices: number | undefined, blocks: number, steps: { block: number; data: [number, number, number] }[]) {
+    const host = await pluginOf(source, voices);
+    const g = voices ? new fw.FaustPolyDspGenerator() : new fw.FaustMonoDspGenerator();
+    await g.compile(compiler, 'reference', source, ARGS);
+    const ref = voices ? await g.createOfflineProcessor(SR, BLOCK, voices) : await g.createOfflineProcessor(SR, BLOCK);
+    let worst = 0;
+    let peak = 0;
+    for (let b = 0; b < blocks; b++) {
+      const at = steps.filter((s) => s.block === b);
+      const inputs = Array.from({ length: host.audioIn }, (_, c) => Float32Array.from({ length: BLOCK }, (_, i) => input(c, b * BLOCK + i)));
+      for (const s of at) ref.midiMessage(s.data);
+      const expected: Float32Array[] = ref.render(inputs, BLOCK);
+      const got = host.process(at.map((s) => ({ time: 0, type: 'midi' as const, data: s.data })), inputs);
+      got.forEach((ch, c) =>
+        ch.forEach((v, i) => {
+          worst = Math.max(worst, Math.abs(v - expected[c][i]));
+          peak = Math.max(peak, Math.abs(expected[c][i]));
+        }),
+      );
+    }
+    return { host, worst, peak };
+  }
+
+  it('[midi:key N], [midi:keyon N], [midi:keyoff N] (on a channel or any) on a patch without voices — as faustwasm', async () => {
+    const source = `import("stdfaust.lib");
+k60 = hslider("k60[midi:key 60]", 0, 0, 10, 0.01);
+on62 = hslider("on62[midi:keyon 62]", 0, -1, 1, 0.001);
+off62 = hslider("off62[midi:keyoff 62]", 0, 0, 1, 0.001);
+k64 = hslider("k64[midi:key 64 2]", 0, 0, 1, 0.001);
+process = _ * (k60 + on62 + off62 + k64 * 3);`;
+    const { host, worst, peak } = await compareMidi(source, undefined, 70, [
+      { block: 5, data: [0x90, 60, 100] },
+      { block: 15, data: [0x80, 60, 30] },
+      { block: 20, data: [0x90, 62, 127] },
+      { block: 30, data: [0x90, 62, 0] },
+      { block: 40, data: [0x80, 62, 64] },
+      { block: 45, data: [0x90, 64, 100] },
+      { block: 50, data: [0x91, 64, 100] },
+      { block: 60, data: [0x81, 64, 0] },
+    ]);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+    // a host's notes (CLAP, velocity 0..1, their channel) reach them the same way — and give an effect a note input
+    expect(host.notes).toBe(true);
+    const id = (name: string) => host.params.find((p) => p.name === name)!.id;
+    host.process([{ time: 0, type: 'on', key: 62, velocity: 0.5 }]);
+    expect(host.value(id('on62'))).toBe(0);
+    host.process([{ time: 0, type: 'off', key: 62, velocity: 0.25 }]);
+    expect(host.value(id('off62'))).toBe(0.25);
+    host.process([{ time: 0, type: 'on', key: 64, velocity: 1, channel: 0 }]);
+    expect(host.value(id('k64'))).toBe(0);
+    host.process([{ time: 0, type: 'on', key: 64, velocity: 1, channel: 1 }]);
+    expect(host.value(id('k64'))).toBe(1);
+  }, 30_000);
+
+  it("a note's end finds its voice by channel and key — two voices on one key, one let go", async () => {
+    const source = `declare options "[nvoices:3]";
+import("stdfaust.lib");
+freq = hslider("freq", 440, 20, 2000, 0.01);
+gain = hslider("gain", 0.5, 0, 1, 0.01);
+gate = button("gate");
+process = os.osc(freq) * gain * gate <: _, _;`;
+    const { worst, peak } = await compareMidi(source, 3, 60, [
+      { block: 0, data: [0x90, 60, 127] },
+      { block: 2, data: [0x91, 60, 32] },
+      { block: 20, data: [0x81, 60, 0] },
+      { block: 40, data: [0x80, 60, 0] },
+    ]);
+    expect(peak).toBeGreaterThan(0.5);
+    expect(worst).toBe(0);
+  }, 30_000);
+
+  it('[midichannel:N] — the patch hears that channel alone, notes and controls', async () => {
+    const source = `declare options "[nvoices:2][midichannel:2]";
+import("stdfaust.lib");
+freq = hslider("freq", 440, 20, 2000, 0.01);
+gain = hslider("gain", 0.5, 0, 1, 0.01);
+gate = button("gate");
+cut = hslider("cut[midi:ctrl 74]", 0.5, 0, 1, 0.001);
+process = os.osc(freq) * gain * gate * cut <: _, _;`;
+    const { host, worst, peak } = await compareMidi(source, 2, 60, [
+      { block: 0, data: [0x90, 60, 127] },
+      { block: 5, data: [0x91, 64, 127] },
+      { block: 10, data: [0xb0, 74, 127] },
+      { block: 20, data: [0xb1, 74, 20] },
+      { block: 40, data: [0x81, 64, 0] },
+    ]);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+    const loud = (out: Float32Array[]) => out[0].some((x) => Math.abs(x) > 1e-4);
+    expect(loud(host.process([{ time: 0, type: 'on', key: 69, velocity: 1, channel: 0 }]))).toBe(false);
+    expect(loud(host.process([{ time: 0, type: 'on', key: 69, velocity: 1, channel: 1 }]))).toBe(true);
+  }, 30_000);
+
+  it("bargraphs told to the page after the values: the effect's, then the voice's (read from voice 0, as faustwasm)", async () => {
+    const source = `declare options "[nvoices:2]";
+import("stdfaust.lib");
+freq = hslider("freq", 440, 20, 2000, 0.01);
+gain = hslider("gain", 0.5, 0, 1, 0.01);
+gate = button("gate");
+lfo = os.osc(3) : hbargraph("lfo", -1, 1);
+process = os.osc(freq) * gain * gate * (1 + lfo * 0.001) <: _, _;
+effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
+    const { faust, effect } = await partsOf(source, 2);
+    expect(pluginBargraphs(faust.json, effect.json).map((m) => m.label)).toEqual(['fxout', 'lfo']);
+    const host = await pluginOf(source, 2, { ui: { width: 640, height: 360 } });
+    const tell = () => {
+      host.fromPage(new Uint8Array([0]));
+      const b = host.toPage.at(-1)!;
+      const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
+      const end = 24 + d.getUint16(2, true) * 12;
+      expect(d.getUint16(4, true)).toBe(2);
+      expect(b.byteLength).toBe(end + 2 * 8);
+      return [d.getFloat64(end, true), d.getFloat64(end + 8, true)];
+    };
+    host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }]);
+    const [fx1, lfo1] = tell();
+    expect(fx1).toBe(0.75);
+    for (let k = 0; k < 20; k++) host.process();
+    const [, lfo2] = tell();
+    // the voice's LFO moves while its note sounds
+    expect(lfo2).not.toBe(lfo1);
+    expect(Math.abs(lfo2)).toBeLessThanOrEqual(1);
+  }, 30_000);
+
+  it("a hand's long drag while the host does not process: its begin, its last value and its end reach the host, a flush asked", async () => {
+    const host = await pluginOf(SYNTH, 2, { ui: { width: 640, height: 360 } });
+    const id = host.params[0].id;
+    const message = (kind: number, value?: number) => {
+      const b = new Uint8Array(value === undefined ? 5 : 13);
+      const d = new DataView(b.buffer);
+      d.setUint8(0, kind);
+      d.setUint32(1, id, true);
+      if (value !== undefined) d.setFloat64(5, value, true);
+      return b;
+    };
+    // (a value a picture for longer than the queue holds — a host may block the param's automation till the end)
+    expect(host.fromPage(message(7))).toBe(true);
+    for (let k = 0; k < 200; k++) expect(host.fromPage(message(5, 1000 + k))).toBe(true);
+    expect(host.fromPage(message(8))).toBe(true);
+    expect(host.flushesAsked).toBeGreaterThan(0);
+    host.flush();
+    expect(host.told()).toEqual([
+      { type: 'begin', id },
+      { type: 'value', id, value: 1199 },
+      { type: 'end', id },
+    ]);
+  }, 30_000);
+
+  it('the page asks how things stand (a message of kind 0) and is told at once: playing, tempo, beat, every value', async () => {
+    const host = await pluginOf(SYNTH, 2, { ui: { width: 640, height: 360 } });
+    const told = () => {
+      expect(host.fromPage(new Uint8Array([0]))).toBe(true);
+      const b = host.toPage.at(-1)!;
+      const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
+      const n = d.getUint16(2, true);
+      expect(b.byteLength).toBe(24 + n * 12);
+      return {
+        kind: d.getUint8(0),
+        playing: d.getUint8(1) === 1,
+        bpm: d.getFloat64(8, true),
+        beat: d.getFloat64(16, true),
+        values: Object.fromEntries(Array.from({ length: n }, (_, i) => [d.getUint32(24 + i * 12, true), d.getFloat64(28 + i * 12, true)])),
+      };
+    };
+    // standing
+    host.process();
+    const still = told();
+    expect(still.kind).toBe(1);
+    expect(still.playing).toBe(false);
+    expect(still.bpm).toBe(BPM);
+    expect(still.values).toEqual(Object.fromEntries(host.params.map((p) => [p.id, host.value(p.id)])));
+    // playing; a changed value is told as it stands
+    host.play(true);
+    host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }]);
+    for (let k = 0; k < 10; k++) host.process();
+    host.fromPage(new Uint8Array([5, ...new Uint8Array(new Uint32Array([host.params[0].id]).buffer), ...new Uint8Array(new Float64Array([4000]).buffer)]));
+    host.process();
+    const loud = told();
+    expect(loud.playing).toBe(true);
+    expect(loud.values[host.params[0].id]).toBe(4000);
+    // without a page: nothing to tell
+    expect((await pluginOf(SYNTH, 2)).page).toBe(false);
+    // the page knows the params as the plugin offers them: the same ids, in the same order, with their ranges
+    const { faust, effect } = await partsOf(SYNTH, 2);
+    expect(pluginParams(faust.json, effect.json, 2).map(({ id, min, max }) => ({ id, min, max }))).toEqual(host.params.map(({ id, min, max }) => ({ id, min, max })));
+  }, 30_000);
+});

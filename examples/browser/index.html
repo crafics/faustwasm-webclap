@@ -1,0 +1,120 @@
+<!doctype html>
+<!--
+  Copyright (c) 2026 Mani Weber
+  SPDX-License-Identifier: MIT
+
+  faust-webclap in a browser: a patch compiled by faustwasm, made a WebCLAP plugin, played and offered as a download —
+  all on this page, no server-side step. Served by `npm run example` (it needs the package built: `npm run build`).
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>faust-webclap in the browser</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font: 15px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+      textarea { width: 100%; height: 19rem; font: 13px/1.45 ui-monospace, Consolas, monospace; box-sizing: border-box; }
+      button, a.button { font: inherit; padding: 0.4rem 0.9rem; margin: 0.6rem 0.6rem 0.6rem 0; }
+      pre { font: 13px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>faust-webclap in the browser</h1>
+    <p>The patch below is compiled by faustwasm and made a WebCLAP plugin on this page.</p>
+    <textarea id="source" spellcheck="false">declare options "[nvoices:4]";
+import("stdfaust.lib");
+
+freq = hslider("freq", 440, 20, 8000, 0.01);
+gain = hslider("gain", 0.5, 0, 1, 0.01);
+gate = button("gate");
+bright = hslider("bright[unit:Hz]", 2400, 200, 9000, 1);
+
+process = os.sawtooth(freq) : fi.lowpass(2, bright) : *(en.adsr(0.005, 0.1, 0.6, 0.15, gate) * gain) <: _, _;
+
+time = hslider("time[unit:s]", 0.3, 0.01, 1, 0.01);
+echo = hslider("echo", 0.3, 0, 0.9, 0.01);
+effect = par(i, 2, _ <: _, de.fdelay(96000, ma.SR * time) * echo :> _);
+</textarea>
+    <div>
+      <button id="build" disabled>Build the plugin</button>
+      <button id="play" disabled>Play it</button>
+      <a id="download" class="button" hidden>Download</a>
+    </div>
+    <pre id="status">Loading the Faust compiler …</pre>
+
+    <script type="module">
+      import * as faustwasm from '/node_modules/@grame/faustwasm/dist/esm/index.js';
+      import { ClapHost, compilePlugin, packageFolder, pluginPackage, tar } from '/dist/index.js';
+
+      const SR = 48000;
+      const BLOCK = 128;
+      const NAME = 'Browser Keys';
+      const $ = (id) => document.getElementById(id);
+      const say = (text) => ($('status').textContent = text);
+
+      const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile('/node_modules/@grame/faustwasm/libfaust-wasm/libfaust-wasm.js')));
+      const adapter = new Uint8Array(await (await fetch('/dist/faust-webclap.wasm')).arrayBuffer());
+      /** What the plugin last built plays in two seconds, a channel each. */
+      let preview = null;
+
+      /** Two seconds of the plugin: an instrument plays a note for one of them, an effect is given a click each quarter. */
+      async function render(module) {
+        const host = await ClapHost.load(module);
+        host.activate(SR, BLOCK);
+        const blocks = Math.ceil((2 * SR) / BLOCK);
+        const out = Array.from({ length: Math.max(host.audioOut, 1) }, () => new Float32Array(blocks * BLOCK));
+        for (let b = 0; b < blocks; b++) {
+          const events = !host.notes ? [] : b === 0 ? [{ time: 0, type: 'on', key: 60, velocity: 0.8 }] : b === Math.floor(blocks / 2) ? [{ time: 0, type: 'off', key: 60 }] : [];
+          const inputs = Array.from({ length: host.audioIn }, () => Float32Array.from({ length: BLOCK }, (_, i) => ((b * BLOCK + i) % (SR / 2) < 64 ? 0.8 : 0)));
+          host.process(events, inputs).forEach((ch, c) => out[c].set(ch, b * BLOCK));
+        }
+        return { host, out };
+      }
+
+      async function build() {
+        $('build').disabled = true;
+        say('Building …');
+        try {
+          const built = await compilePlugin(faustwasm, compiler, adapter, $('source').value, { id: 'com.example.browser-keys', name: NAME, vendor: 'faust-webclap', version: '1.0.0' });
+          const { host, out } = await render(built.module);
+          preview = out;
+          const peak = out.reduce((m, ch) => ch.reduce((n, v) => Math.max(n, Math.abs(v)), m), 0);
+          // the package, as a web host takes it: <Name>.wclap.tar.gz
+          const folder = packageFolder(NAME);
+          const archive = tar(folder, pluginPackage(built.module, `${NAME}\n`));
+          const gz = await new Response(new Blob([archive]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+          const link = $('download');
+          link.href = URL.createObjectURL(gz);
+          link.download = `${folder}.tar.gz`;
+          link.textContent = `Download ${folder}.tar.gz`;
+          link.hidden = false;
+          $('play').disabled = false;
+          say(
+            [
+              `Built: ${built.voices ? `an instrument of ${built.voices} voices` : host.audioIn ? 'an effect' : 'an instrument'} — ${host.descriptor.features.join(', ')}`,
+              `module.wasm ${built.module.length} bytes, the package ${gz.size} bytes`,
+              `params: ${host.params.map((p) => `${p.name} (${p.min}..${p.max})`).join(', ') || 'none'}`,
+              `tail: ${built.tail < 0 ? 'endless' : built.tail.toFixed(2) + ' s'}`,
+              `two seconds played here: peak ${peak.toFixed(3)}`,
+            ].join('\n'),
+          );
+        } catch (e) {
+          say(`It did not build:\n${e?.message ?? e}`);
+        }
+        $('build').disabled = false;
+      }
+
+      $('build').onclick = build;
+      $('play').onclick = () => {
+        const ctx = new AudioContext();
+        const buffer = ctx.createBuffer(preview.length, preview[0].length, SR);
+        preview.forEach((ch, c) => buffer.copyToChannel(ch, c));
+        const node = new AudioBufferSourceNode(ctx, { buffer });
+        node.connect(ctx.destination);
+        node.start();
+      };
+      await build();
+    </script>
+  </body>
+</html>

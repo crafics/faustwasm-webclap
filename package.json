@@ -1,0 +1,55 @@
+{
+  "name": "@crafics/faust-webclap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Faust patch as a WebCLAP plugin: an adapter (Rust → wasm) merged with the patch's Faust modules into one module without imports.",
+  "keywords": ["faust", "clap", "wclap", "webclap", "wasm", "audio", "plugin", "dsp"],
+  "author": "Mani Weber",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./adapter.wasm": "./dist/faust-webclap.wasm"
+  },
+  "bin": {
+    "faust-webclap": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "src",
+    "adapter/src",
+    "adapter/Cargo.toml",
+    "adapter/Cargo.lock",
+    "adapter/.cargo",
+    "scripts"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:adapter": "node scripts/build-adapter.mjs",
+    "build:ts": "tsc -p tsconfig.json",
+    "build": "npm run build:adapter && npm run build:ts",
+    "test": "vitest run",
+    "example": "node scripts/serve.mjs"
+  },
+  "peerDependencies": {
+    "@grame/faustwasm": ">=0.21.1"
+  },
+  "peerDependenciesMeta": {
+    "@grame/faustwasm": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@grame/faustwasm": "0.21.1",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

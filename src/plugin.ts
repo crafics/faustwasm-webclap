@@ -1,0 +1,324 @@
+/*
+ * Copyright (c) 2026 Mani Weber
+ * SPDX-License-Identifier: MIT
+ */
+
+/**
+ * A Faust patch as one WebCLAP plugin module: the adapter (adapter/, Rust) with
+ * the patch's facts written into its config block, merged with the patch's two Faust modules — "faust" (the patch, or an
+ * instrument's voice) and "effect" (an instrument's effect, or a module passing its input through). Both compiled with
+ * imported memory and `-double`, as faustwasm's createPolyDSPFactory compiles them.
+ *
+ * The block's layout is the adapter's (adapter/src/lib.rs, FAUST_WEBCLAP_CONFIG) — the two change together.
+ */
+import { mergeWasm } from './merge.js';
+import { samplesBlob, withData, type PluginSample } from './samples.js';
+
+/** What the adapter reads of a Faust module's JSON. */
+export interface FaustJson {
+  size: number;
+  inputs: number;
+  outputs: number;
+  ui: FaustUiItem[];
+  /** libfaust's meta of the module (its options, a midichannel). */
+  meta?: Record<string, string>[];
+}
+interface FaustUiItem {
+  type: string;
+  label?: string;
+  address?: string;
+  index?: number;
+  /** A soundfile's: its parts' names, `{'a.wav';'b.wav'}`. */
+  url?: string;
+  min?: number;
+  max?: number;
+  init?: number;
+  step?: number;
+  meta?: Record<string, string>[];
+  items?: FaustUiItem[];
+}
+export interface FaustPart {
+  code: Uint8Array;
+  json: FaustJson;
+}
+export interface PluginInfo {
+  /** Its CLAP id, a reverse domain name: `com.example.warm-keys`. */
+  id: string;
+  name: string;
+  vendor: string;
+  version: string;
+  /** An instrument's voices; absent: an effect. */
+  voices?: number;
+  /** The package carries a page (its `index.html`): the plugin offers clap.gui (webview) and clap.webview/3, this size. */
+  ui?: { width: number; height: number };
+}
+
+const MAGIC = 'FAUSTWC1';
+/** 64 KB: about 670 controls. */
+const CFG_LEN = 65536;
+const CFG_FREQ = 320;
+const CFG_PARAMS = 1344;
+const CFG_PARAM = 96;
+/** The bargraphs a plugin reads for its page, at most; their table ends the block. */
+export const MAX_BARGRAPHS = 64;
+const CFG_BARGRAPHS = CFG_LEN - MAX_BARGRAPHS * 8;
+export const MAX_PARAMS = Math.floor((CFG_BARGRAPHS - CFG_PARAMS) / CFG_PARAM);
+const NONE = 0xffffffff;
+/** Where the samples' segment is (u32) and how long (u32 after it) — samples.ts writes them. */
+const CFG_SAMPLES = 308;
+const INPUTS = new Set(['hslider', 'vslider', 'nentry', 'button', 'checkbox']);
+
+function inputsOf(json: FaustJson): FaustUiItem[] {
+  const out: FaustUiItem[] = [];
+  const walk = (items: FaustUiItem[]) => {
+    for (const it of items) {
+      if (it.items) walk(it.items);
+      else if (INPUTS.has(it.type) && it.index !== undefined) out.push(it);
+    }
+  };
+  walk(json.ui);
+  return out;
+}
+/** The soundfiles a Faust module names: their zone in its DSP and their parts' names, as faustwasm splits them
+ *  (FaustBaseWebAudioDsp.splitSoundfileNames). */
+export function soundfilesOf(json: FaustJson): { label: string; index: number; names: string[] }[] {
+  const out: { label: string; index: number; names: string[] }[] = [];
+  const walk = (items: FaustUiItem[]) => {
+    for (const it of items) {
+      if (it.items) walk(it.items);
+      else if (it.type === 'soundfile' && it.index !== undefined)
+        out.push({
+          label: it.label ?? '?',
+          index: it.index,
+          names: (it.url ?? '')
+            .replace(/^\{|\}$/g, '')
+            .split(';')
+            .map((n) => (n.length <= 2 ? '' : n.substring(1, n.length - 1)).trim())
+            .filter((n) => n.length > 0),
+        });
+    }
+  };
+  walk(json.ui);
+  return out;
+}
+
+/** A patch's bargraphs (its outputs beside the sound) as a plugin reads them for its page: the effect's, then the voice's
+ *  that the effect does not have (faustwasm reads a poly patch's output from its effect when it is there, else voice 0). */
+function bargraphsOf(faust: FaustJson, effect: FaustJson): { target: 0 | 1; it: FaustUiItem }[] {
+  const outs = (json: FaustJson) => {
+    const out: FaustUiItem[] = [];
+    const walk = (items: FaustUiItem[]) => {
+      for (const it of items) {
+        if (it.items) walk(it.items);
+        else if ((it.type === 'hbargraph' || it.type === 'vbargraph') && it.index !== undefined) out.push(it);
+      }
+    };
+    walk(json.ui);
+    return out;
+  };
+  const fx = outs(effect);
+  const fxAt = new Set(fx.map((it) => it.address));
+  const all = [...fx.map((it) => ({ target: 1 as const, it })), ...outs(faust).filter((it) => !fxAt.has(it.address)).map((it) => ({ target: 0 as const, it }))];
+  if (all.length > MAX_BARGRAPHS) throw new Error(`${all.length} bargraphs — a plugin reads at most ${MAX_BARGRAPHS}`);
+  return all;
+}
+
+/** The bargraphs as the plugin's page names them (by their Faust address), in the
+ *  order the plugin tells their values. */
+export function pluginBargraphs(faust: FaustJson, effect: FaustJson): { address: string; label: string }[] {
+  return bargraphsOf(faust, effect).map(({ it }) => ({ address: it.address ?? '', label: it.label ?? it.address ?? '' }));
+}
+
+/**
+ * A control's CLAP id: a hash (FNV-1a, 32 bits) of its Faust path without the patch's own name (the first part — a renamed
+ * patch keeps its ids), an effect's marked apart from a voice's. Stable while the control is where it is: automation and
+ * saved states find it again after the patch changed (a DAW expects that).
+ */
+export function paramId(target: 0 | 1, address: string): number {
+  const path = (target ? 'effect:' : '') + address.split('/').filter(Boolean).slice(1).join('/');
+  let h = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(path)) h = Math.imul(h ^ byte, 0x01000193) >>> 0;
+  return h;
+}
+const ends = (it: FaustUiItem, ...names: string[]) => names.some((n) => (it.address ?? '').endsWith('/' + n));
+
+/** What of a patch's controls the adapter plays itself (an instrument's voice) and what it offers the host
+ *  as its params — each with its id. */
+function controlsOf(faust: FaustJson, effect: FaustJson, instrument: boolean) {
+  const own = inputsOf(faust);
+  // an instrument's voice: the controls the adapter plays (faustwasm's poly labels)
+  const find = (pred: (it: FaustUiItem) => boolean) => own.find(pred)?.index ?? NONE;
+  const roles = instrument
+    ? {
+        freq: find((it) => ends(it, 'freq')),
+        gain: find((it) => ends(it, 'gain')),
+        gate: find((it) => ends(it, 'gate')),
+        key: find((it) => ends(it, 'key')),
+        vel: find((it) => ends(it, 'vel', 'velocity')),
+      }
+    : { freq: NONE, gain: NONE, gate: NONE, key: NONE, vel: NONE };
+  const played = new Set<number>(Object.values(roles));
+  const params = [
+    ...own.filter((it) => !played.has(it.index!)).map((it) => ({ target: 0, it })),
+    ...inputsOf(effect).map((it) => ({ target: 1, it })),
+  ];
+  if (params.length > MAX_PARAMS) throw new Error(`${params.length} controls — a plugin carries at most ${MAX_PARAMS}`);
+  const ids = params.map(({ target, it }) => paramId(target as 0 | 1, it.address ?? it.label ?? ''));
+  const twice = ids.findIndex((id, i) => ids.indexOf(id) !== i);
+  if (twice >= 0) throw new Error(`two controls share a path — "${params[twice].it.address}"; name them apart`);
+  return { roles, params, ids };
+}
+const isToggle = (it: FaustUiItem) => it.type === 'button' || it.type === 'checkbox';
+
+/**
+ * What MIDI a control listens to, as faustwasm reads it (FaustBaseWebAudioDsp.parseUI): `[midi:ctrl N]` or
+ * `[midi:ctrl N M]` (M a channel 1..16, none: any) — bits 8..15 N + 1, bits 16..23 M; exactly `[midi:pitchwheel]` — bit 1
+ * (faustwasm takes no channel for it: "pitchwheel 2" is no pitch wheel there, so none here); `[midi:key N]`,
+ * `[midi:keyon N]`, `[midi:keyoff N]` (each with a channel M or not) — N and M as a ctrl's, bits 24..25 1, 2, 3 (a patch
+ * without voices only: faustwasm's poly dsp gives notes to its voices). The first such meta counts. Beside it Faust's
+ * MIDI sync, played by the host's transport: `[midi:start]` bit 2, `[midi:stop]` bit 3, `[midi:clock]` bit 4.
+ */
+export function midiBits(it: { meta?: Record<string, string>[] }): number {
+  let sync = 0;
+  let bound = 0;
+  for (const m of it.meta ?? []) {
+    const midi = m.midi?.trim();
+    if (midi === undefined) continue;
+    if (midi === 'start') sync |= 4;
+    else if (midi === 'stop') sync |= 8;
+    else if (midi === 'clock') sync |= 16;
+    else if (bound) continue;
+    else if (midi === 'pitchwheel') bound = 2;
+    else {
+      const ctrl = /^ctrl\s(\d+)(?:\s(\d+))?/.exec(midi);
+      const key = /^(key|keyon|keyoff)\s+(\d+)(?:\s+(\d+))?$/.exec(midi);
+      if (ctrl) bound = ((Number(ctrl[1]) + 1) << 8) | (Number(ctrl[2] ?? 0) << 16);
+      else if (key) bound = ((Number(key[2]) + 1) << 8) | (Number(key[3] ?? 0) << 16) | ({ key: 1, keyon: 2, keyoff: 3 }[key[1] as 'key'] << 24);
+    }
+  }
+  return sync | bound;
+}
+
+/** The patch's MIDI channel as faustwasm reads it (FaustBaseWebAudioDsp.parseMidiChannel): `[midichannel:N]` in its
+ *  options, else a `midichannel` meta; 1..16, 0 (or anything else) every channel. */
+export function midiChannelOf(json: FaustJson): number {
+  let value: string | undefined;
+  for (const m of json.meta ?? []) {
+    const found = typeof m.options === 'string' ? /\[midichannel:([^\]]*)\]/.exec(m.options) : null;
+    if (found) value = found[1];
+  }
+  if (value === undefined) for (const m of json.meta ?? []) if (typeof m.midichannel === 'string') value = m.midichannel;
+  if (value === undefined || value.trim() === '') return 0;
+  const channel = /^\s*\d+\s*$/.test(value) ? Number(value) : NaN;
+  return channel >= 0 && channel <= 16 ? channel : 0;
+}
+
+/** The plugin's params as its page knows them: each control's Faust path, its id, its range and start — the
+ *  ones the config block carries, in its order. */
+export function pluginParams(faust: FaustJson, effect: FaustJson, voices?: number): { path: string; id: number; min: number; max: number; init: number }[] {
+  const { params, ids } = controlsOf(faust, effect, voices !== undefined);
+  return params.map(({ it }, i) => ({ path: it.address ?? it.label ?? '', id: ids[i], min: isToggle(it) ? 0 : (it.min ?? 0), max: isToggle(it) ? 1 : (it.max ?? 1), init: it.init ?? 0 }));
+}
+
+/** The adapter with the patch's facts written into its config block (a copy). */
+export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJson, info: PluginInfo): Uint8Array {
+  const magic = new TextEncoder().encode(MAGIC);
+  const at = indexOf(adapter, magic);
+  if (at < 0) throw new Error(`the adapter has no config block ${MAGIC}`);
+  const instrument = info.voices !== undefined;
+  const { roles, params, ids } = controlsOf(faust, effect, instrument);
+
+  const cfg = new Uint8Array(CFG_LEN);
+  const d = new DataView(cfg.buffer);
+  const text = (s: string, off: number, cap: number) => cfg.set(new TextEncoder().encode(s).subarray(0, cap - 1), off);
+  text(MAGIC, 0, 9);
+  const u32s = [
+    instrument ? 1 : 0,
+    faust.size,
+    effect.size,
+    info.voices ?? 1,
+    faust.inputs,
+    faust.outputs,
+    effect.outputs,
+    roles.freq,
+    roles.gain,
+    roles.gate,
+    0,
+    0,
+    roles.key,
+    roles.vel,
+    params.length,
+  ];
+  u32s.forEach((v, i) => d.setUint32(8 + 4 * i, v >>> 0, true));
+  text(info.id, 68, 64);
+  text(info.name, 132, 64);
+  text(info.vendor, 196, 64);
+  text(info.version, 260, 16);
+  d.setUint32(284, info.ui ? 1 : 0, true);
+  // (the tail is measured on the built plugin — withTail; until then: endless)
+  d.setFloat64(288, -1, true);
+  d.setUint32(296, info.ui?.width ?? 0, true);
+  d.setUint32(300, info.ui?.height ?? 0, true);
+  d.setUint32(316, midiChannelOf(faust), true);
+  // each key's frequency as faustwasm computes it (FaustWebAudioDspVoice.midiToFreq), to the last bit
+  for (let key = 0; key < 128; key++) d.setFloat64(CFG_FREQ + 8 * key, 440 * 2 ** ((key - 69) / 12), true);
+  params.forEach(({ target, it }, i) => {
+    const o = CFG_PARAMS + i * CFG_PARAM;
+    const toggle = isToggle(it);
+    const min = toggle ? 0 : (it.min ?? 0);
+    const max = toggle ? 1 : (it.max ?? 1);
+    const step = toggle ? 1 : (it.step ?? 0);
+    d.setUint32(o, target, true);
+    d.setUint32(o + 4, it.index!, true);
+    d.setFloat64(o + 8, min, true);
+    d.setFloat64(o + 16, max, true);
+    d.setFloat64(o + 24, it.init ?? 0, true);
+    d.setFloat64(o + 32, step, true);
+    text(it.label ?? it.address ?? '', o + 40, 32);
+    text(it.meta?.find((m) => 'unit' in m)?.unit ?? '', o + 72, 16);
+    const whole = (x: number) => Number.isInteger(x);
+    const stepped = toggle || (step > 0 && whole(step) && whole(min) && whole(max)) ? 1 : 0;
+    d.setUint32(o + 88, stepped | midiBits(it), true);
+    d.setUint32(o + 92, ids[i], true);
+  });
+  // the bargraphs: their count, their table at the block's end
+  const bargraphs = bargraphsOf(faust, effect);
+  d.setUint32(304, bargraphs.length, true);
+  bargraphs.forEach(({ target, it }, k) => {
+    d.setUint32(CFG_BARGRAPHS + k * 8, target, true);
+    d.setUint32(CFG_BARGRAPHS + k * 8 + 4, it.index!, true);
+  });
+  const out = adapter.slice();
+  out.set(cfg, at);
+  return out;
+}
+
+/** The plugin: the configured adapter merged with the patch's two Faust modules — one module, no imports; `samples`, the
+ *  "faust" module's soundfiles decoded, carried in it (samples.ts). */
+export function pluginModule(adapter: Uint8Array, faust: FaustPart, effect: FaustPart, info: PluginInfo, samples: PluginSample[] = []): Uint8Array<ArrayBuffer> {
+  const merged = mergeWasm([
+    ['env', configure(adapter, faust.json, effect.json, info)],
+    // (libfaust's JSON, a data segment at address 0, stays behind: the config block says what the adapter needs of it)
+    ['faust', faust.code, { data: false }],
+    ['effect', effect.code, { data: false }],
+  ]);
+  return samples.length ? withData(merged, samplesBlob(samples), new TextEncoder().encode(MAGIC), CFG_SAMPLES) : merged;
+}
+
+/** The plugin with its tail written in (seconds it sounds on after its input or its last note ends; < 0: endless) — a
+ *  copy; the config block lies in the module's data as configure wrote it. */
+export function withTail(module: Uint8Array<ArrayBuffer>, seconds: number): Uint8Array<ArrayBuffer> {
+  const at = indexOf(module, new TextEncoder().encode(MAGIC));
+  if (at < 0) throw new Error(`the plugin has no config block ${MAGIC}`);
+  const out = module.slice();
+  new DataView(out.buffer).setFloat64(at + 288, seconds, true);
+  return out;
+}
+
+function indexOf(hay: Uint8Array, needle: Uint8Array): number {
+  outer: for (let i = 0; i + needle.length <= hay.length; i++) {
+    for (let k = 0; k < needle.length; k++) if (hay[i + k] !== needle[k]) continue outer;
+    return i;
+  }
+  return -1;
+}

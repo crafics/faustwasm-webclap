@@ -1,0 +1,20 @@
+[package]
+name = "faust-webclap"
+version = "0.1.0"
+edition = "2021"
+description = "The WebCLAP adapter: a Faust patch (an effect, or an instrument with or without its effect) as one CLAP plugin module"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+libm = "0.2"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+strip = true

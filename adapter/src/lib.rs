@@ -1,0 +1,1882 @@
+// Copyright (c) 2026 Mani Weber
+// SPDX-License-Identifier: MIT
+
+//! The WebCLAP adapter: a Faust patch as one CLAP plugin module.
+//!
+//! Two Faust modules are merged into it (the wasm backend, external memory, `-double`): "faust" — the patch itself (an
+//! effect) or its voice (an instrument) — and "effect" — an instrument's effect over the voices' sum, or a module that
+//! passes its input through. Their memory and their maths are ours. What it must know of a patch lies in
+//! FAUST_WEBCLAP_CONFIG, filled before the merge.
+//!
+//! An instrument plays as faustwasm's poly-dsp does, sample for sample: a free voice takes a note at once; with none free
+//! the oldest released voice, else the oldest playing one, is stolen — at the top of the next block it plays its old note
+//! with the gate down for half the block, faded out, then the new one faded in; a released voice whose RMS over a block
+//! falls below -90 dB is free again. Notes and parameter changes fall on their sample; the host's transport plays the
+//! patch's MIDI sync controls.
+#![no_std]
+#![allow(non_camel_case_types, static_mut_refs)]
+
+use core::ffi::{c_char, c_void};
+use core::ptr;
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    core::arch::wasm32::unreachable()
+}
+
+// ---- the two Faust modules ---------------------------------------------------------------------------------------------
+#[link(wasm_import_module = "faust")]
+extern "C" {
+    #[link_name = "compute"]
+    fn voice_compute(dsp: u32, count: i32, inputs: u32, outputs: u32);
+    #[link_name = "init"]
+    fn voice_init(dsp: u32, sample_rate: i32);
+    #[link_name = "setParamValue"]
+    fn voice_set(dsp: u32, index: i32, value: f64);
+    #[link_name = "getParamValue"]
+    fn voice_get(dsp: u32, index: i32) -> f64;
+}
+#[link(wasm_import_module = "effect")]
+extern "C" {
+    #[link_name = "compute"]
+    fn effect_compute(dsp: u32, count: i32, inputs: u32, outputs: u32);
+    #[link_name = "init"]
+    fn effect_init(dsp: u32, sample_rate: i32);
+    #[link_name = "setParamValue"]
+    fn effect_set(dsp: u32, index: i32, value: f64);
+    #[link_name = "getParamValue"]
+    fn effect_get(dsp: u32, index: i32) -> f64;
+}
+
+// ---- the maths the Faust modules import from "env" (the merge names this module "env") --------------------------------
+macro_rules! math1 {
+    ($($export:literal $name:ident $f:path),*) => { $( #[export_name = $export] pub extern "C" fn $name(x: f64) -> f64 { $f(x) } )* };
+}
+macro_rules! math2 {
+    ($($export:literal $name:ident $f:path),*) => { $( #[export_name = $export] pub extern "C" fn $name(x: f64, y: f64) -> f64 { $f(x, y) } )* };
+}
+math1!("_acos" m_acos libm::acos, "_asin" m_asin libm::asin, "_atan" m_atan libm::atan, "_cos" m_cos libm::cos,
+       "_exp" m_exp libm::exp, "_log" m_log libm::log, "_log10" m_log10 libm::log10, "_sin" m_sin libm::sin,
+       "_tan" m_tan libm::tan, "_acosh" m_acosh libm::acosh, "_asinh" m_asinh libm::asinh, "_atanh" m_atanh libm::atanh,
+       "_cosh" m_cosh libm::cosh, "_sinh" m_sinh libm::sinh, "_tanh" m_tanh libm::tanh, "_ceil" m_ceil libm::ceil,
+       "_floor" m_floor libm::floor, "_sqrt" m_sqrt libm::sqrt);
+math2!("_atan2" m_atan2 libm::atan2, "_fmod" m_fmod libm::fmod, "_pow" m_pow libm::pow);
+
+// The rest of faustwasm's "env" (FaustWasmInstantiator.createWasmImport, its double set), as faustwasm computes them —
+// a patch that uses one imports it (the master analysis' abs: "_abs"), and a name missing failed the plugin's build.
+/** Math.round: half up (−2.5 → −2), not libm's half away from zero. */
+fn js_round(x: f64) -> f64 {
+    let r = libm::floor(x);
+    if x - r >= 0.5 { r + 1.0 } else { r }
+}
+#[export_name = "_round"]
+pub extern "C" fn m_round(x: f64) -> f64 {
+    js_round(x)
+}
+/** faustwasm's remainder: x − Math.round(x / y)·y (not IEEE's, which rounds half to even). */
+#[export_name = "_remainder"]
+pub extern "C" fn m_rem(x: f64, y: f64) -> f64 {
+    x - js_round(x / y) * y
+}
+/** The integer abs (i32). */
+#[export_name = "_abs"]
+pub extern "C" fn m_abs(x: i32) -> i32 {
+    x.wrapping_abs()
+}
+#[export_name = "_max_"]
+pub extern "C" fn m_max(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() { f64::NAN } else if x > y { x } else { y }
+}
+#[export_name = "_min_"]
+pub extern "C" fn m_min(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() { f64::NAN } else if x < y { x } else { y }
+}
+#[export_name = "_isnan"]
+pub extern "C" fn m_isnan(x: f64) -> i32 {
+    x.is_nan() as i32
+}
+#[export_name = "_isinf"]
+pub extern "C" fn m_isinf(x: f64) -> i32 {
+    !x.is_finite() as i32
+}
+/** faustwasm's copysign: x when its sign is y's, else −x (Math.sign: 0 has its own). */
+#[export_name = "_copysign"]
+pub extern "C" fn m_copysign(x: f64, y: f64) -> f64 {
+    let sign = |v: f64| if v > 0.0 { 1 } else if v < 0.0 { -1 } else { 0 };
+    if sign(x) == sign(y) { x } else { -x }
+}
+
+// ---- the patch, as it is written in (little endian) ---------------------------------------------------------------------
+// 0 magic[8] | 8 flags (1: an instrument) | 12 faust_size | 16 effect_size | 20 voices | 24 faust_in | 28 faust_out | 32 out
+// 36 freq | 40 gain | 44 gate | 48, 52 unused | 56 key | 60 vel  (indices in the "faust" module, NONE when absent)
+// 64 params | 68 id[64] | 132 name[64] | 196 vendor[64] | 260 version[16] | 276, 280 unused
+// 284 ui u32 (1: the package carries a page — clap.gui + clap.webview) | 288 tail f64 (seconds; < 0: endless)
+// 296 ui width u32 | 300 ui height u32 | 304 bargraphs u32 (how many, at most MAX_BARGRAPHS)
+// 308 samples u32, 312 their length u32 — the segment of the patch's soundfiles (faust-webclap samples.ts; 0, 0 without)
+// 316 the patch's MIDI channel u32 ([midichannel:N]: 1..16; 0 every channel)
+// 320 freq[128] f64 — each MIDI key's frequency as faustwasm computes it (its pow, not ours: the same last bit)
+// 1344 params × { 0 target u32 (0 "faust", 1 "effect"), 4 index u32, 8 min f64, 16 max f64, 24 init f64, 32 step f64,
+//                40 name[32], 72 unit[16], 88 flags u32 (1 stepped), 92 clap id u32 (a hash of its Faust path: stable) }
+// CFG_BARGRAPHS, the block's end: bargraphs × { 0 target u32 (0 "faust" — read from voice 0 —, 1 "effect"), 4 index u32 } —
+// the patch's bargraphs, read as the page is told (faustwasm reads a poly patch's output from its effect, else voice 0)
+// (64 KB: about 670 controls)
+pub const CFG_LEN: usize = 65536;
+const CFG_FREQ: usize = 320;
+const CFG_PARAMS: usize = 1344;
+const CFG_PARAM: usize = 96;
+const MAX_BARGRAPHS: usize = 64;
+const CFG_BARGRAPHS: usize = CFG_LEN - MAX_BARGRAPHS * 8;
+const MAX_PARAMS: usize = (CFG_BARGRAPHS - CFG_PARAMS) / CFG_PARAM;
+const NONE: u32 = u32::MAX;
+const MAX_VOICES: usize = 32;
+const MAX_CH: usize = 8;
+/** faustwasm's VOICE_STOP_LEVEL: a released voice whose RMS over a block falls below it (-90 dB) is free. */
+const STOP_LEVEL: f64 = 3162e-8;
+
+#[no_mangle]
+pub static mut FAUST_WEBCLAP_CONFIG: [u8; CFG_LEN] = {
+    let mut a = [0xAAu8; CFG_LEN];
+    let m = *b"FAUSTWC1";
+    let mut i = 0;
+    while i < 8 {
+        a[i] = m[i];
+        i += 1;
+    }
+    a
+};
+
+unsafe fn cfg(off: usize) -> *const u8 {
+    ptr::addr_of!(FAUST_WEBCLAP_CONFIG).cast::<u8>().add(off)
+}
+unsafe fn cfg_u32(off: usize) -> u32 {
+    let mut b = [0u8; 4];
+    let mut i = 0;
+    while i < 4 {
+        b[i] = ptr::read_volatile(cfg(off + i));
+        i += 1;
+    }
+    u32::from_le_bytes(b)
+}
+unsafe fn cfg_f64(off: usize) -> f64 {
+    f64::from_bits(cfg_u32(off) as u64 | (cfg_u32(off + 4) as u64) << 32)
+}
+unsafe fn instrument() -> bool {
+    cfg_u32(8) & 1 != 0
+}
+unsafe fn params() -> usize {
+    (cfg_u32(64) as usize).min(MAX_PARAMS)
+}
+unsafe fn voices() -> usize {
+    if instrument() { (cfg_u32(20) as usize).clamp(1, MAX_VOICES) } else { 1 }
+}
+unsafe fn faust_in() -> usize {
+    (cfg_u32(24) as usize).min(MAX_CH)
+}
+unsafe fn faust_out() -> usize {
+    (cfg_u32(28) as usize).clamp(1, MAX_CH)
+}
+unsafe fn out_channels() -> usize {
+    (cfg_u32(32) as usize).clamp(1, MAX_CH)
+}
+unsafe fn param(i: usize) -> usize {
+    CFG_PARAMS + i * CFG_PARAM
+}
+unsafe fn param_id(i: usize) -> u32 {
+    cfg_u32(param(i) + 92)
+}
+/** The param with this CLAP id — its place in the config; usize::MAX when there is none. */
+unsafe fn index_of(id: u32) -> usize {
+    let mut i = 0;
+    while i < params() {
+        if param_id(i) == id {
+            return i;
+        }
+        i += 1;
+    }
+    usize::MAX
+}
+unsafe fn has_ui() -> bool {
+    cfg_u32(284) & 1 != 0
+}
+
+// ---- malloc ------------------------------------------------------------------------------------------------------------
+extern "C" {
+    static __heap_base: u8;
+}
+static mut BRK: usize = 0;
+
+#[no_mangle]
+pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
+    if BRK == 0 {
+        // (above the samples' segment when the build put one past the heap's start)
+        BRK = (ptr::addr_of!(__heap_base) as usize).max(samples_span().1);
+    }
+    let start = (BRK + 15) & !15;
+    let end = start + size;
+    let have = core::arch::wasm32::memory_size(0) * 65536;
+    if end > have && core::arch::wasm32::memory_grow(0, (end - have + 65535) / 65536) == usize::MAX {
+        return ptr::null_mut();
+    }
+    BRK = end;
+    start as *mut c_void
+}
+
+#[no_mangle]
+pub extern "C" fn free(_p: *mut c_void) {}
+
+// ---- CLAP, the part used (C ABI, wasm32) -------------------------------------------------------------------------------
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct clap_version {
+    major: u32,
+    minor: u32,
+    revision: u32,
+}
+const VERSION: clap_version = clap_version { major: 1, minor: 2, revision: 7 };
+
+#[repr(C)]
+pub struct clap_plugin_entry {
+    clap_version: clap_version,
+    init: unsafe extern "C" fn(*const c_char) -> bool,
+    deinit: unsafe extern "C" fn(),
+    get_factory: unsafe extern "C" fn(*const c_char) -> *const c_void,
+}
+#[repr(C)]
+pub struct clap_plugin_factory {
+    get_plugin_count: unsafe extern "C" fn(*const clap_plugin_factory) -> u32,
+    get_plugin_descriptor: unsafe extern "C" fn(*const clap_plugin_factory, u32) -> *const clap_plugin_descriptor,
+    create_plugin: unsafe extern "C" fn(*const clap_plugin_factory, *const c_void, *const c_char) -> *const clap_plugin,
+}
+#[repr(C)]
+pub struct clap_plugin_descriptor {
+    clap_version: clap_version,
+    id: *const c_char,
+    name: *const c_char,
+    vendor: *const c_char,
+    url: *const c_char,
+    manual_url: *const c_char,
+    support_url: *const c_char,
+    version: *const c_char,
+    description: *const c_char,
+    features: *const *const c_char,
+}
+#[repr(C)]
+pub struct clap_plugin {
+    desc: *const clap_plugin_descriptor,
+    plugin_data: *mut c_void,
+    init: unsafe extern "C" fn(*const clap_plugin) -> bool,
+    destroy: unsafe extern "C" fn(*const clap_plugin),
+    activate: unsafe extern "C" fn(*const clap_plugin, f64, u32, u32) -> bool,
+    deactivate: unsafe extern "C" fn(*const clap_plugin),
+    start_processing: unsafe extern "C" fn(*const clap_plugin) -> bool,
+    stop_processing: unsafe extern "C" fn(*const clap_plugin),
+    reset: unsafe extern "C" fn(*const clap_plugin),
+    process: unsafe extern "C" fn(*const clap_plugin, *const clap_process) -> i32,
+    get_extension: unsafe extern "C" fn(*const clap_plugin, *const c_char) -> *const c_void,
+    on_main_thread: unsafe extern "C" fn(*const clap_plugin),
+}
+#[repr(C)]
+pub struct clap_audio_buffer {
+    data32: *mut *mut f32,
+    data64: *mut *mut f64,
+    channel_count: u32,
+    latency: u32,
+    constant_mask: u64,
+}
+#[repr(C)]
+pub struct clap_event_header {
+    size: u32,
+    time: u32,
+    space_id: u16,
+    type_: u16,
+    flags: u32,
+}
+const EV_NOTE_ON: u16 = 0;
+const EV_NOTE_OFF: u16 = 1;
+const EV_NOTE_CHOKE: u16 = 2;
+const EV_PARAM_VALUE: u16 = 5;
+const EV_PARAM_GESTURE_BEGIN: u16 = 7;
+const EV_PARAM_GESTURE_END: u16 = 8;
+const EV_MIDI: u16 = 10;
+
+#[repr(C)]
+pub struct clap_event_note {
+    header: clap_event_header,
+    note_id: i32,
+    port_index: i16,
+    channel: i16,
+    key: i16,
+    velocity: f64,
+}
+#[repr(C)]
+pub struct clap_event_param_value {
+    header: clap_event_header,
+    param_id: u32,
+    cookie: *mut c_void,
+    note_id: i32,
+    port_index: i16,
+    channel: i16,
+    key: i16,
+    value: f64,
+}
+#[repr(C)]
+pub struct clap_event_param_gesture {
+    header: clap_event_header,
+    param_id: u32,
+}
+#[repr(C)]
+pub struct clap_output_events {
+    ctx: *mut c_void,
+    try_push: unsafe extern "C" fn(*const clap_output_events, *const clap_event_header) -> bool,
+}
+#[repr(C)]
+pub struct clap_event_midi {
+    header: clap_event_header,
+    port_index: u16,
+    data: [u8; 3],
+}
+#[repr(C)]
+pub struct clap_event_transport {
+    header: clap_event_header,
+    flags: u32,
+    song_pos_beats: i64,
+    song_pos_seconds: i64,
+    tempo: f64,
+}
+const TRANSPORT_HAS_TEMPO: u32 = 1;
+const TRANSPORT_IS_PLAYING: u32 = 1 << 4;
+
+#[repr(C)]
+pub struct clap_input_events {
+    ctx: *mut c_void,
+    size: unsafe extern "C" fn(*const clap_input_events) -> u32,
+    get: unsafe extern "C" fn(*const clap_input_events, u32) -> *const clap_event_header,
+}
+#[repr(C)]
+pub struct clap_process {
+    steady_time: i64,
+    frames_count: u32,
+    transport: *const clap_event_transport,
+    audio_inputs: *const clap_audio_buffer,
+    audio_outputs: *mut clap_audio_buffer,
+    audio_inputs_count: u32,
+    audio_outputs_count: u32,
+    in_events: *const clap_input_events,
+    out_events: *const clap_output_events,
+}
+#[repr(C)]
+pub struct clap_audio_port_info {
+    id: u32,
+    name: [c_char; 256],
+    flags: u32,
+    channel_count: u32,
+    port_type: *const c_char,
+    in_place_pair: u32,
+}
+#[repr(C)]
+pub struct clap_plugin_audio_ports {
+    count: unsafe extern "C" fn(*const clap_plugin, bool) -> u32,
+    get: unsafe extern "C" fn(*const clap_plugin, u32, bool, *mut clap_audio_port_info) -> bool,
+}
+#[repr(C)]
+pub struct clap_note_port_info {
+    id: u32,
+    supported_dialects: u32,
+    preferred_dialect: u32,
+    name: [c_char; 256],
+}
+#[repr(C)]
+pub struct clap_plugin_note_ports {
+    count: unsafe extern "C" fn(*const clap_plugin, bool) -> u32,
+    get: unsafe extern "C" fn(*const clap_plugin, u32, bool, *mut clap_note_port_info) -> bool,
+}
+#[repr(C)]
+pub struct clap_param_info {
+    id: u32,
+    flags: u32,
+    cookie: *mut c_void,
+    name: [c_char; 256],
+    module: [c_char; 1024],
+    min_value: f64,
+    max_value: f64,
+    default_value: f64,
+}
+#[repr(C)]
+pub struct clap_plugin_params {
+    count: unsafe extern "C" fn(*const clap_plugin) -> u32,
+    get_info: unsafe extern "C" fn(*const clap_plugin, u32, *mut clap_param_info) -> bool,
+    get_value: unsafe extern "C" fn(*const clap_plugin, u32, *mut f64) -> bool,
+    value_to_text: unsafe extern "C" fn(*const clap_plugin, u32, f64, *mut c_char, u32) -> bool,
+    text_to_value: unsafe extern "C" fn(*const clap_plugin, u32, *const c_char, *mut f64) -> bool,
+    flush: unsafe extern "C" fn(*const clap_plugin, *const clap_input_events, *const clap_output_events),
+}
+#[repr(C)]
+pub struct clap_plugin_latency {
+    get: unsafe extern "C" fn(*const clap_plugin) -> u32,
+}
+#[repr(C)]
+pub struct clap_plugin_tail {
+    get: unsafe extern "C" fn(*const clap_plugin) -> u32,
+}
+#[repr(C)]
+pub struct clap_plugin_gui {
+    is_api_supported: unsafe extern "C" fn(*const clap_plugin, *const c_char, bool) -> bool,
+    get_preferred_api: unsafe extern "C" fn(*const clap_plugin, *mut *const c_char, *mut bool) -> bool,
+    create: unsafe extern "C" fn(*const clap_plugin, *const c_char, bool) -> bool,
+    destroy: unsafe extern "C" fn(*const clap_plugin),
+    set_scale: unsafe extern "C" fn(*const clap_plugin, f64) -> bool,
+    get_size: unsafe extern "C" fn(*const clap_plugin, *mut u32, *mut u32) -> bool,
+    can_resize: unsafe extern "C" fn(*const clap_plugin) -> bool,
+    get_resize_hints: unsafe extern "C" fn(*const clap_plugin, *mut c_void) -> bool,
+    adjust_size: unsafe extern "C" fn(*const clap_plugin, *mut u32, *mut u32) -> bool,
+    set_size: unsafe extern "C" fn(*const clap_plugin, u32, u32) -> bool,
+    set_parent: unsafe extern "C" fn(*const clap_plugin, *const c_void) -> bool,
+    set_transient: unsafe extern "C" fn(*const clap_plugin, *const c_void) -> bool,
+    suggest_title: unsafe extern "C" fn(*const clap_plugin, *const c_char),
+    show: unsafe extern "C" fn(*const clap_plugin) -> bool,
+    hide: unsafe extern "C" fn(*const clap_plugin) -> bool,
+}
+#[repr(C)]
+pub struct clap_plugin_webview {
+    get_uri: unsafe extern "C" fn(*const clap_plugin, *mut c_char, u32) -> i32,
+    get_resource: unsafe extern "C" fn(*const clap_plugin, *const c_char, *mut c_char, u32, *const clap_ostream) -> bool,
+    receive: unsafe extern "C" fn(*const clap_plugin, *const c_void, u32) -> bool,
+}
+#[repr(C)]
+pub struct clap_host {
+    clap_version: [u32; 3],
+    host_data: *mut c_void,
+    name: *const c_char,
+    vendor: *const c_char,
+    url: *const c_char,
+    version: *const c_char,
+    get_extension: unsafe extern "C" fn(*const clap_host, *const c_char) -> *const c_void,
+    request_restart: unsafe extern "C" fn(*const clap_host),
+    request_process: unsafe extern "C" fn(*const clap_host),
+    request_callback: unsafe extern "C" fn(*const clap_host),
+}
+#[repr(C)]
+pub struct clap_host_params {
+    rescan: unsafe extern "C" fn(*const clap_host, u32),
+    clear: unsafe extern "C" fn(*const clap_host, u32, u32),
+    request_flush: unsafe extern "C" fn(*const clap_host),
+}
+#[repr(C)]
+pub struct clap_host_webview {
+    send: unsafe extern "C" fn(*const clap_host, *const c_void, u32) -> bool,
+}
+#[repr(C)]
+pub struct clap_ostream {
+    ctx: *mut c_void,
+    write: unsafe extern "C" fn(*const clap_ostream, *const c_void, u64) -> i64,
+}
+#[repr(C)]
+pub struct clap_istream {
+    ctx: *mut c_void,
+    read: unsafe extern "C" fn(*const clap_istream, *mut c_void, u64) -> i64,
+}
+#[repr(C)]
+pub struct clap_plugin_state {
+    save: unsafe extern "C" fn(*const clap_plugin, *const clap_ostream) -> bool,
+    load: unsafe extern "C" fn(*const clap_plugin, *const clap_istream) -> bool,
+}
+
+// ---- the plugin's state ------------------------------------------------------------------------------------------------
+/** A voice's note: playing a key (>= 0), free, released, or stolen (its next note waits for the top of a block). */
+const FREE: i32 = -1;
+const RELEASE: i32 = -2;
+const LEGATO: i32 = -3;
+#[derive(Clone, Copy)]
+struct Voice {
+    dsp: u32,
+    cur: i32,
+    next_key: i32,
+    next_vel: f64,
+    date: u32,
+    level: f64,
+    stolen: bool,
+    /** The MIDI channel its note came on (0..15) — what CC 120/123 let go. */
+    chan: i32,
+}
+const SILENT: Voice = Voice { dsp: 0, cur: FREE, next_key: -1, next_vel: 0.0, date: 0, level: 0.0, stolen: false, chan: 0 };
+static mut VOICES: [Voice; MAX_VOICES] = [SILENT; MAX_VOICES];
+static mut EFFECT: u32 = 0;
+static mut VALUES: [f64; MAX_PARAMS] = [0.0; MAX_PARAMS];
+static mut DATE: u32 = 0;
+static mut MAX_FRAMES: usize = 0;
+static mut IN: [u32; MAX_CH] = [0; MAX_CH]; // the host's input (an effect), as doubles
+static mut TEMP: [u32; MAX_CH] = [0; MAX_CH]; // one voice's block
+static mut MIX: [u32; MAX_CH] = [0; MAX_CH]; // the voices summed (an effect: its output) — the "effect" module's input
+static mut OUT: [u32; MAX_CH] = [0; MAX_CH]; // the "effect" module's output
+static mut IN_PTRS: [u32; MAX_CH] = [0; MAX_CH];
+static mut TEMP_PTRS: [u32; MAX_CH] = [0; MAX_CH];
+static mut MIX_PTRS: [u32; MAX_CH] = [0; MAX_CH];
+static mut OUT_PTRS: [u32; MAX_CH] = [0; MAX_CH];
+static mut PLAYING: bool = false;
+static mut SAMPLE_RATE: f64 = 48000.0;
+/** What the page did, for the host to hear at the next process or flush: a value (5), a gesture's begin (7) or end (8). */
+#[derive(Clone, Copy)]
+struct Pending {
+    kind: u16,
+    index: usize,
+    value: f64,
+}
+const MAX_PENDING: usize = 64;
+static mut PENDING: [Pending; MAX_PENDING] = [Pending { kind: 0, index: 0, value: 0.0 }; MAX_PENDING];
+static mut PENDING_N: usize = 0;
+/** The MIDI clock the host's transport gives the patch: whether a control listens to it, the samples until its next tick,
+ *  and what the last tick left the controls at. */
+static mut HAS_CLOCK: bool = false;
+static mut CLOCK_WAIT: f64 = 0.0;
+static mut CLOCK_STATE: bool = false;
+
+static FEATURE_INSTRUMENT: &[u8] = b"instrument\0";
+static FEATURE_SYNTH: &[u8] = b"synthesizer\0";
+static FEATURE_EFFECT: &[u8] = b"audio-effect\0";
+static mut FEATURES: [*const c_char; 3] = [ptr::null(), ptr::null(), ptr::null()];
+static EMPTY: &[u8] = b"\0";
+static STEREO: &[u8] = b"stereo\0";
+static MONO: &[u8] = b"mono\0";
+
+static mut DESCRIPTOR: clap_plugin_descriptor = clap_plugin_descriptor {
+    clap_version: VERSION,
+    id: ptr::null(),
+    name: ptr::null(),
+    vendor: ptr::null(),
+    url: ptr::null(),
+    manual_url: ptr::null(),
+    support_url: ptr::null(),
+    version: ptr::null(),
+    description: ptr::null(),
+    features: ptr::null(),
+};
+static mut PLUGIN: clap_plugin = clap_plugin {
+    desc: ptr::null(),
+    plugin_data: ptr::null_mut(),
+    init: plugin_init,
+    destroy: plugin_nothing,
+    activate: plugin_activate,
+    deactivate: plugin_nothing,
+    start_processing: plugin_true,
+    stop_processing: plugin_nothing,
+    reset: plugin_reset,
+    process: plugin_process,
+    get_extension: plugin_get_extension,
+    on_main_thread: plugin_nothing,
+};
+
+unsafe fn streq(a: *const c_char, b: &[u8]) -> bool {
+    if a.is_null() {
+        return false;
+    }
+    let mut i = 0;
+    while i < b.len() {
+        if *a.add(i) as u8 != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+unsafe fn copy_text(to: *mut c_char, cap: usize, from: *const u8, len: usize) {
+    let mut i = 0;
+    while i + 1 < cap && i < len {
+        let c = ptr::read_volatile(from.add(i));
+        if c == 0 {
+            break;
+        }
+        *to.add(i) = c as c_char;
+        i += 1;
+    }
+    *to.add(i) = 0;
+}
+
+unsafe fn set_all(index: u32, value: f64) {
+    if index == NONE {
+        return;
+    }
+    let mut v = 0;
+    while v < voices() {
+        voice_set(VOICES[v].dsp, index as i32, value);
+        v += 1;
+    }
+}
+unsafe fn apply(id: usize, value: f64) {
+    let at = param(id);
+    VALUES[id] = value;
+    if cfg_u32(at) == 0 {
+        set_all(cfg_u32(at + 4), value);
+    } else {
+        effect_set(EFFECT, cfg_u32(at + 4) as i32, value);
+    }
+}
+
+// ---- samples: faustwasm's soundfiles, made from the segment the build carried (faust-webclap samples.ts) ------------------
+const MAX_SOUNDFILES: usize = 16;
+/** faustwasm's Soundfile.MAX_SOUNDFILE_PARTS, and what it gives a part it has no file for. */
+const SF_PARTS: usize = 256;
+const SF_EMPTY_FRAMES: usize = 1024;
+const SF_EMPTY_RATE: i64 = 44100;
+/** Each soundfile: its zone in the "faust" module's DSP, and its structure. */
+static mut SOUNDFILES: [(u32, u32); MAX_SOUNDFILES] = [(0, 0); MAX_SOUNDFILES];
+static mut N_SOUNDFILES: usize = 0;
+
+unsafe fn rd(at: usize) -> u32 {
+    ptr::read_unaligned(at as *const u32)
+}
+/** The samples' segment: where it begins and where it ends (0, 0 without). */
+unsafe fn samples_span() -> (usize, usize) {
+    let at = cfg_u32(308) as usize;
+    (at, at + cfg_u32(312) as usize)
+}
+/** faustwasm's Soundfile for each soundfile of the segment (-double: lengths, rates and offsets i64, samples f64): one
+ *  buffer a channel holding the parts one after another, then the parts it has no file for (1024 silent frames each). */
+unsafe fn make_soundfiles() -> bool {
+    let (base, end) = samples_span();
+    if end == base {
+        return true;
+    }
+    let n = (rd(base) as usize).min(MAX_SOUNDFILES);
+    let mut k = 0;
+    while k < n {
+        let e = base + 4 + k * 16;
+        let parts = (rd(e + 4) as usize).min(SF_PARTS);
+        let chans = (rd(e + 8) as usize).max(1);
+        let table = base + rd(e + 12) as usize;
+        let mut total = (SF_PARTS - parts) * SF_EMPTY_FRAMES;
+        let mut p = 0;
+        while p < parts {
+            total += rd(table + p * 16) as usize;
+            p += 1;
+        }
+        let head = malloc(28) as usize;
+        let lengths = malloc(SF_PARTS * 8) as usize;
+        let rates = malloc(SF_PARTS * 8) as usize;
+        let offsets = malloc(SF_PARTS * 8) as usize;
+        let buffers = malloc(chans * 4) as usize;
+        if head == 0 || lengths == 0 || rates == 0 || offsets == 0 || buffers == 0 {
+            return false;
+        }
+        let mut c = 0;
+        while c < chans {
+            let b = malloc(total * 8) as usize;
+            if b == 0 {
+                return false;
+            }
+            ptr::write_unaligned((buffers + c * 4) as *mut u32, b as u32);
+            c += 1;
+        }
+        for (off, v) in [(0, buffers), (4, lengths), (8, rates), (12, offsets), (16, chans), (20, parts), (24, 1)] {
+            ptr::write_unaligned((head + off) as *mut u32, v as u32);
+        }
+        let mut offset = 0usize;
+        let mut p = 0;
+        while p < SF_PARTS {
+            let (frames, rate) = if p < parts {
+                let t = table + p * 16;
+                let (frames, from) = (rd(t) as usize, base + rd(t + 12) as usize);
+                let mut c = 0;
+                while c < (rd(t + 8) as usize).min(chans) {
+                    let to = rd(buffers + c * 4) as usize + offset * 8;
+                    let mut i = 0;
+                    while i < frames {
+                        let x = ptr::read_unaligned((from + (c * frames + i) * 4) as *const f32);
+                        ptr::write_unaligned((to + i * 8) as *mut f64, x as f64);
+                        i += 1;
+                    }
+                    c += 1;
+                }
+                (frames, rd(t + 4) as i64)
+            } else {
+                (SF_EMPTY_FRAMES, SF_EMPTY_RATE)
+            };
+            ptr::write_unaligned((lengths + p * 8) as *mut i64, frames as i64);
+            ptr::write_unaligned((rates + p * 8) as *mut i64, rate);
+            ptr::write_unaligned((offsets + p * 8) as *mut i64, offset as i64);
+            offset += frames;
+            p += 1;
+        }
+        SOUNDFILES[k] = (rd(e), head as u32);
+        k += 1;
+    }
+    N_SOUNDFILES = n;
+    true
+}
+
+unsafe fn start(sample_rate: i32, fresh: bool) {
+    let mut v = 0;
+    while v < voices() {
+        voice_init(VOICES[v].dsp, sample_rate);
+        let dsp = VOICES[v].dsp;
+        VOICES[v] = Voice { dsp, ..SILENT };
+        // (its soundfiles after its init, as faustwasm gives them — all voices the same)
+        let mut k = 0;
+        while k < N_SOUNDFILES {
+            ptr::write_unaligned((dsp + SOUNDFILES[k].0) as *mut u32, SOUNDFILES[k].1);
+            k += 1;
+        }
+        v += 1;
+    }
+    effect_init(EFFECT, sample_rate);
+    let mut i = 0;
+    while i < params() {
+        apply(i, if fresh { cfg_f64(param(i) + 24) } else { VALUES[i] });
+        i += 1;
+    }
+}
+
+unsafe extern "C" fn plugin_init(_p: *const clap_plugin) -> bool {
+    let size = cfg_u32(12) as usize;
+    let mut v = 0;
+    while v < voices() {
+        VOICES[v].dsp = malloc(size) as u32;
+        if VOICES[v].dsp == 0 {
+            return false;
+        }
+        v += 1;
+    }
+    EFFECT = malloc(cfg_u32(16) as usize) as u32;
+    if EFFECT == 0 || !make_soundfiles() {
+        return false;
+    }
+    HAS_CLOCK = sync_controls(SYNC_CLOCK, None);
+    start(48000, true);
+    true
+}
+unsafe extern "C" fn plugin_activate(_p: *const clap_plugin, sample_rate: f64, _min: u32, max: u32) -> bool {
+    SAMPLE_RATE = sample_rate;
+    if max as usize > MAX_FRAMES {
+        MAX_FRAMES = max as usize;
+        let mut c = 0;
+        while c < MAX_CH {
+            IN[c] = malloc(8 * MAX_FRAMES) as u32;
+            TEMP[c] = malloc(8 * MAX_FRAMES) as u32;
+            MIX[c] = malloc(8 * MAX_FRAMES) as u32;
+            OUT[c] = malloc(8 * MAX_FRAMES) as u32;
+            if IN[c] == 0 || TEMP[c] == 0 || MIX[c] == 0 || OUT[c] == 0 {
+                return false;
+            }
+            c += 1;
+        }
+    }
+    start(sample_rate as i32, false);
+    true
+}
+unsafe extern "C" fn plugin_nothing(_p: *const clap_plugin) {}
+unsafe extern "C" fn plugin_true(_p: *const clap_plugin) -> bool {
+    true
+}
+unsafe extern "C" fn plugin_reset(_p: *const clap_plugin) {
+    let mut v = 0;
+    while v < voices() {
+        if VOICES[v].cur != FREE {
+            voice_set(VOICES[v].dsp, cfg_u32(44) as i32, 0.0);
+        }
+        let dsp = VOICES[v].dsp;
+        VOICES[v] = Voice { dsp, ..SILENT };
+        v += 1;
+    }
+}
+
+// ---- notes: faustwasm's poly-dsp ---------------------------------------------------------------------------------------
+unsafe fn set_one(dsp: u32, off: usize, value: f64) {
+    let index = cfg_u32(off);
+    if index != NONE {
+        voice_set(dsp, index as i32, value);
+    }
+}
+/** A note started on a voice: its freq, gate, gain, key and velocity (MIDI 0..127) — as faustwasm's keyOn. */
+unsafe fn key_on(v: usize, key: i32, velocity: f64) {
+    let dsp = VOICES[v].dsp;
+    set_one(dsp, 36, cfg_f64(CFG_FREQ + 8 * (key.clamp(0, 127) as usize)));
+    set_one(dsp, 44, 1.0);
+    set_one(dsp, 40, velocity);
+    set_one(dsp, 56, key as f64);
+    set_one(dsp, 60, velocity * 127.0);
+    VOICES[v].cur = key;
+}
+unsafe fn alloc(v: usize, state: i32) -> usize {
+    VOICES[v].date = DATE;
+    DATE += 1;
+    VOICES[v].cur = state;
+    v
+}
+unsafe fn free_voice() -> usize {
+    let mut v = 0;
+    while v < voices() {
+        if VOICES[v].cur == FREE {
+            return alloc(v, 0);
+        }
+        v += 1;
+    }
+    // none free: the oldest released one, else the oldest playing one — stolen, its note at the top of the next block
+    let (mut release, mut playing) = (usize::MAX, usize::MAX);
+    let (mut oldest_release, mut oldest_playing) = (u32::MAX, u32::MAX);
+    v = 0;
+    while v < voices() {
+        if VOICES[v].cur == RELEASE {
+            if VOICES[v].date < oldest_release {
+                oldest_release = VOICES[v].date;
+                release = v;
+            }
+        } else if VOICES[v].date < oldest_playing {
+            oldest_playing = VOICES[v].date;
+            playing = v;
+        }
+        v += 1;
+    }
+    alloc(if release != usize::MAX { release } else { playing }, LEGATO)
+}
+unsafe fn note_on(key: i32, velocity: f64, chan: i32) {
+    let v = free_voice();
+    VOICES[v].chan = chan;
+    if VOICES[v].cur == LEGATO {
+        VOICES[v].next_key = key;
+        VOICES[v].next_vel = velocity;
+    } else {
+        key_on(v, key, velocity);
+    }
+}
+unsafe fn note_off(key: i32, chan: i32) {
+    // the oldest voice of the channel playing the key, or about to (a stolen one) — faustwasm's getPlayingVoice
+    let (mut pick, mut oldest) = (usize::MAX, u32::MAX);
+    let mut v = 0;
+    while v < voices() {
+        let s = VOICES[v];
+        if s.chan == chan && (s.cur == key || (s.cur == LEGATO && s.next_key == key)) && s.date < oldest {
+            oldest = s.date;
+            pick = v;
+        }
+        v += 1;
+    }
+    if pick != usize::MAX {
+        set_one(VOICES[pick].dsp, 44, 0.0);
+        VOICES[pick].cur = RELEASE;
+    }
+}
+
+// ---- MIDI onto the patch's controls, as faustwasm maps them (FaustBaseWebAudioDsp.ctrlChange / pitchWheel) -------------
+// A param's flags (config +88): bit 0 stepped, bit 1 `[midi:pitchwheel]`, bits 2, 3, 4 `[midi:start]`, `[midi:stop]`, `[midi:clock]`, bits 8..15 its ctrl's or key's number + 1 (0:
+// none), bits 16..23 its channel (0: any, else 1..16), bits 24..25 which: 0 `[midi:ctrl N]`, 1 `[midi:key N]`,
+// 2 `[midi:keyon N]`, 3 `[midi:keyoff N]`. A value laid linearly onto the param's range (faustwasm's remap).
+const PITCHWHEEL: u32 = 2;
+const CTRL: u32 = 0;
+const KEY: u32 = 1;
+const KEY_ON: u32 = 2;
+const KEY_OFF: u32 = 3;
+/** The patch's channel (`[midichannel:N]`, config 316): 0 hears every channel, else only N (1..16) — faustwasm's
+ *  acceptMidiStatus, for notes and every channel message. */
+unsafe fn hears_channel(chan: i32) -> bool {
+    let c = cfg_u32(316);
+    c == 0 || c as i32 == chan + 1
+}
+/** A note onto the controls bound to its key (a patch without voices — faustwasm's keyOn / keyOff of its base dsp):
+ *  `key` and `keyon` take the note-on's velocity, `keyoff` the note-off's, `key` falls to 0 as the note ends.
+ *  `velocity` 0..1 (MIDI's / 127). */
+unsafe fn key_controls(chan: i32, key: i32, on: bool, velocity: f64) {
+    let mut i = 0;
+    while i < params() {
+        let at = param(i);
+        let flags = cfg_u32(at + 88);
+        let (n, ch, which) = ((flags >> 8) & 0xFF, (flags >> 16) & 0xFF, (flags >> 24) & 3);
+        if which != CTRL && n as i32 == key + 1 && (ch == 0 || ch as i32 == chan + 1) {
+            let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
+            let to = lo + velocity * (hi - lo);
+            match (which, on) {
+                (KEY, true) | (KEY_ON, true) | (KEY_OFF, false) => apply(i, to),
+                (KEY, false) => apply(i, 0.0),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+}
+unsafe fn control_change(chan: i32, ctrl: u32, value: f64) {
+    // a poly patch: CC 123 lets the channel's voices go (their release), CC 120 stops them (faustwasm channelNotesOff)
+    if instrument() && (ctrl == 123 || ctrl == 120) {
+        let mut v = 0;
+        while v < voices() {
+            if VOICES[v].chan == chan && VOICES[v].cur != FREE {
+                set_one(VOICES[v].dsp, 44, 0.0);
+                VOICES[v].cur = if ctrl == 120 { FREE } else { RELEASE };
+            }
+            v += 1;
+        }
+        return;
+    }
+    let mut i = 0;
+    while i < params() {
+        let at = param(i);
+        let flags = cfg_u32(at + 88);
+        let (c, ch) = ((flags >> 8) & 0xFF, (flags >> 16) & 0xFF);
+        if (flags >> 24) & 3 == CTRL && c == ctrl + 1 && (ch == 0 || ch as i32 == chan + 1) {
+            let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
+            apply(i, lo + value / 127.0 * (hi - lo));
+        }
+        i += 1;
+    }
+}
+unsafe fn pitch_wheel(wheel: f64) {
+    let mut i = 0;
+    while i < params() {
+        let at = param(i);
+        if cfg_u32(at + 88) & PITCHWHEEL != 0 {
+            let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
+            apply(i, lo + wheel / 16383.0 * (hi - lo));
+        }
+        i += 1;
+    }
+}
+/** Whether a control listens to MIDI (a ctrl, the pitch wheel): an effect then has a note input, else a host sends it none. */
+unsafe fn hears_midi() -> bool {
+    let mut i = 0;
+    while i < params() {
+        if cfg_u32(param(i) + 88) & (PITCHWHEEL | 0xFF00) != 0 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/** A note on or off, on the patch's channel: an instrument's voices take it, a patch without them its key controls. */
+unsafe fn note(key: i32, chan: i32, on: bool, velocity: f64) {
+    if !hears_channel(chan) {
+        return;
+    }
+    match (instrument(), on) {
+        (true, true) => note_on(key, velocity, chan),
+        (true, false) => note_off(key, chan),
+        (false, _) => key_controls(chan, key, on, velocity),
+    }
+}
+
+unsafe fn take_event(h: *const clap_event_header) {
+    if h.is_null() || (*h).space_id != 0 {
+        return;
+    }
+    match (*h).type_ {
+        EV_NOTE_ON | EV_NOTE_OFF | EV_NOTE_CHOKE => {
+            let e = h as *const clap_event_note;
+            let (key, chan) = ((*e).key as i32, ((*e).channel as i32).max(0));
+            let velocity = if (*h).type_ == EV_NOTE_CHOKE { 0.0 } else { (*e).velocity };
+            note(key, chan, (*h).type_ == EV_NOTE_ON, velocity);
+        }
+        EV_MIDI => {
+            let d = (*(h as *const clap_event_midi)).data;
+            let chan = (d[0] & 0x0F) as i32;
+            if !hears_channel(chan) {
+                return;
+            }
+            match d[0] & 0xF0 {
+                0x90 | 0x80 => note(d[1] as i32, chan, d[0] & 0xF0 == 0x90 && d[2] > 0, d[2] as f64 / 127.0),
+                0xB0 => control_change(chan, d[1] as u32, d[2] as f64),
+                0xE0 => pitch_wheel(d[2] as f64 * 128.0 + d[1] as f64),
+                _ => {}
+            }
+        }
+        EV_PARAM_VALUE => {
+            let e = h as *const clap_event_param_value;
+            let i = index_of((*e).param_id);
+            if i != usize::MAX {
+                apply(i, (*e).value);
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---- sound ---------------------------------------------------------------------------------------------------------------
+unsafe fn pointers(ptrs: *mut [u32; MAX_CH], bufs: &[u32; MAX_CH], at: usize) {
+    let mut c = 0;
+    while c < MAX_CH {
+        (*ptrs)[c] = bufs[c] + 8 * at as u32;
+        c += 1;
+    }
+}
+/** One voice's `n` frames (in TEMP from `from`) added into the mix at `at` — their RMS over the channels (faustwasm's
+ *  mixCheckVoice). */
+unsafe fn mix_in(n: usize, from: usize, at: usize) -> f64 {
+    let ch = faust_out();
+    let mut squares = 0.0f64;
+    let mut c = 0;
+    while c < ch {
+        let src = (TEMP[c] + 8 * from as u32) as *const f64;
+        let to = (MIX[c] + 8 * at as u32) as *mut f64;
+        let mut i = 0;
+        while i < n {
+            let s = *src.add(i);
+            squares += s * s;
+            *to.add(i) += s;
+            i += 1;
+        }
+        c += 1;
+    }
+    libm::sqrt(squares / (n * ch) as f64)
+}
+/** The stolen voices, over the whole block before its slices: the old note with the gate down for half the block, faded
+ *  out, then the new one faded in (faustwasm's renderStolenVoices, computeLegato, fadeOut, fadeIn). */
+unsafe fn render_stolen(frames: usize) {
+    let half = frames >> 1;
+    let ch = faust_out();
+    let mut v = 0;
+    while v < voices() {
+        VOICES[v].stolen = false;
+        if VOICES[v].cur == LEGATO {
+            VOICES[v].stolen = true;
+            let dsp = VOICES[v].dsp;
+            set_one(dsp, 44, 0.0);
+            pointers(ptr::addr_of_mut!(TEMP_PTRS), &TEMP, 0);
+            voice_compute(dsp, half as i32, ptr::addr_of!(IN_PTRS) as u32, ptr::addr_of!(TEMP_PTRS) as u32);
+            key_on(v, VOICES[v].next_key, VOICES[v].next_vel);
+            pointers(ptr::addr_of_mut!(TEMP_PTRS), &TEMP, half);
+            voice_compute(dsp, (frames - half) as i32, ptr::addr_of!(IN_PTRS) as u32, ptr::addr_of!(TEMP_PTRS) as u32);
+            let mut c = 0;
+            while c < ch {
+                let t = TEMP[c] as *mut f64;
+                let mut factor = 1.0f64;
+                let step = factor / half as f64;
+                let mut i = 0;
+                while i < half {
+                    *t.add(i) *= factor;
+                    factor -= step;
+                    i += 1;
+                }
+                let rest = frames - half;
+                i = 0;
+                while i < rest {
+                    *t.add(half + i) *= (i + 1) as f64 / rest as f64;
+                    i += 1;
+                }
+                c += 1;
+            }
+            VOICES[v].level = mix_in(frames, 0, 0);
+        }
+        v += 1;
+    }
+}
+/** The voices' `n` frames at `at` (the stolen ones are done) — each its level, the most of the block kept. */
+unsafe fn voices_into_mix(n: usize, at: usize) {
+    if n == 0 {
+        return;
+    }
+    let mut v = 0;
+    while v < voices() {
+        if VOICES[v].cur != FREE && !VOICES[v].stolen {
+            pointers(ptr::addr_of_mut!(TEMP_PTRS), &TEMP, 0);
+            voice_compute(VOICES[v].dsp, n as i32, ptr::addr_of!(IN_PTRS) as u32, ptr::addr_of!(TEMP_PTRS) as u32);
+            let level = mix_in(n, 0, at);
+            if level > VOICES[v].level {
+                VOICES[v].level = level;
+            }
+        }
+        v += 1;
+    }
+}
+/** An effect's `n` frames at `at`: the patch from the host's input into the mix. */
+unsafe fn effect_into_mix(n: usize, at: usize) {
+    if n == 0 {
+        return;
+    }
+    pointers(ptr::addr_of_mut!(IN_PTRS), &IN, at);
+    pointers(ptr::addr_of_mut!(MIX_PTRS), &MIX, at);
+    voice_compute(VOICES[0].dsp, n as i32, ptr::addr_of!(IN_PTRS) as u32, ptr::addr_of!(MIX_PTRS) as u32);
+}
+unsafe fn slice(n: usize, at: usize) {
+    if n == 0 {
+        return;
+    }
+    if instrument() {
+        voices_into_mix(n, at)
+    } else {
+        effect_into_mix(n, at)
+    }
+}
+
+// ---- the transport: Faust's MIDI sync controls, played by the host's transport (faust/gui/MidiUI.h) ---------------------
+// `[midi:start]` is 1 when the transport begins, `[midi:stop]` 0 when it ends (one checkbox often carries both), and
+// `[midi:clock]` toggles on every tick of a MIDI clock — 24 a quarter note at the host's tempo, the first as it begins.
+const SYNC_START: u32 = 1 << 2;
+const SYNC_STOP: u32 = 1 << 3;
+const SYNC_CLOCK: u32 = 1 << 4;
+/** The controls with this sync bit set to `value` (None: only asked) — whether there is one. */
+unsafe fn sync_controls(bit: u32, value: Option<f64>) -> bool {
+    let mut any = false;
+    let mut i = 0;
+    while i < params() {
+        if cfg_u32(param(i) + 88) & bit != 0 {
+            if let Some(v) = value {
+                apply(i, v);
+            }
+            any = true;
+        }
+        i += 1;
+    }
+    any
+}
+unsafe fn transport_changed(playing: bool) {
+    if playing {
+        sync_controls(SYNC_START, Some(1.0));
+        CLOCK_WAIT = 0.0;
+        CLOCK_STATE = false;
+    } else {
+        sync_controls(SYNC_STOP, Some(0.0));
+    }
+}
+/** The patch from `at` up to `to`, cut at each tick of the clock that falls between (a patch that has no clock control
+ *  is not cut). */
+unsafe fn run_to(to: usize, at: &mut usize) {
+    let clocked = PLAYING && HAS_CLOCK && TRANSPORT_BPM >= 1.0;
+    let period = SAMPLE_RATE * 60.0 / (TRANSPORT_BPM * 24.0);
+    while clocked {
+        let tick = *at + libm::ceil(CLOCK_WAIT) as usize;
+        if tick >= to {
+            break;
+        }
+        slice(tick - *at, *at);
+        CLOCK_WAIT += period - (tick - *at) as f64;
+        *at = tick;
+        CLOCK_STATE = !CLOCK_STATE;
+        sync_controls(SYNC_CLOCK, Some(CLOCK_STATE as u8 as f64));
+    }
+    if clocked {
+        CLOCK_WAIT -= (to - *at) as f64;
+    }
+    slice(to - *at, *at);
+    *at = to;
+}
+
+unsafe extern "C" fn plugin_process(_p: *const clap_plugin, process: *const clap_process) -> i32 {
+    let pr = &*process;
+    let frames = (pr.frames_count as usize).min(MAX_FRAMES);
+    if !pr.transport.is_null() {
+        let t = &*pr.transport;
+        if t.flags & TRANSPORT_HAS_TEMPO != 0 {
+            TRANSPORT_BPM = t.tempo;
+        }
+        // (CLAP_BEATTIME_FACTOR: a beat is 2^31)
+        TRANSPORT_BEAT = t.song_pos_beats as f64 / 2147483648.0;
+        let playing = t.flags & TRANSPORT_IS_PLAYING != 0;
+        if playing != PLAYING {
+            transport_changed(playing);
+        }
+        PLAYING = playing;
+    }
+    // the host's input as doubles (an effect's); none: silence
+    let fin = faust_in();
+    let mut c = 0;
+    while c < fin {
+        let to = IN[c] as *mut f64;
+        let have = pr.audio_inputs_count > 0 && c < (*pr.audio_inputs).channel_count as usize;
+        let from = if have { *(*pr.audio_inputs).data32.add(c) } else { ptr::null_mut() };
+        let mut i = 0;
+        while i < frames {
+            *to.add(i) = if from.is_null() { 0.0 } else { *from.add(i) as f64 };
+            i += 1;
+        }
+        c += 1;
+    }
+    pointers(ptr::addr_of_mut!(IN_PTRS), &IN, 0);
+    c = 0;
+    while c < faust_out() {
+        ptr::write_bytes(MIX[c] as *mut f64, 0, frames);
+        c += 1;
+    }
+    if instrument() {
+        let mut v = 0;
+        while v < voices() {
+            VOICES[v].level = 0.0;
+            v += 1;
+        }
+        render_stolen(frames);
+    }
+    // the patch, slice by slice between the events — each event on its sample
+    let mut at = 0usize;
+    if !pr.in_events.is_null() {
+        let n = ((*pr.in_events).size)(pr.in_events);
+        let mut i = 0;
+        while i < n {
+            let h = ((*pr.in_events).get)(pr.in_events, i);
+            if !h.is_null() {
+                let t = ((*h).time as usize).min(frames);
+                if t > at {
+                    run_to(t, &mut at);
+                }
+                take_event(h);
+            }
+            i += 1;
+        }
+    }
+    run_to(frames, &mut at);
+    if instrument() {
+        // a released voice quieter than STOP_LEVEL over the block is free again
+        let mut v = 0;
+        while v < voices() {
+            if VOICES[v].cur == RELEASE && VOICES[v].level < STOP_LEVEL {
+                VOICES[v].cur = FREE;
+            }
+            v += 1;
+        }
+    }
+    // what the page did, applied and told to the host
+    push_pending(pr.out_events);
+    // the "effect" module once over the block
+    pointers(ptr::addr_of_mut!(MIX_PTRS), &MIX, 0);
+    pointers(ptr::addr_of_mut!(OUT_PTRS), &OUT, 0);
+    effect_compute(EFFECT, frames as i32, ptr::addr_of!(MIX_PTRS) as u32, ptr::addr_of!(OUT_PTRS) as u32);
+    if pr.audio_outputs_count > 0 {
+        let b = &*pr.audio_outputs;
+        let oc = out_channels();
+        let mut c = 0;
+        while c < b.channel_count as usize {
+            let from = OUT[c.min(oc - 1)] as *const f64;
+            let to = *b.data32.add(c);
+            let mut i = 0;
+            while i < frames {
+                *to.add(i) = *from.add(i) as f32;
+                i += 1;
+            }
+            c += 1;
+        }
+    }
+    1 // CLAP_PROCESS_CONTINUE
+}
+
+// ---- extensions ----------------------------------------------------------------------------------------------------------
+unsafe extern "C" fn ports_count(_p: *const clap_plugin, is_input: bool) -> u32 {
+    if is_input { (faust_in() > 0 && !instrument()) as u32 } else { 1 }
+}
+unsafe extern "C" fn ports_get(_p: *const clap_plugin, index: u32, is_input: bool, info: *mut clap_audio_port_info) -> bool {
+    if index != 0 || (is_input && (instrument() || faust_in() == 0)) {
+        return false;
+    }
+    let channels = if is_input { faust_in() } else { out_channels() };
+    (*info).id = if is_input { 0 } else { 1 };
+    let name: &[u8] = if is_input { b"in\0" } else { b"out\0" };
+    copy_text((*info).name.as_mut_ptr(), 256, name.as_ptr(), name.len());
+    (*info).flags = 1; // CLAP_AUDIO_PORT_IS_MAIN
+    (*info).channel_count = channels as u32;
+    (*info).port_type = if channels == 2 { STEREO.as_ptr().cast() } else if channels == 1 { MONO.as_ptr().cast() } else { ptr::null() };
+    (*info).in_place_pair = u32::MAX;
+    true
+}
+static AUDIO_PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports { count: ports_count, get: ports_get };
+
+unsafe extern "C" fn notes_count(_p: *const clap_plugin, is_input: bool) -> u32 {
+    (is_input && (instrument() || hears_midi())) as u32
+}
+unsafe extern "C" fn notes_get(_p: *const clap_plugin, index: u32, is_input: bool, info: *mut clap_note_port_info) -> bool {
+    if index != 0 || !is_input || !(instrument() || hears_midi()) {
+        return false;
+    }
+    (*info).id = 0;
+    (*info).supported_dialects = 1 | 2; // CLAP, MIDI
+    (*info).preferred_dialect = 1;
+    let name: &[u8] = b"notes\0";
+    copy_text((*info).name.as_mut_ptr(), 256, name.as_ptr(), name.len());
+    true
+}
+static NOTE_PORTS: clap_plugin_note_ports = clap_plugin_note_ports { count: notes_count, get: notes_get };
+
+unsafe extern "C" fn params_count(_p: *const clap_plugin) -> u32 {
+    params() as u32
+}
+unsafe extern "C" fn params_info(_p: *const clap_plugin, index: u32, info: *mut clap_param_info) -> bool {
+    if index as usize >= params() {
+        return false;
+    }
+    let at = param(index as usize);
+    (*info).id = param_id(index as usize);
+    // CLAP_PARAM_IS_AUTOMATABLE, and CLAP_PARAM_IS_STEPPED for a whole-number one (a button, a checkbox, a step of 1)
+    (*info).flags = 1 << 5 | (cfg_u32(at + 88) & 1);
+    (*info).cookie = ptr::null_mut();
+    copy_text((*info).name.as_mut_ptr(), 256, cfg(at + 40), 32);
+    (*info).module[0] = 0;
+    (*info).min_value = cfg_f64(at + 8);
+    (*info).max_value = cfg_f64(at + 16);
+    (*info).default_value = cfg_f64(at + 24);
+    true
+}
+unsafe extern "C" fn params_value(_p: *const clap_plugin, id: u32, out: *mut f64) -> bool {
+    let i = index_of(id);
+    if i == usize::MAX {
+        return false;
+    }
+    *out = VALUES[i];
+    true
+}
+
+/** A value as text: as many decimals as its step asks (none for a step of 1, at most 4), then its unit. */
+unsafe extern "C" fn params_to_text(_p: *const clap_plugin, id: u32, value: f64, out: *mut c_char, cap: u32) -> bool {
+    let i = index_of(id);
+    if i == usize::MAX || out.is_null() || cap < 2 {
+        return false;
+    }
+    let at = param(i);
+    let step = cfg_f64(at + 32);
+    let mut decimals = 0usize;
+    let mut s = if step > 0.0 { step } else { 0.01 };
+    while decimals < 4 && libm::fabs(s - libm::round(s)) > 1e-9 {
+        s *= 10.0;
+        decimals += 1;
+    }
+    let mut buf = [0u8; 64];
+    let mut n = format_number(&mut buf, value, decimals);
+    let unit = cfg(at + 72);
+    let mut u = 0;
+    if ptr::read_volatile(unit) != 0 && n < buf.len() - 1 {
+        buf[n] = b' ';
+        n += 1;
+    }
+    while u < 16 && n < buf.len() - 1 {
+        let c = ptr::read_volatile(unit.add(u));
+        if c == 0 {
+            break;
+        }
+        buf[n] = c;
+        n += 1;
+        u += 1;
+    }
+    copy_text(out, cap as usize, buf.as_ptr(), n);
+    true
+}
+/** A number written with `decimals` digits after the point; its length. */
+fn format_number(buf: &mut [u8; 64], value: f64, decimals: usize) -> usize {
+    let mut n = 0;
+    let mut v = value;
+    if v < 0.0 {
+        buf[n] = b'-';
+        n += 1;
+        v = -v;
+    }
+    let mut scale = 1.0f64;
+    let mut d = 0;
+    while d < decimals {
+        scale *= 10.0;
+        d += 1;
+    }
+    let whole = libm::round(v * scale) as u64;
+    let int = whole / scale as u64;
+    let frac = whole % scale as u64;
+    let mut digits = [0u8; 20];
+    let mut k = 0;
+    let mut i = int;
+    loop {
+        digits[k] = b'0' + (i % 10) as u8;
+        k += 1;
+        i /= 10;
+        if i == 0 {
+            break;
+        }
+    }
+    while k > 0 {
+        k -= 1;
+        buf[n] = digits[k];
+        n += 1;
+    }
+    if decimals > 0 {
+        buf[n] = b'.';
+        n += 1;
+        let mut place = scale as u64 / 10;
+        while place > 0 {
+            buf[n] = b'0' + ((frac / place) % 10) as u8;
+            n += 1;
+            place /= 10;
+        }
+    }
+    n
+}
+/** Text as a value: a number at its start (a sign, digits, a point), whatever unit follows. */
+unsafe extern "C" fn params_from_text(_p: *const clap_plugin, id: u32, text: *const c_char, out: *mut f64) -> bool {
+    if index_of(id) == usize::MAX || text.is_null() {
+        return false;
+    }
+    let mut i = 0;
+    while *text.add(i) as u8 == b' ' {
+        i += 1;
+    }
+    let negative = *text.add(i) as u8 == b'-';
+    if negative || *text.add(i) as u8 == b'+' {
+        i += 1;
+    }
+    let (mut v, mut digits, mut place, mut point) = (0.0f64, 0, 1.0f64, false);
+    loop {
+        let c = *text.add(i) as u8;
+        if c.is_ascii_digit() {
+            if point {
+                place /= 10.0;
+                v += (c - b'0') as f64 * place;
+            } else {
+                v = v * 10.0 + (c - b'0') as f64;
+            }
+            digits += 1;
+        } else if (c == b'.' || c == b',') && !point {
+            point = true;
+        } else {
+            break;
+        }
+        i += 1;
+    }
+    if digits == 0 {
+        return false;
+    }
+    *out = if negative { -v } else { v };
+    true
+}
+unsafe extern "C" fn params_flush(_p: *const clap_plugin, events: *const clap_input_events, out: *const clap_output_events) {
+    if !events.is_null() {
+        let n = ((*events).size)(events);
+        let mut i = 0;
+        while i < n {
+            take_event(((*events).get)(events, i));
+            i += 1;
+        }
+    }
+    push_pending(out);
+}
+
+/** What the page did: each value applied, and each value and gesture told to the host (it records automation). */
+unsafe fn push_pending(out: *const clap_output_events) {
+    let mut k = 0;
+    while k < PENDING_N {
+        let p = PENDING[k];
+        let id = param_id(p.index);
+        if p.kind == EV_PARAM_VALUE {
+            apply(p.index, p.value);
+            if !out.is_null() {
+                let e = clap_event_param_value {
+                    header: clap_event_header { size: 48, time: 0, space_id: 0, type_: EV_PARAM_VALUE, flags: 0 },
+                    param_id: id,
+                    cookie: ptr::null_mut(),
+                    note_id: -1,
+                    port_index: -1,
+                    channel: -1,
+                    key: -1,
+                    value: p.value,
+                };
+                ((*out).try_push)(out, ptr::addr_of!(e).cast());
+            }
+        } else if !out.is_null() {
+            let e = clap_event_param_gesture {
+                header: clap_event_header { size: 20, time: 0, space_id: 0, type_: p.kind, flags: 0 },
+                param_id: id,
+            };
+            ((*out).try_push)(out, ptr::addr_of!(e).cast());
+        }
+        k += 1;
+    }
+    PENDING_N = 0;
+}
+static PARAMS: clap_plugin_params = clap_plugin_params {
+    count: params_count,
+    get_info: params_info,
+    get_value: params_value,
+    value_to_text: params_to_text,
+    text_to_value: params_from_text,
+    flush: params_flush,
+};
+
+// the state: "FCS1", how many controls, each its CLAP id and its value — the controls where the hand left them, found
+// again by their id when the patch changed (a control added, removed or moved keeps or drops its own value)
+unsafe extern "C" fn state_save(_p: *const clap_plugin, stream: *const clap_ostream) -> bool {
+    let n = params();
+    let mut head = [0u8; 8];
+    head[..4].copy_from_slice(b"FCS1");
+    head[4..].copy_from_slice(&(n as u32).to_le_bytes());
+    if !write_all(stream, head.as_ptr(), 8) {
+        return false;
+    }
+    let mut i = 0;
+    while i < n {
+        let mut b = [0u8; 12];
+        b[..4].copy_from_slice(&param_id(i).to_le_bytes());
+        b[4..].copy_from_slice(&VALUES[i].to_le_bytes());
+        if !write_all(stream, b.as_ptr(), 12) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+unsafe fn write_all(stream: *const clap_ostream, from: *const u8, len: usize) -> bool {
+    let mut done = 0;
+    while done < len {
+        let w = ((*stream).write)(stream, from.add(done).cast(), (len - done) as u64);
+        if w <= 0 {
+            return false;
+        }
+        done += w as usize;
+    }
+    true
+}
+unsafe fn read_all(stream: *const clap_istream, to: *mut u8, len: usize) -> bool {
+    let mut done = 0;
+    while done < len {
+        let r = ((*stream).read)(stream, to.add(done).cast(), (len - done) as u64);
+        if r <= 0 {
+            return false;
+        }
+        done += r as usize;
+    }
+    true
+}
+unsafe extern "C" fn state_load(_p: *const clap_plugin, stream: *const clap_istream) -> bool {
+    let mut head = [0u8; 8];
+    if !read_all(stream, head.as_mut_ptr(), 8) || &head[..4] != b"FCS1" {
+        return false;
+    }
+    let n = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+    let mut k = 0;
+    while k < n {
+        let mut b = [0u8; 12];
+        if !read_all(stream, b.as_mut_ptr(), 12) {
+            return false;
+        }
+        // (a saved value of a control this build has no more is read and dropped)
+        let i = index_of(u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        if i != usize::MAX {
+            let mut v = [0u8; 8];
+            v.copy_from_slice(&b[4..]);
+            apply(i, f64::from_le_bytes(v));
+        }
+        k += 1;
+    }
+    true
+}
+static STATE: clap_plugin_state = clap_plugin_state { save: state_save, load: state_load };
+
+// latency: none — every sample out belongs to the sample in
+unsafe extern "C" fn latency_get(_p: *const clap_plugin) -> u32 {
+    0
+}
+static LATENCY: clap_plugin_latency = clap_plugin_latency { get: latency_get };
+
+/** How long it sounds on after its input or its last note ends, in samples — measured when it was built; endless when
+ *  it may never fall silent (a feedback the patch keeps up). */
+unsafe extern "C" fn tail_get(_p: *const clap_plugin) -> u32 {
+    let seconds = cfg_f64(288);
+    if !(seconds >= 0.0) {
+        return u32::MAX;
+    }
+    let samples = libm::ceil(seconds * SAMPLE_RATE);
+    if samples >= u32::MAX as f64 { u32::MAX } else { samples as u32 }
+}
+static TAIL: clap_plugin_tail = clap_plugin_tail { get: tail_get };
+
+// ---- the page: clap.gui with the webview API, clap.webview/3 (only when the package carries one) -----------------------
+static WEBVIEW_API: &[u8] = b"webview\0";
+static PAGE: &[u8] = b"index.html";
+unsafe extern "C" fn gui_api(_p: *const clap_plugin, api: *const c_char, _floating: bool) -> bool {
+    streq(api, WEBVIEW_API)
+}
+unsafe extern "C" fn gui_preferred(_p: *const clap_plugin, api: *mut *const c_char, floating: *mut bool) -> bool {
+    if !api.is_null() {
+        *api = WEBVIEW_API.as_ptr().cast();
+    }
+    if !floating.is_null() {
+        *floating = false;
+    }
+    true
+}
+unsafe extern "C" fn gui_true(_p: *const clap_plugin) -> bool {
+    true
+}
+unsafe extern "C" fn gui_false(_p: *const clap_plugin) -> bool {
+    false
+}
+unsafe extern "C" fn gui_create(_p: *const clap_plugin, api: *const c_char, _floating: bool) -> bool {
+    streq(api, WEBVIEW_API)
+}
+unsafe extern "C" fn gui_scale(_p: *const clap_plugin, _scale: f64) -> bool {
+    false
+}
+unsafe extern "C" fn gui_size(_p: *const clap_plugin, w: *mut u32, h: *mut u32) -> bool {
+    if w.is_null() || h.is_null() {
+        return false;
+    }
+    *w = cfg_u32(296);
+    *h = cfg_u32(300);
+    true
+}
+unsafe extern "C" fn gui_hints(_p: *const clap_plugin, _hints: *mut c_void) -> bool {
+    false
+}
+unsafe extern "C" fn gui_adjust(_p: *const clap_plugin, w: *mut u32, h: *mut u32) -> bool {
+    gui_size(_p, w, h)
+}
+unsafe extern "C" fn gui_set_size(_p: *const clap_plugin, w: u32, h: u32) -> bool {
+    w == cfg_u32(296) && h == cfg_u32(300)
+}
+unsafe extern "C" fn gui_window(_p: *const clap_plugin, _window: *const c_void) -> bool {
+    true
+}
+unsafe extern "C" fn gui_title(_p: *const clap_plugin, _title: *const c_char) {}
+static GUI: clap_plugin_gui = clap_plugin_gui {
+    is_api_supported: gui_api,
+    get_preferred_api: gui_preferred,
+    create: gui_create,
+    destroy: plugin_nothing,
+    set_scale: gui_scale,
+    get_size: gui_size,
+    can_resize: gui_false,
+    get_resize_hints: gui_hints,
+    adjust_size: gui_adjust,
+    set_size: gui_set_size,
+    set_parent: gui_window,
+    set_transient: gui_window,
+    suggest_title: gui_title,
+    show: gui_true,
+    hide: gui_true,
+};
+
+/** Where the host found the plugin (clap_entry.init): its bundle's folder, as the host's file system names it. */
+static mut BUNDLE: [u8; 1024] = [0; 1024];
+
+/** The page: `index.html` beside `module.wasm` in the bundle, as a `file:` URI under the path the host gave at init — a
+ *  host maps such a URI to wherever it keeps the bundle's files (clap.webview/3). Returns the length of the URI with its
+ *  NUL, written as far as there is room; 0 when the host gave no path (a module without a bundle has no page). */
+unsafe extern "C" fn webview_uri(_p: *const clap_plugin, uri: *mut c_char, cap: u32) -> i32 {
+    if BUNDLE[0] == 0 {
+        return 0;
+    }
+    let mut buf = [0u8; 1100];
+    let mut n = 0;
+    for &c in b"file://" {
+        buf[n] = c;
+        n += 1;
+    }
+    if BUNDLE[0] != b'/' {
+        buf[n] = b'/';
+        n += 1;
+    }
+    let mut i = 0;
+    while BUNDLE[i] != 0 {
+        buf[n] = BUNDLE[i];
+        n += 1;
+        i += 1;
+    }
+    if buf[n - 1] != b'/' {
+        buf[n] = b'/';
+        n += 1;
+    }
+    for &c in PAGE {
+        buf[n] = c;
+        n += 1;
+    }
+    if !uri.is_null() && cap > 0 {
+        copy_text(uri, cap as usize, buf.as_ptr(), n);
+    }
+    n as i32 + 1
+}
+unsafe extern "C" fn webview_resource(_p: *const clap_plugin, _path: *const c_char, _mime: *mut c_char, _cap: u32, _stream: *const clap_ostream) -> bool {
+    false
+}
+// ---- what the page is told: the host's transport, the params, the bargraphs -------------------------------------------
+static mut HOST: *const clap_host = ptr::null();
+static mut TRANSPORT_BPM: f64 = 120.0;
+static mut TRANSPORT_BEAT: f64 = 0.0;
+
+/** What the page is told when it asks (a message of kind 0), little endian: 0 kind u8 (1) | 1 playing u8 | 2 params u16 |
+ *  4 bargraphs u16 | 6 unused u16 | 8 tempo f64 | 16 the song's beat f64 | 24 for each param: its id u32, its value f64
+ *  | then each bargraph's value f64, in the config's order (faust-webclap's pluginBargraphs names them). */
+const TOLD_HEAD: usize = 24;
+static mut TOLD: [u8; TOLD_HEAD + MAX_PARAMS * 12 + MAX_BARGRAPHS * 8] = [0; TOLD_HEAD + MAX_PARAMS * 12 + MAX_BARGRAPHS * 8];
+/** A bargraph's value now: from the effect, or from voice 0 (faustwasm's FaustPolyWebAudioDsp.getParamValue). */
+unsafe fn bargraph(k: usize) -> f64 {
+    let at = CFG_BARGRAPHS + k * 8;
+    let index = cfg_u32(at + 4) as i32;
+    if cfg_u32(at) == 1 { effect_get(EFFECT, index) } else { voice_get(VOICES[0].dsp, index) }
+}
+unsafe fn tell_page() -> bool {
+    if HOST.is_null() {
+        return false;
+    }
+    let view = ((*HOST).get_extension)(HOST, b"clap.webview/3\0".as_ptr().cast()) as *const clap_host_webview;
+    if view.is_null() {
+        return false;
+    }
+    let t = &mut *ptr::addr_of_mut!(TOLD);
+    let n = params();
+    t[0] = 1;
+    t[1] = PLAYING as u8;
+    let m = (cfg_u32(304) as usize).min(MAX_BARGRAPHS);
+    t[2..4].copy_from_slice(&(n as u16).to_le_bytes());
+    t[4..6].copy_from_slice(&(m as u16).to_le_bytes());
+    t[8..16].copy_from_slice(&TRANSPORT_BPM.to_le_bytes());
+    t[16..24].copy_from_slice(&TRANSPORT_BEAT.to_le_bytes());
+    let mut i = 0;
+    while i < n {
+        let at = TOLD_HEAD + i * 12;
+        t[at..at + 4].copy_from_slice(&param_id(i).to_le_bytes());
+        t[at + 4..at + 12].copy_from_slice(&VALUES[i].to_le_bytes());
+        i += 1;
+    }
+    let mut k = 0;
+    while k < m {
+        let at = TOLD_HEAD + n * 12 + k * 8;
+        t[at..at + 8].copy_from_slice(&bargraph(k).to_le_bytes());
+        k += 1;
+    }
+    ((*view).send)(HOST, t.as_ptr().cast(), (TOLD_HEAD + n * 12 + m * 8) as u32)
+}
+
+/** A message from the page, one of fixed layout (little endian): [kind u8] — 0: how things stand (answered at once, by
+ *  the host's clap.webview send: tell_page) — or [kind u8][param id u32] and, for a value, [value f64]: kind 5 the
+ *  value, 7 a gesture begins, 8 it ends (CLAP's own event numbers). Queued — applied on the audio side at the next
+ *  process or flush, where the host hears of it too. */
+unsafe extern "C" fn webview_receive(_p: *const clap_plugin, buffer: *const c_void, size: u32) -> bool {
+    let b = buffer as *const u8;
+    if !b.is_null() && size >= 1 && *b == 0 {
+        return tell_page();
+    }
+    if b.is_null() || size < 5 || PENDING_N >= MAX_PENDING {
+        return false;
+    }
+    let kind = *b as u16;
+    let id = u32::from_le_bytes([*b.add(1), *b.add(2), *b.add(3), *b.add(4)]);
+    let index = index_of(id);
+    if index == usize::MAX {
+        return false;
+    }
+    let value = if kind == EV_PARAM_VALUE {
+        if size < 13 {
+            return false;
+        }
+        let mut v = [0u8; 8];
+        let mut i = 0;
+        while i < 8 {
+            v[i] = *b.add(5 + i);
+            i += 1;
+        }
+        let x = f64::from_le_bytes(v);
+        let (lo, hi) = (cfg_f64(param(index) + 8), cfg_f64(param(index) + 16));
+        if x < lo { lo } else if x > hi { hi } else { x }
+    } else if kind == EV_PARAM_GESTURE_BEGIN || kind == EV_PARAM_GESTURE_END {
+        0.0
+    } else {
+        return false;
+    };
+    // a value right after a value of the same param takes its place: a drag of any length is its begin, one value, its
+    // end — the queue never fills under a hand and the end is never lost (a host blocks its automation of a param while
+    // the plugin's gesture on it is open)
+    if kind == EV_PARAM_VALUE && PENDING_N > 0 {
+        let last = &mut PENDING[PENDING_N - 1];
+        if last.kind == EV_PARAM_VALUE && last.index == index {
+            last.value = value;
+            request_flush();
+            return true;
+        }
+    }
+    PENDING[PENDING_N] = Pending { kind, index, value };
+    PENDING_N += 1;
+    request_flush();
+    true
+}
+
+/** Ask the host to call params.flush soon (clap.params request_flush): what the page did reaches it even while it does not
+ *  process (a stopped transport, a sleeping device). */
+unsafe fn request_flush() {
+    if HOST.is_null() {
+        return;
+    }
+    let params = ((*HOST).get_extension)(HOST, b"clap.params\0".as_ptr().cast()) as *const clap_host_params;
+    if !params.is_null() {
+        ((*params).request_flush)(HOST);
+    }
+}
+static WEBVIEW: clap_plugin_webview = clap_plugin_webview { get_uri: webview_uri, get_resource: webview_resource, receive: webview_receive };
+
+unsafe extern "C" fn plugin_get_extension(_p: *const clap_plugin, id: *const c_char) -> *const c_void {
+    if streq(id, b"clap.audio-ports\0") {
+        return ptr::addr_of!(AUDIO_PORTS).cast();
+    }
+    if streq(id, b"clap.note-ports\0") && (instrument() || hears_midi()) {
+        return ptr::addr_of!(NOTE_PORTS).cast();
+    }
+    if streq(id, b"clap.params\0") {
+        return ptr::addr_of!(PARAMS).cast();
+    }
+    if streq(id, b"clap.state\0") {
+        return ptr::addr_of!(STATE).cast();
+    }
+    if streq(id, b"clap.latency\0") {
+        return ptr::addr_of!(LATENCY).cast();
+    }
+    if streq(id, b"clap.tail\0") {
+        return ptr::addr_of!(TAIL).cast();
+    }
+    if has_ui() && streq(id, b"clap.gui\0") {
+        return ptr::addr_of!(GUI).cast();
+    }
+    if has_ui() && streq(id, b"clap.webview/3\0") {
+        return ptr::addr_of!(WEBVIEW).cast();
+    }
+    ptr::null()
+}
+
+// ---- factory and entry ---------------------------------------------------------------------------------------------------
+unsafe extern "C" fn factory_count(_f: *const clap_plugin_factory) -> u32 {
+    1
+}
+unsafe extern "C" fn factory_descriptor(_f: *const clap_plugin_factory, index: u32) -> *const clap_plugin_descriptor {
+    if index == 0 { ptr::addr_of!(DESCRIPTOR) } else { ptr::null() }
+}
+unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, host: *const c_void, id: *const c_char) -> *const clap_plugin {
+    HOST = host as *const clap_host;
+    let mine = cfg(68);
+    let mut i = 0;
+    loop {
+        let c = ptr::read_volatile(mine.add(i));
+        if c != *id.add(i) as u8 {
+            return ptr::null();
+        }
+        if c == 0 {
+            break;
+        }
+        i += 1;
+    }
+    ptr::addr_of!(PLUGIN)
+}
+static FACTORY: clap_plugin_factory = clap_plugin_factory {
+    get_plugin_count: factory_count,
+    get_plugin_descriptor: factory_descriptor,
+    create_plugin: factory_create,
+};
+
+unsafe extern "C" fn entry_init(path: *const c_char) -> bool {
+    if !path.is_null() {
+        copy_text(ptr::addr_of_mut!(BUNDLE).cast(), 1024, path.cast(), 1023);
+    }
+    // an instrument: a patch with voices (a synthesizer), or one that takes no sound in — as faust2clap tells a host
+    if instrument() {
+        FEATURES[0] = FEATURE_INSTRUMENT.as_ptr().cast();
+        FEATURES[1] = FEATURE_SYNTH.as_ptr().cast();
+    } else if faust_in() == 0 {
+        FEATURES[0] = FEATURE_INSTRUMENT.as_ptr().cast();
+    } else {
+        FEATURES[0] = FEATURE_EFFECT.as_ptr().cast();
+    }
+    DESCRIPTOR.id = cfg(68).cast();
+    DESCRIPTOR.name = cfg(132).cast();
+    DESCRIPTOR.vendor = cfg(196).cast();
+    DESCRIPTOR.url = EMPTY.as_ptr().cast();
+    DESCRIPTOR.manual_url = EMPTY.as_ptr().cast();
+    DESCRIPTOR.support_url = EMPTY.as_ptr().cast();
+    DESCRIPTOR.version = cfg(260).cast();
+    DESCRIPTOR.description = EMPTY.as_ptr().cast();
+    DESCRIPTOR.features = ptr::addr_of!(FEATURES).cast();
+    PLUGIN.desc = ptr::addr_of!(DESCRIPTOR);
+    true
+}
+unsafe extern "C" fn entry_deinit() {}
+unsafe extern "C" fn entry_factory(id: *const c_char) -> *const c_void {
+    if streq(id, b"clap.plugin-factory\0") { ptr::addr_of!(FACTORY).cast() } else { ptr::null() }
+}
+
+#[no_mangle]
+pub static clap_entry: clap_plugin_entry = clap_plugin_entry {
+    clap_version: VERSION,
+    init: entry_init,
+    deinit: entry_deinit,
+    get_factory: entry_factory,
+};
