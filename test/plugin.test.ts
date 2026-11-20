@@ -22,6 +22,7 @@ import { ClapHost, type ClapEvent } from '../src/host.js';
 import { conformance } from '../src/conformance';
 import { paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
 import { measureTail } from '../src/tail.js';
+import { INSTANCES, maximumPages, measureMemory, withMeasuredMemory, withMemoryMaximum } from '../src/memory.js';
 import { isOutput, readState, valueMessage } from '../src/ui.js';
 
 const SR = 48000;
@@ -923,6 +924,40 @@ describe('two plugins of one module instance (a host with two tracks of it)', ()
     a.another();
     expect(a.value(cut)).toBe(2500);
   });
+});
+
+describe("the memory's maximum (memory.ts): what INSTANCES of the plugin take, declared", () => {
+  it('measured at the most a host asks: INSTANCES of it fit, more do not, and the memory never grows past it', async () => {
+    const bytes = await bytesOf(SYNTH, 2);
+    const m = await measureMemory(bytes);
+    expect(m.perInstance).toBeGreaterThan(0);
+    const { module, pages } = await withMeasuredMemory(bytes);
+    expect(pages).toBe(maximumPages(m));
+    // far below the 2 GiB a host gives a plugin that declares none
+    expect(pages).toBeLessThan(32768);
+    const first = await ClapHost.load(module);
+    first.activate(192000, 8192);
+    for (let k = 1; k < INSTANCES; k++) first.another().activate(192000, 8192);
+    expect(first.memoryBytes()).toBeLessThanOrEqual(pages * 65536);
+    // more than it was made for: an instance fails to start (no trap), the memory stays within its maximum
+    expect(() => {
+      for (let k = 0; k < INSTANCES; k++) first.another().activate(192000, 8192);
+    }).toThrow();
+    expect(first.memoryBytes()).toBeLessThanOrEqual(pages * 65536);
+    // and the ones that run still play
+    expect(first.process()[0].every(Number.isFinite)).toBe(true);
+  }, 60_000);
+
+  it('writes the maximum into the memory section, the rest of the module as it was', async () => {
+    const bytes = await bytesOf(EFFECT);
+    const declared = withMemoryMaximum(bytes, 123);
+    const mem = (new WebAssembly.Instance(await WebAssembly.compile(declared), {}).exports as { memory: WebAssembly.Memory }).memory;
+    const have = mem.buffer.byteLength / 65536;
+    expect(() => mem.grow(123 - have + 1)).toThrow();
+    expect(() => mem.grow(123 - have)).not.toThrow();
+    // a maximum below the minimum takes the minimum
+    expect(() => withMemoryMaximum(bytes, 1)).not.toThrow();
+  }, 60_000);
 });
 
 describe("clap-validator's tests, carried over (src/conformance.ts): each patch kind passes them", () => {

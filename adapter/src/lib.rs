@@ -893,6 +893,8 @@ unsafe extern "C" fn plugin_activate(p: *const clap_plugin, sample_rate: f64, _m
             s.mix[c] = malloc(8 * s.max_frames) as u32;
             s.out[c] = malloc(8 * s.max_frames) as u32;
             if s.in_[c] == 0 || s.temp[c] == 0 || s.mix[c] == 0 || s.out[c] == 0 {
+                // (the memory's maximum reached: a later activate makes them again)
+                s.max_frames = 0;
                 return false;
             }
             c += 1;

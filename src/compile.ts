@@ -13,6 +13,7 @@
 import { pluginDescription, pluginModule, soundfilesOf, withTail, type FaustJson, type FaustPart, type PluginInfo } from './plugin.js';
 import type { PluginSample } from './samples.js';
 import { measureTail } from './tail.js';
+import { withMeasuredMemory } from './memory.js';
 import type { PluginDescription } from './ui.js';
 
 interface Factory {
@@ -115,6 +116,8 @@ export async function compilePlugin(
   effect: FaustJson;
   voices: number | undefined;
   tail: number;
+  /** Its memory's declared maximum, in 64 KiB pages (memory.ts). */
+  memoryPages: number;
 }> {
   const { faust, effect, voices, declared } = await faustParts(faustwasm, compiler, source, { voices: info.voices, args: options.args });
   const name = info.name || declared.name || options.name || 'Plugin';
@@ -136,8 +139,11 @@ export async function compilePlugin(
   }));
   const built = pluginModule(adapter, faust, effect, resolved, samples);
   const { seconds } = await measureTail(built);
+  // its memory's maximum: what it takes for INSTANCES of it, measured (memory.ts)
+  const { module, pages } = await withMeasuredMemory(withTail(built, seconds));
   return {
-    module: withTail(built, seconds),
+    module,
+    memoryPages: pages,
     info: resolved,
     description: pluginDescription(faust.json, effect.json, resolved),
     declared,

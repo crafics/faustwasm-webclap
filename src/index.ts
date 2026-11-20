@@ -6,6 +6,7 @@
 export { mergeWasm } from './merge.js';
 export { packageFolder, pluginPackage, tar, untar, type PackageFiles } from './bundle.js';
 export { measureTail } from './tail.js';
+export { INSTANCES, maximumPages, measureMemory, withMeasuredMemory, withMemoryMaximum } from './memory.js';
 export { ClapHost, type ClapEvent, type ClapOut, type ClapParam, type ClapTransport } from './host.js';
 export { conformance, type ConformanceResult, type ConformanceStatus } from './conformance.js';
 export { MAX_SOUNDFILE_PARTS, type PluginSample } from './samples.js';
