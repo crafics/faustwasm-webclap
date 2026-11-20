@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compilePlugin, faustParts, voicesOf } from '../src/compile.js';
 import { ClapHost, type ClapEvent } from '../src/host.js';
+import { conformance } from '../src/conformance';
 import { paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
 import { measureTail } from '../src/tail.js';
 
@@ -798,4 +799,15 @@ describe('two plugins of one module instance (a host with two tracks of it)', ()
     a.another();
     expect(a.value(cut)).toBe(2500);
   });
+});
+
+describe("clap-validator's tests, carried over (src/conformance.ts): each patch kind passes them", () => {
+  for (const [kind, source, voices] of [['an effect', EFFECT, undefined], ['an instrument with its effect', SYNTH, 2], ['an instrument without', PLAIN, 4]] as const) {
+    it(kind, async () => {
+      const results = await conformance(await bytesOf(source, voices));
+      const failed = results.filter((x) => x.status === 'failed');
+      expect(failed).toEqual([]);
+      expect(results.filter((x) => x.status === 'passed').length).toBeGreaterThan(25);
+    }, 300_000);
+  }
 });

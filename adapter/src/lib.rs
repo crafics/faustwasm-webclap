@@ -1401,13 +1401,21 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
             let to = *b.data32.add(c);
             let mut i = 0;
             while i < frames {
-                *to.add(i) = *from.add(i) as f32;
+                *to.add(i) = to_host(*from.add(i));
                 i += 1;
             }
             c += 1;
         }
     }
     1 // CLAP_PROCESS_CONTINUE
+}
+
+/** A sample for the host: as f32, and 0 where f32 would make it subnormal — the patch computes in f64 (where -ftz 2
+ *  keeps it normal) and a value such as 1e-38 is subnormal only as f32; a host computing on with it may slow down
+ *  many times over (clap-validator's process checks). Far below anything heard (about -760 dBFS). */
+fn to_host(x: f64) -> f32 {
+    let y = x as f32;
+    if y != 0.0 && y.abs() < f32::MIN_POSITIVE { 0.0 } else { y }
 }
 
 // ---- extensions ----------------------------------------------------------------------------------------------------------
