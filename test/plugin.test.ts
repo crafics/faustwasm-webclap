@@ -728,3 +728,51 @@ process = os.osc(2) : hbargraph("lfo", -1, 1);`);
     expect(pluginDescription(faust.json, effect.json, { id: 'a.b', name: 'P', vendor: 'V', version: '1', voices: 2 }).params.map(({ id, min, max }) => ({ id, min, max }))).toEqual(host.params.map(({ id, min, max }) => ({ id, min, max })));
   }, 30_000);
 });
+
+describe('two plugins of one module instance (a host with two tracks of it)', () => {
+  // The wclap-bridge keeps ONE instance per .wclap and asks its factory for each plugin a DAW makes
+  // (wclap-bridge source/_generic/wclap-plugin-factory.h, module.mainThread->call(create_plugin)) - each must be its own.
+  // (Until 2026-11-20 the adapter's state was static and the factory handed out one plugin: b showed a's values.)
+  const noise = (n: number, seed: number) => Float32Array.from({ length: n }, (_, i) => Math.sin(i * 12.9898 + seed) * 0.5);
+
+  it('an effect: each keeps its own values, and sounds as a plugin of a module of its own', async () => {
+    const a = await pluginOf(EFFECT);
+    const b = a.another();
+    b.activate(SR, BLOCK, BPM);
+    const cut = a.params[0].id;
+    a.flush([{ time: 0, type: 'param', id: cut, value: 4000 }]);
+    expect(a.value(cut)).toBe(4000);
+    expect(b.value(cut)).toBe(800);
+    const [alone4000, alone800] = [await pluginOf(EFFECT), await pluginOf(EFFECT)];
+    alone4000.flush([{ time: 0, type: 'param', id: cut, value: 4000 }]);
+    for (let k = 0; k < 8; k++) {
+      const input = [noise(BLOCK, k), noise(BLOCK, k + 0.5)];
+      // (interleaved, as a host plays two tracks block by block)
+      const [oa, ob] = [a.process([], input), b.process([], input)];
+      expect(oa).toEqual(alone4000.process([], input));
+      expect(ob).toEqual(alone800.process([], input));
+    }
+  });
+
+  it('an instrument: each its own voices — a note on one is not heard on the other', async () => {
+    const a = await pluginOf(SYNTH, 2);
+    const b = a.another();
+    b.activate(SR, BLOCK, BPM);
+    const alone = await pluginOf(SYNTH, 2);
+    const blocks = [[{ time: 0, type: 'on' as const, key: 57, velocity: 0.8 }], [], [], []];
+    for (const events of blocks) {
+      const oa = a.process(events);
+      const ob = b.process([]);
+      expect(oa).toEqual(alone.process(events));
+      expect(ob.every((c) => c.every((x) => x === 0))).toBe(true);
+    }
+  });
+
+  it('making a second does not reset the first', async () => {
+    const a = await pluginOf(EFFECT);
+    const cut = a.params[0].id;
+    a.flush([{ time: 0, type: 'param', id: cut, value: 2500 }]);
+    a.another();
+    expect(a.value(cut)).toBe(2500);
+  });
+});

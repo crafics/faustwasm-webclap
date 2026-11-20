@@ -38,7 +38,7 @@ export interface ClapParam {
 }
 
 // the C structs on wasm32, their offsets
-const PLUGIN = { init: 8, activate: 16, process: 36, extension: 40 };
+const PLUGIN = { desc: 0, init: 8, destroy: 12, activate: 16, deactivate: 20, start: 24, stop: 28, reset: 32, process: 36, extension: 40 };
 const DESC = { id: 12, name: 16, vendor: 20, version: 36, features: 44 };
 const INFO = { id: 0, flags: 4, name: 12, module: 268, min: 1296, max: 1304, init: 1312, size: 1320 };
 const EVENT_SIZE = 48;
@@ -135,7 +135,7 @@ export class ClapHost {
   private scratch = 0;
   private frames = 0;
 
-  private constructor(x: any) {
+  private constructor(x: any, again = false) {
     this.x = x;
     const table: WebAssembly.Table = x.__indirect_function_table;
     const t: any = new WebAssembly.Instance(new WebAssembly.Module(trampolineBytes()), {
@@ -193,7 +193,8 @@ export class ClapHost {
     this.view().setUint32(this.hostParams + 8, this.base + 7, true);
 
     const entry = x.clap_entry.value;
-    if (!this.fn(this.u32(entry + 12))(this.text(ClapHost.BUNDLE))) throw new Error('clap_entry.init failed');
+    // (the entry is initialised once per module instance — a second plugin of it skips it, as a host does)
+    if (!again && !this.fn(this.u32(entry + 12))(this.text(ClapHost.BUNDLE))) throw new Error('clap_entry.init failed');
     const factory = this.fn(this.u32(entry + 20))(this.text('clap.plugin-factory'));
     if (!factory) throw new Error('no plugin factory');
     const desc = this.fn(this.u32(factory + 4))(factory, 0);
@@ -256,6 +257,11 @@ export class ClapHost {
   static of(module: WebAssembly.Module): ClapHost {
     return new ClapHost(new WebAssembly.Instance(module, {}).exports);
   }
+  /** A second plugin from the same module instance (its factory asked again) — as a DAW makes two tracks of one
+   *  plugin through the wclap-bridge, which keeps one instance per .wclap. */
+  another(): ClapHost {
+    return new ClapHost(this.x, true);
+  }
 
   /** Ready to play at `sampleRate`, blocks of up to `frames`, at `bpm` (the transport not playing). */
   activate(sampleRate: number, frames: number, bpm = 120): void {
@@ -308,7 +314,7 @@ export class ClapHost {
     this.events = events.map((e, i) => this.event(e, this.pool + i * EVENT_SIZE));
     const f = new Float32Array(this.x.memory.buffer);
     this.ins.forEach((p, c) => f.set(inputs[c] ?? new Float32Array(this.frames), p / 4));
-    this.fn(this.u32(this.plugin + PLUGIN.process))(this.plugin, this.proc);
+    this.lastStatus = this.fn(this.u32(this.plugin + PLUGIN.process))(this.plugin, this.proc);
     this.events = [];
     const g = new Float32Array(this.x.memory.buffer);
     return this.outs.map((p) => g.slice(p / 4, p / 4 + this.frames));
@@ -337,11 +343,35 @@ export class ClapHost {
       const f = new Float32Array(this.x.memory.buffer);
       this.ins.forEach((p, c) => (inputs[c] ? f.set(inputs[c].subarray(from, from + n), p / 4) : f.fill(0, p / 4, p / 4 + n)));
     }
-    this.fn(this.u32(this.plugin + PLUGIN.process))(this.plugin, this.proc);
+    this.lastStatus = this.fn(this.u32(this.plugin + PLUGIN.process))(this.plugin, this.proc);
     this.events = [];
     d.setUint32(this.proc + 8, this.frames, true);
     const g = new Float32Array(this.x.memory.buffer);
     for (let c = 0; c < outputs.length && c < this.outs.length; c++) outputs[c].set(g.subarray(this.outs[c] / 4, this.outs[c] / 4 + n), from);
+  }
+
+  /** The status the last block returned (clap_process_status: 0 error, 1 continue, 2 continue if not quiet, 3 tail,
+   *  4 sleep). */
+  lastStatus = 1;
+  /** The plugin's lifecycle beyond activate (clap_plugin): deactivate, start and stop processing, reset, destroy. */
+  deactivate(): void {
+    this.fn(this.u32(this.plugin + PLUGIN.deactivate))(this.plugin);
+  }
+  startProcessing(): boolean {
+    return !!this.fn(this.u32(this.plugin + PLUGIN.start))(this.plugin);
+  }
+  stopProcessing(): void {
+    this.fn(this.u32(this.plugin + PLUGIN.stop))(this.plugin);
+  }
+  reset(): void {
+    this.fn(this.u32(this.plugin + PLUGIN.reset))(this.plugin);
+  }
+  destroy(): void {
+    this.fn(this.u32(this.plugin + PLUGIN.destroy))(this.plugin);
+  }
+  /** The id of the descriptor the plugin instance itself carries (clap_plugin.desc) — the factory's, it should be. */
+  instanceDescriptorId(): string {
+    return this.cstr(this.u32(this.u32(this.plugin + PLUGIN.desc) + DESC.id));
   }
 
   value(id: number): number {
