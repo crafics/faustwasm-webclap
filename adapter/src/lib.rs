@@ -544,6 +544,20 @@ pub struct clap_host_webview {
     send: unsafe extern "C" fn(*const clap_host, *const c_void, u32) -> bool,
 }
 #[repr(C)]
+pub struct clap_host_log {
+    log: unsafe extern "C" fn(*const clap_host, i32, *const c_char),
+}
+const LOG_WARNING: i32 = 2;
+const LOG_ERROR: i32 = 3;
+/** Why something failed, told the host (clap.log, ext/log.h: thread-safe, as is the host's get_extension) — what would
+ *  otherwise only be a `false` it cannot explain. `msg` ends in a NUL. A host without clap.log hears nothing. */
+unsafe fn say(s: &Inst, severity: i32, msg: &[u8]) {
+    let log = ((*s.host).get_extension)(s.host, b"clap.log\0".as_ptr().cast()) as *const clap_host_log;
+    if !log.is_null() {
+        ((*log).log)(s.host, severity, msg.as_ptr().cast());
+    }
+}
+#[repr(C)]
 pub struct clap_ostream {
     ctx: *mut c_void,
     write: unsafe extern "C" fn(*const clap_ostream, *const c_void, u64) -> i64,
@@ -864,12 +878,18 @@ unsafe extern "C" fn plugin_init(p: *const clap_plugin) -> bool {
     while v < voices() {
         s.voices[v].dsp = malloc(size) as u32;
         if s.voices[v].dsp == 0 {
+            say(s, LOG_ERROR, b"faust-webclap: init: no memory for a voice (the module's memory maximum is reached)\0");
             return false;
         }
         v += 1;
     }
     s.effect = malloc(cfg_u32(16) as usize) as u32;
-    if s.effect == 0 || !make_soundfiles() {
+    if s.effect == 0 {
+        say(s, LOG_ERROR, b"faust-webclap: init: no memory for the effect (the module's memory maximum is reached)\0");
+        return false;
+    }
+    if !make_soundfiles() {
+        say(s, LOG_ERROR, b"faust-webclap: init: no memory for the samples (the module's memory maximum is reached)\0");
         return false;
     }
     s.has_clock = sync_controls(s, SYNC_CLOCK, None);
@@ -895,6 +915,7 @@ unsafe extern "C" fn plugin_activate(p: *const clap_plugin, sample_rate: f64, _m
             if s.in_[c] == 0 || s.temp[c] == 0 || s.mix[c] == 0 || s.out[c] == 0 {
                 // (the memory's maximum reached: a later activate makes them again)
                 s.max_frames = 0;
+                say(s, LOG_ERROR, b"faust-webclap: activate: no memory for the audio buffers (the module's memory maximum is reached; fewer frames may fit)\0");
                 return false;
             }
             c += 1;
@@ -1884,6 +1905,7 @@ unsafe extern "C" fn state_load(p: *const clap_plugin, stream: *const clap_istre
     let s = inst(p);
     let mut head = [0u8; 8];
     if !read_all(stream, head.as_mut_ptr(), 8) || &head[..4] != b"FCS1" {
+        say(s, LOG_ERROR, b"faust-webclap: state: not a state of this plugin (no FCS1 head) - the settings stay as they are\0");
         return false;
     }
     let n = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
@@ -1891,6 +1913,7 @@ unsafe extern "C" fn state_load(p: *const clap_plugin, stream: *const clap_istre
     while k < n {
         let mut b = [0u8; 12];
         if !read_all(stream, b.as_mut_ptr(), 12) {
+            say(s, LOG_ERROR, b"faust-webclap: state: cut short - the values before the cut are taken, the rest stay\0");
             return false;
         }
         // (a saved value of a control this build has no more is read and dropped)
@@ -2101,17 +2124,28 @@ unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *const c_voi
     if !b.is_null() && size >= 1 && *b == 2 {
         return tell_host(s);
     }
-    if b.is_null() || size < 5 || s.pending_n >= MAX_PENDING {
+    if b.is_null() || size < 5 {
+        say(s, LOG_WARNING, b"faust-webclap: page: a message too short to read - dropped\0");
+        return false;
+    }
+    if s.pending_n >= MAX_PENDING {
+        say(s, LOG_WARNING, b"faust-webclap: page: too many changes before the host's next process or flush - dropped\0");
         return false;
     }
     let kind = *b as u16;
     let id = u32::from_le_bytes([*b.add(1), *b.add(2), *b.add(3), *b.add(4)]);
     let index = index_of(id);
-    if index == usize::MAX || is_output(index) {
+    if index == usize::MAX {
+        say(s, LOG_WARNING, b"faust-webclap: page: a param id this plugin does not have - dropped\0");
+        return false;
+    }
+    if is_output(index) {
+        say(s, LOG_WARNING, b"faust-webclap: page: a read-only param (a bargraph) cannot be set - dropped\0");
         return false;
     }
     let value = if kind == EV_PARAM_VALUE {
         if size < 13 {
+            say(s, LOG_WARNING, b"faust-webclap: page: a value message without its value - dropped\0");
             return false;
         }
         let mut v = [0u8; 8];
@@ -2126,6 +2160,7 @@ unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *const c_voi
     } else if kind == EV_PARAM_GESTURE_BEGIN || kind == EV_PARAM_GESTURE_END {
         0.0
     } else {
+        say(s, LOG_WARNING, b"faust-webclap: page: a message of a kind this plugin does not know - dropped\0");
         return false;
     };
     // a value right after a value of the same param takes its place: a drag of any length is its begin, one value, its

@@ -61,6 +61,9 @@ export interface ClapParam {
   module: string;
 }
 
+/** The host's functions the plugin calls, by their place in the table after `base`. */
+const TRAMPOLINES = ['size', 'get', 'write', 'read', 'push', 'ext', 'send', 'flush', 'rescan', 'log'];
+
 // the C structs on wasm32, their offsets
 const PLUGIN = { desc: 0, init: 8, destroy: 12, activate: 16, deactivate: 20, start: 24, stop: 28, reset: 32, process: 36, extension: 40 };
 const DESC = { id: 12, name: 16, vendor: 20, url: 24, manual: 28, support: 32, version: 36, description: 40, features: 44 };
@@ -73,20 +76,20 @@ const TRANSPORT_SIZE = 104;
 
 /** The wrappers: size(list), get(list, i), write(stream, ptr, n), read(stream, ptr, n), push(list, event), the host's
  *  get_extension(host, id), its clap.webview send(host, ptr, n), its clap.params request_flush(host) and rescan(host,
- *  flags) — each calls its import. */
+ *  flags), its clap.log log(host, severity, msg) — each calls its import. */
 function trampolineBytes(): Uint8Array<ArrayBuffer> {
   const str = (s: string) => [s.length, ...[...s].map((c) => c.charCodeAt(0))];
   const section = (id: number, body: number[]) => [id, body.length, ...body];
-  const names = ['size', 'get', 'write', 'read', 'push', 'ext', 'send', 'flush', 'rescan'];
-  const types = [0, 1, 2, 2, 1, 1, 3, 4, 5];
-  const params = [1, 2, 3, 3, 2, 2, 3, 1, 2];
+  const names = TRAMPOLINES;
+  const types = [0, 1, 2, 2, 1, 1, 3, 4, 5, 6];
+  const params = [1, 2, 3, 3, 2, 2, 3, 1, 2, 3];
   const bodies = names.map((_, i) => {
     const b = [0, ...Array.from({ length: params[i] }, (_, k) => [0x20, k]).flat(), 0x10, i, 0x0b];
     return [b.length, ...b];
   });
   return new Uint8Array([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-    ...section(1, [6, 0x60, 1, 0x7f, 1, 0x7f, 0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 3, 0x7f, 0x7f, 0x7e, 1, 0x7e, 0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0]),
+    ...section(1, [7, 0x60, 1, 0x7f, 1, 0x7f, 0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 3, 0x7f, 0x7f, 0x7e, 1, 0x7e, 0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0, 0x60, 3, 0x7f, 0x7f, 0x7f, 0]),
     ...section(2, [names.length, ...names.flatMap((n, i) => [...str('h'), ...str(n), 0x00, types[i]])]),
     ...section(3, [names.length, ...types]),
     ...section(7, [names.length, ...names.flatMap((n, i) => [...str(n), 0x00, names.length + i])]),
@@ -137,12 +140,15 @@ export class ClapHost {
   flushesAsked = 0;
   /** How often the plugin said its values changed (clap.params rescan, CLAP_PARAM_RESCAN_VALUES) — after a state loaded. */
   rescansAsked = 0;
+  /** What the plugin said through clap.log, in order: its severity (CLAP_LOG_*) and its text. */
+  readonly logs: { severity: number; message: string }[] = [];
   private x: any;
   /** What this host took of the module's memory for its plugin — given back when the plugin is destroyed. */
   private owned = new Set<number>();
   private host = 0;
   private hostWebview = 0;
   private hostParams = 0;
+  private hostLog = 0;
   private outEvents: ClapOut[] = [];
   /** Each read-only param's value as the plugin last told it (an output: a bargraph) — a host keeps the latest. */
   private outputValues = new Map<number, number>();
@@ -204,7 +210,10 @@ export class ClapHost {
         },
         ext: (_h: number, id: number) => {
           const name = this.cstr(id);
-          return name === 'clap.webview/3' ? this.hostWebview : name === 'clap.params' ? this.hostParams : 0;
+          return name === 'clap.webview/3' ? this.hostWebview : name === 'clap.params' ? this.hostParams : name === 'clap.log' ? this.hostLog : 0;
+        },
+        log: (_h: number, severity: number, msg: number) => {
+          this.logs.push({ severity, message: this.cstr(msg) });
         },
         flush: () => {
           this.flushesAsked++;
@@ -219,8 +228,8 @@ export class ClapHost {
       },
     }).exports;
     this.base = table.length;
-    table.grow(9);
-    ['size', 'get', 'write', 'read', 'push', 'ext', 'send', 'flush', 'rescan'].forEach((k, i) => table.set(this.base + i, t[k]));
+    table.grow(TRAMPOLINES.length);
+    TRAMPOLINES.forEach((k, i) => table.set(this.base + i, t[k]));
     // the host: its get_extension (offset 32 of clap_host) — clap.webview/3, whose send keeps what the page is told
     this.host = this.take(48);
     new Uint8Array(x.memory.buffer, this.host, 48).fill(0);
@@ -233,6 +242,9 @@ export class ClapHost {
     new Uint8Array(x.memory.buffer, this.hostParams, 12).fill(0);
     this.view().setUint32(this.hostParams, this.base + 8, true);
     this.view().setUint32(this.hostParams + 8, this.base + 7, true);
+    // clap_host_log: log
+    this.hostLog = this.take(4);
+    this.view().setUint32(this.hostLog, this.base + 9, true);
 
     const entry = x.clap_entry.value;
     // (the entry is initialised once per module instance — a second plugin of it skips it, as a host does)

@@ -520,7 +520,13 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect([host.value(bright), host.value(echo)]).toEqual([5000, 0.6]);
     // the host is told its values changed (clap.params rescan) — clap-validator's state-reproducibility asks it
     expect(host.rescansAsked).toBe(1);
+    expect(host.logs).toEqual([]);
     expect(host.loadState(new Uint8Array([1, 2, 3]))).toBe(false);
+    // why, told the host (clap.log, CLAP_LOG_ERROR) — not only a `false`
+    expect(host.logs).toEqual([{ severity: 3, message: 'faust-webclap: state: not a state of this plugin (no FCS1 head) - the settings stay as they are' }]);
+    // a state cut short: the values before the cut are taken, and that is said
+    expect(host.loadState(saved.slice(0, 8 + 12))).toBe(false);
+    expect(host.logs.at(-1)).toEqual({ severity: 3, message: 'faust-webclap: state: cut short - the values before the cut are taken, the rest stay' });
     // a control added before them: theirs come back, the new one keeps its own
     // (a control the sound uses — one it did not use, Faust would drop — and named before them: the places move)
     const grown = await pluginOf(
@@ -766,6 +772,7 @@ effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     host.process([{ time: 0, type: 'param', id: fx.id, value: 0.1 }]);
     expect(host.value(fx.id)).toBe(0.75);
     expect(host.fromPage(valueMessage(fx.id, 0.1))).toBe(false);
+    expect(host.logs).toEqual([{ severity: 2, message: 'faust-webclap: page: a read-only param (a bargraph) cannot be set - dropped' }]);
   }, 30_000);
 
   it('a host reads the bargraphs without a page too: by get_value, and each change as a value event of the block', async () => {
