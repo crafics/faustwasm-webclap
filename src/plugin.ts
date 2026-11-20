@@ -198,7 +198,8 @@ const isToggle = (it: FaustUiItem) => it.type === 'button' || it.type === 'check
  * (faustwasm takes no channel for it: "pitchwheel 2" is no pitch wheel there, so none here); `[midi:key N]`,
  * `[midi:keyon N]`, `[midi:keyoff N]` (each with a channel M or not) — N and M as a ctrl's, bits 24..25 1, 2, 3 (a patch
  * without voices only: faustwasm's poly dsp gives notes to its voices). The first such meta counts. Beside it Faust's
- * MIDI sync, played by the host's transport: `[midi:start]` bit 2, `[midi:stop]` bit 3, `[midi:clock]` bit 4.
+ * MIDI sync, played by the host's transport: `[midi:start]` bit 2, `[midi:stop]` bit 3, `[midi:clock]` bit 4,
+ * `[midi:songpos]` bit 6 (MIDI's Song Position Pointer — a proposal to Faust: docs of the FaustWave IDE, FAUST-UPSTREAM-PATCHES P1).
  */
 export function midiBits(it: { meta?: Record<string, string>[] }): number {
   let sync = 0;
@@ -209,6 +210,7 @@ export function midiBits(it: { meta?: Record<string, string>[] }): number {
     if (midi === 'start') sync |= 4;
     else if (midi === 'stop') sync |= 8;
     else if (midi === 'clock') sync |= 16;
+    else if (midi === 'songpos') sync |= 64;
     else if (bound) continue;
     else if (midi === 'pitchwheel') bound = 2;
     else {

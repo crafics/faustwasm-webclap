@@ -423,6 +423,7 @@ pub struct clap_event_transport {
     tempo: f64,
 }
 const TRANSPORT_HAS_TEMPO: u32 = 1;
+const TRANSPORT_HAS_BEATS_TIMELINE: u32 = 1 << 1;
 const TRANSPORT_IS_PLAYING: u32 = 1 << 4;
 
 #[repr(C)]
@@ -632,6 +633,16 @@ struct Inst {
     voices_at: usize,
     transport_bpm: f64,
     transport_beat: f64,
+    /** The song position (`[midi:songpos]`): whether a control listens; the samples played since activate, the first
+     *  of this block; where and at which beat the host's transport last said where it is. */
+    has_songpos: bool,
+    samples: f64,
+    pos_at: f64,
+    pos_beat: f64,
+    pos_known: bool,
+    /** The place of the next tick of the clock, in ticks (24 a quarter, whole: exact) — `[midi:songpos]` becomes it ÷ 6
+     *  at that tick. */
+    next_tick: f64,
     told: [u8; TOLD_HEAD + MAX_PARAMS * 12 + MAX_BARGRAPHS * 8],
 }
 /** The instance a host's plugin pointer is. */
@@ -857,6 +868,7 @@ unsafe extern "C" fn plugin_init(p: *const clap_plugin) -> bool {
         return false;
     }
     s.has_clock = sync_controls(s, SYNC_CLOCK, None);
+    s.has_songpos = sync_controls(s, SYNC_SONGPOS, None);
     start(s, 48000, true);
     true
 }
@@ -1108,10 +1120,40 @@ unsafe fn take_transport(s: &mut Inst, t: *const clap_event_transport) {
     // (CLAP_BEATTIME_FACTOR: a beat is 2^31)
     s.transport_beat = t.song_pos_beats as f64 / 2147483648.0;
     let playing = t.flags & TRANSPORT_IS_PLAYING != 0;
+    let started = playing && !s.playing;
     if playing != s.playing {
         transport_changed(s, playing);
     }
     s.playing = playing;
+    if s.has_songpos && t.flags & TRANSPORT_HAS_BEATS_TIMELINE != 0 {
+        song_position(s, started);
+    }
+}
+
+/** The song position, as a MIDI master gives it (Song Position Pointer, then the clock): where the host's beat is, on
+ *  the clock's grid (24 a quarter) — the next tick's place, in sixteenths — when the play begins and whenever the beat
+ *  is not where the play so far would have brought it (a loop, a jump in the timeline, a locate while standing):
+ *  `[midi:songpos]` is that place at once, the next tick falls on the sample where the host's beat reaches it, and
+ *  from there each tick moves it on by a sixth (run_to). */
+unsafe fn song_position(s: &mut Inst, started: bool) {
+    let now = s.samples + s.voices_at as f64;
+    let beat = s.transport_beat;
+    let expected = if s.playing && s.pos_known && !started { s.pos_beat + (now - s.pos_at) * s.transport_bpm / (60.0 * s.sample_rate) } else { s.pos_beat };
+    // (a jump: more than half a tick from where the play would be)
+    let jumped = !s.pos_known || started || libm::fabs(beat - expected) > 1.0 / 48.0;
+    s.pos_at = now;
+    s.pos_beat = beat;
+    s.pos_known = true;
+    if !jumped {
+        return;
+    }
+    // (+ 0.0: a ceil of a hair below 0 is -0, a place no host means)
+    s.next_tick = libm::ceil(beat * 24.0 - 1e-9) + 0.0;
+    let grid = s.next_tick / 24.0;
+    sync_controls(s, SYNC_SONGPOS, Some(s.next_tick / 6.0));
+    if s.playing && s.transport_bpm >= 1.0 {
+        s.clock_wait = (grid - beat) * 60.0 / s.transport_bpm * s.sample_rate;
+    }
 }
 
 unsafe fn take_event(s: &mut Inst, h: *const clap_event_header) {
@@ -1264,6 +1306,9 @@ unsafe fn slice(s: &mut Inst, n: usize, at: usize) {
 const SYNC_START: u32 = 1 << 2;
 const SYNC_STOP: u32 = 1 << 3;
 const SYNC_CLOCK: u32 = 1 << 4;
+/** `[midi:songpos]`: the song position, in sixteenths — the place of the clock's last tick (MIDI's Song Position Pointer
+ *  sets it, each tick adds a sixth: what a MIDI receiver counts itself; a patch sees a value, a jump as a jump). */
+const SYNC_SONGPOS: u32 = 1 << 6;
 /** The controls with this sync bit set to `value` (None: only asked) — whether there is one. */
 unsafe fn sync_controls(s: &mut Inst, bit: u32, value: Option<f64>) -> bool {
     let mut any = false;
@@ -1303,6 +1348,11 @@ unsafe fn run_to(s: &mut Inst, to: usize, at: &mut usize) {
         *at = tick;
         s.voices_at = tick;
         s.clock_state = !s.clock_state;
+        if s.has_songpos {
+            let at_tick = s.next_tick;
+            sync_controls(s, SYNC_SONGPOS, Some(at_tick / 6.0));
+            s.next_tick = at_tick + 1.0;
+        }
         sync_controls(s, SYNC_CLOCK, Some(s.clock_state as u8 as f64));
     }
     if clocked {
@@ -1416,6 +1466,7 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
             c += 1;
         }
     }
+    s.samples += frames as f64;
     1 // CLAP_PROCESS_CONTINUE
 }
 
@@ -2171,6 +2222,12 @@ unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, host: *const
         voices_at: 0,
         transport_bpm: 120.0,
         transport_beat: 0.0,
+        has_songpos: false,
+        samples: 0.0,
+        pos_at: 0.0,
+        pos_beat: 0.0,
+        pos_known: false,
+        next_tick: 0.0,
         told: [0; TOLD_HEAD + MAX_PARAMS * 12 + MAX_BARGRAPHS * 8],
     });
     ptr::addr_of!((*at).plugin)

@@ -255,6 +255,76 @@ process = clk, play;`;
     expect(edges(after.clk)).toEqual([]);
   }, 30_000);
 
+  describe("[midi:songpos]: the song position (MIDI's Song Position Pointer — proposed to Faust)", () => {
+    const SONG = `play = checkbox("play[midi:start][midi:stop]");
+clk = checkbox("clk[midi:clock]");
+pos = hslider("pos[midi:songpos]", 0, 0, 1e9, 0.0001);
+process = clk, play, pos;`;
+    const beatsPerBlock = (BLOCK * BPM) / (60 * SR);
+    /** Blocks from `beat` on, as a host gives them (its beat at each block's start): the clock's, the play's, the position's. */
+    const play = (host: ClapHost, beat: number, blocks: number, jumps: Record<number, number> = {}) => {
+      const [clk, on, pos]: number[][] = [[], [], []];
+      for (let b = 0; b < blocks; b++) {
+        if (jumps[b] !== undefined) beat = jumps[b];
+        host.setTransport(true, BPM, beat);
+        const out = host.process();
+        clk.push(...out[0]);
+        on.push(...out[1]);
+        pos.push(...(out[2] ?? []));
+        beat += beatsPerBlock;
+      }
+      return { clk, on, pos };
+    };
+    const ticksPerBeat = 24;
+    const samplesPerBeat = (60 * SR) / BPM;
+
+    it('from beat 0: 0, the first tick on the first sample', async () => {
+      const r = play(await pluginOf(SONG), 0, 4);
+      expect(r.pos[0]).toBe(0);
+      expect(r.clk[0]).toBe(1);
+    });
+
+    it("from between two ticks: the next tick's place, in sixteenths — and that tick on the sample the beat reaches it", async () => {
+      const r = play(await pluginOf(SONG), 1.51, 12);
+      const grid = Math.ceil(1.51 * ticksPerBeat) / ticksPerBeat;
+      // (read from the output: an f32)
+      expect(r.pos[0]).toBeCloseTo(grid * 4, 5);
+      expect(r.on[0]).toBe(1);
+      const first = edges(r.clk)[0] ?? r.clk.indexOf(1);
+      expect(Math.abs(first - (grid - 1.51) * samplesPerBeat)).toBeLessThanOrEqual(1);
+    });
+
+    it('played on: a sixth of a sixteenth on each tick — the place of the last tick, exact after many', async () => {
+      const r = play(await pluginOf(SONG), 0, 300);
+      const ticks = [0, ...edges(r.clk)];
+      expect(ticks.length).toBeGreaterThan(40);
+      // on each tick's sample the place of that tick: k / 6 (whole ticks counted, not sixths summed)
+      ticks.forEach((t, k) => expect(r.pos[t]).toBe(Math.fround(k / 6)));
+      // and between two ticks it stands
+      expect(r.pos[ticks[3] + 1]).toBe(r.pos[ticks[3]]);
+    });
+
+    it('a loop jumping back to beat 0 without a stop: 0 again, a tick on the sample of the jump', async () => {
+      // (block 30: the host's beat is 0 again — its loop's end)
+      const r = play(await pluginOf(SONG), 0, 40, { 30: 0 });
+      const jumpAt = 30 * BLOCK;
+      // (the place moved on until the jump — and is 0 on its sample: a jump to a place seen before is seen)
+      expect(r.pos[jumpAt - 1]).toBeGreaterThan(0);
+      expect(r.pos[jumpAt]).toBe(0);
+      expect(new Set(r.on.slice(jumpAt))).toEqual(new Set([1]));
+      // the tick: the clock toggles on the jump's own sample
+      expect(edges(r.clk)).toContain(jumpAt);
+    });
+
+    it('a jump forward: the new place; a patch without [midi:songpos] keeps its clock as before', async () => {
+      const r = play(await pluginOf(SONG), 0, 20, { 10: 8 });
+      expect(r.pos[10 * BLOCK]).toBe(32);
+      const plain = play(await pluginOf(SYNC), 1.51, 4);
+      // (no song position: the first tick as the play begins, as it always did)
+      expect(plain.clk[0]).toBe(1);
+    });
+  });
+
   it('a transport event inside the block (CLAP_EVENT_TRANSPORT): play and tempo on its sample, as a host sends them', async () => {
     /** clap_event_transport at `time`: playing or not, at `bpm`. */
     const transport = (time: number, playing: boolean, bpm: number): ClapEvent => {
