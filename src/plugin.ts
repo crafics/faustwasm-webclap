@@ -184,10 +184,15 @@ function controlsOf(faust: FaustJson, effect: FaustJson, instrument: boolean) {
 const pathOf = (it: FaustUiItem) => it.path ?? '';
 /** The groups a control lies in (`hgroup`, `vgroup`, `tgroup`), `a/b` — a host's module of the param. */
 const groupOf = (it: FaustUiItem) => pathOf(it).split('/').slice(0, -1).join('/');
-const metaOf = (it: FaustUiItem, key: string): string => it.meta?.find((m) => key in m)?.[key] ?? '';
+/** A control as its Faust metadata is read: its type and its meta (the UI JSON's item). */
+export interface FaustControlMeta {
+  type?: string;
+  meta?: Record<string, string>[];
+}
+const metaOf = (it: FaustControlMeta, key: string): string => it.meta?.find((m) => key in m)?.[key] ?? '';
 /** A control's named values: `[style:menu{'Sine':0;'Saw':1}]` or `[style:radio{…}]` — none for any other. (libfaust's
  *  wasm backend writes the quotes of its JSON as `-`, as in a soundfile's url.) */
-function menuOf(it: FaustUiItem): { label: string; value: number }[] {
+export function menuOf(it: FaustControlMeta): { label: string; value: number }[] {
   const found = /^(?:menu|radio) *[{](.*)[}] *$/.exec(metaOf(it, 'style').trim());
   if (!found) return [];
   return found[1]
@@ -197,12 +202,19 @@ function menuOf(it: FaustUiItem): { label: string; value: number }[] {
     .map((m) => ({ label: m[1], value: Number(m[2]) }));
 }
 const isToggle = (it: FaustUiItem) => it.type === 'button' || it.type === 'checkbox';
-const isOutput = (it: FaustUiItem) => BARGRAPHS.has(it.type);
+const isOutput = (it: FaustControlMeta) => BARGRAPHS.has(it.type ?? '');
 /** Faust's `[hidden:1]` (MetaDataUI): a control or a bargraph no one is shown — CLAP_PARAM_IS_HIDDEN. */
 /** …and a control the host's transport plays (Faust's sync controls: `[midi:start]`, `[midi:stop]`, `[midi:clock]`,
  *  `[midi:songpos]` — fwsync.lib's) — no hand turns it, so a host shows it to no one either. */
-const SYNC_BITS = 4 | 8 | 16 | 64;
-const isHidden = (it: FaustUiItem) => metaOf(it, 'hidden').trim() === '1' || (!isOutput(it) && (midiBits(it) & SYNC_BITS) !== 0);
+export const SYNC_BITS = 4 | 8 | 16 | 64;
+export const isHidden = (it: FaustControlMeta): boolean => metaOf(it, 'hidden').trim() === '1' || (!isOutput(it) && (midiBits(it) & SYNC_BITS) !== 0);
+/** The MIDI controller a control listens to (`[midi:ctrl N]`, `[midi:ctrl N M]`) — undefined for none (or another
+ *  binding: a key, the pitch wheel). */
+export function midiCcOf(it: FaustControlMeta): number | undefined {
+  const bits = midiBits(it);
+  const n = (bits >> 8) & 0xff;
+  return n > 0 && (bits >> 24) === 0 && (bits & 2) === 0 ? n - 1 : undefined;
+}
 
 /**
  * What MIDI a control listens to, as faustwasm reads it (FaustBaseWebAudioDsp.parseUI): `[midi:ctrl N]` or
