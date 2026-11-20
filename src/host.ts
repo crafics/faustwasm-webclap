@@ -573,6 +573,26 @@ export class ClapHost {
     const ext = this.extension('clap.tail');
     return ext ? this.fn(this.u32(ext))(this.plugin) >>> 0 : null;
   }
+  /** Its pages for a hardware controller (clap.remote-controls/2); null: it offers none. A free place is CLAP_INVALID_ID. */
+  remotePages(): { section: string; id: number; name: string; params: number[]; forPreset: boolean }[] | null {
+    const ext = this.extension('clap.remote-controls/2');
+    if (!ext) return null;
+    const out: { section: string; id: number; name: string; params: number[]; forPreset: boolean }[] = [];
+    const n = this.fn(this.u32(ext))(this.plugin) >>> 0;
+    const at = this.take(552);
+    for (let i = 0; i < n; i++) {
+      if (!this.fn(this.u32(ext + 4))(this.plugin, i, at)) throw new Error(`clap.remote-controls get ${i} failed`);
+      out.push({
+        section: this.cstr(at),
+        id: this.u32(at + 256),
+        name: this.cstr(at + 260),
+        params: Array.from({ length: 8 }, (_, k) => this.u32(at + 516 + 4 * k)),
+        forPreset: this.view().getUint8(at + 548) !== 0,
+      });
+    }
+    this.give(at);
+    return out;
+  }
   /** The names it gives keys (clap.note-name); null: it offers none. */
   noteNames(): { name: string; port: number; key: number; channel: number }[] | null {
     const ext = this.extension('clap.note-name');

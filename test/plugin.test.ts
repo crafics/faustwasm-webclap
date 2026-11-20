@@ -575,6 +575,36 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect((await pluginOf(EFFECT)).voiceInfo()).toBeNull();
   }, 30_000);
 
+  it("clap.remote-controls/2: a page of 8 per Faust group, named by it; the controls outside any group the plugin's page; no bargraph, no hidden control", async () => {
+    const host = await pluginOf(`import("stdfaust.lib");
+level = hslider("level", 0.5, 0, 1, 0.01);
+fs = par(i, 10, hgroup("filter", hslider("f%i", 0.1, 0, 1, 0.01))) :> _;
+att = vgroup("synth", vgroup("env", hslider("attack", 0.1, 0, 1, 0.01)));
+hid = hslider("secret[hidden:1]", 1, 0, 1, 0.01);
+process = _ * level * fs * att * hid : hbargraph("meter", 0, 1);`);
+    const id = (name: string) => host.params.find((p) => p.name === name)!.id;
+    const NONE = 0xffffffff;
+    const pages = host.remotePages()!;
+    const byName = new Map(pages.map((p) => [p.name, p]));
+    expect([...byName.keys()].sort()).toEqual([host.descriptor.name, 'env', 'filter 1', 'filter 2'].sort());
+    expect(pages.map((p) => p.id)).toEqual(pages.map((_, i) => i));
+    expect(pages.every((p) => !p.forPreset)).toBe(true);
+    expect(byName.get(host.descriptor.name)).toMatchObject({ section: host.descriptor.name, params: [id('level'), ...Array(7).fill(NONE)] });
+    expect(byName.get('env')).toMatchObject({ section: 'synth', params: [id('attack'), ...Array(7).fill(NONE)] });
+    // the group's ten in the params' order: eight, then two
+    const filter = host.params.filter((p) => p.module === 'filter').map((p) => p.id);
+    expect(filter).toHaveLength(10);
+    expect(byName.get('filter 1')).toMatchObject({ section: 'filter', params: filter.slice(0, 8) });
+    expect(byName.get('filter 2')).toMatchObject({ section: 'filter', params: [...filter.slice(8), ...Array(6).fill(NONE)] });
+    // pages in the order their groups first come among the params
+    const order = [...new Set(host.params.filter((p) => !p.readonly && !p.hidden).map((p) => p.module))];
+    const groupOf = (p: { section: string; name: string }) => {
+      const base = p.name.replace(/ \d+$/, '');
+      return base === host.descriptor.name ? '' : base === p.section ? base : `${p.section}/${base}`;
+    };
+    expect([...new Set(pages.map(groupOf))]).toEqual(order);
+  }, 30_000);
+
   it('the page: clap.gui with the webview API and clap.webview/3 when the package carries one — its values and gestures reach the host', async () => {
     expect((await pluginOf(SYNTH, 2)).page).toBe(false);
     const host = await pluginOf(SYNTH, 2, { ui: { width: 640, height: 360 } });
