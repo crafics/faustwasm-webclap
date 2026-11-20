@@ -25,9 +25,14 @@ export interface PluginSample {
 
 /** faustwasm's Soundfile.MAX_SOUNDFILE_PARTS. */
 export const MAX_SOUNDFILE_PARTS = 256;
+/** The soundfiles a plugin carries (adapter/src/lib.rs MAX_SOUNDFILES). */
+export const MAX_SOUNDFILES = 16;
 
 /** The samples as the segment the adapter reads. */
 export function samplesBlob(samples: PluginSample[]): Uint8Array<ArrayBuffer> {
+  // (the adapter holds MAX_SOUNDFILES; a 17th soundfile's zone stayed unset in every voice — the DSP read whatever the
+  // memory held; review 2026-11-20, R1)
+  if (samples.length > MAX_SOUNDFILES) throw new Error(`${samples.length} soundfiles — a plugin carries at most ${MAX_SOUNDFILES}`);
   for (const s of samples) {
     if (!s.parts.length) throw new Error('a soundfile without parts');
     if (s.parts.length > MAX_SOUNDFILE_PARTS) throw new Error(`a soundfile of ${s.parts.length} parts — faustwasm holds ${MAX_SOUNDFILE_PARTS}`);

@@ -226,8 +226,10 @@ unsafe fn grow_to(size: usize) -> usize {
         // (above the samples' segment when the build put one past the heap's start)
         BRK = (ptr::addr_of!(__heap_base) as usize).max(samples_span().1);
     }
+    // (checked: on wasm32 a huge size wrapped `end` below BRK — the block handed out overlapped live memory, and
+    // malloc is exported; review 2026-11-20, R1)
+    let Some(end) = ((BRK + 15) & !15).checked_add(size) else { return 0 };
     let start = (BRK + 15) & !15;
-    let end = start + size;
     let have = core::arch::wasm32::memory_size(0) * 65536;
     if end > have && core::arch::wasm32::memory_grow(0, (end - have + 65535) / 65536) == usize::MAX {
         return 0;
@@ -238,7 +240,7 @@ unsafe fn grow_to(size: usize) -> usize {
 
 #[no_mangle]
 pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
-    let need = size.max(1) + HEAD;
+    let Some(need) = size.max(1).checked_add(HEAD) else { return ptr::null_mut() };
     let block;
     if need <= 1 << (SMALL_CLASSES - 1) {
         let mut k = 5; // 32 bytes at least
@@ -808,7 +810,8 @@ unsafe fn make_soundfiles() -> bool {
         }
         let mut c = 0;
         while c < chans {
-            let b = malloc(total * 8) as usize;
+            let Some(bytes) = total.checked_mul(8) else { return false };
+            let b = malloc(bytes) as usize;
             if b == 0 {
                 return false;
             }
@@ -1950,11 +1953,15 @@ unsafe extern "C" fn state_load(p: *const clap_plugin, stream: *const clap_istre
         return false;
     }
     let n = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+    // read whole, then taken whole: a stream cut short changes nothing (it took the values before the cut, and the host
+    // was not told — its knobs showed the old ones; review 2026-11-20, R1)
+    let mut next = [0f64; MAX_PARAMS];
+    let mut given = [false; MAX_PARAMS];
     let mut k = 0;
     while k < n {
         let mut b = [0u8; 12];
         if !read_all(stream, b.as_mut_ptr(), 12) {
-            say(s, LOG_ERROR, b"faust-webclap: state: cut short - the values before the cut are taken, the rest stay\0");
+            say(s, LOG_ERROR, b"faust-webclap: state: cut short - nothing of it is taken, the settings stay as they are\0");
             return false;
         }
         // (a saved value of a control this build has no more is read and dropped)
@@ -1962,9 +1969,17 @@ unsafe extern "C" fn state_load(p: *const clap_plugin, stream: *const clap_istre
         if i != usize::MAX {
             let mut v = [0u8; 8];
             v.copy_from_slice(&b[4..]);
-            apply(s, i, f64::from_le_bytes(v));
+            next[i] = f64::from_le_bytes(v);
+            given[i] = true;
         }
         k += 1;
+    }
+    let mut i = 0;
+    while i < params() {
+        if given[i] {
+            apply(s, i, next[i]);
+        }
+        i += 1;
     }
     // (the values changed without the host's doing: it reads them again — its lanes and its knobs show the state's)
     rescan_values(s);

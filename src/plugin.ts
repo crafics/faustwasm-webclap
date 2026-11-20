@@ -68,6 +68,11 @@ const CFG_PARAM = 160;
 const CFG_MENU = 40;
 /** The params a plugin carries, at most: its controls and its bargraphs. */
 export const MAX_PARAMS = Math.floor((CFG_LEN - CFG_PARAMS) / CFG_PARAM);
+/** The adapter's room (adapter/src/lib.rs MAX_CH, MAX_VOICES): channels a side, voices. Past them the adapter clamped —
+ *  and a Faust module of more channels still wrote all of them, past its pointer tables into the instance (review
+ *  2026-11-20, R1): refused here, at the build. */
+export const MAX_CHANNELS = 8;
+export const MAX_VOICES = 32;
 /** A param's flags (config 88): a bargraph — CLAP_PARAM_IS_READONLY —, and Faust's `[hidden:1]` — CLAP_PARAM_IS_HIDDEN. */
 const PARAM_OUTPUT = 1 << 7;
 const PARAM_HIDDEN = 1 << 26;
@@ -282,6 +287,10 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   const at = indexOf(adapter, magic);
   if (at < 0) throw new Error(`the adapter has no config block ${MAGIC}`);
   const instrument = info.voices !== undefined;
+  for (const [what, n] of [['inputs', faust.inputs], ['outputs', faust.outputs], ["effect's inputs", effect.inputs], ["effect's outputs", effect.outputs]] as const)
+    if (n > MAX_CHANNELS) throw new Error(`${n} ${what} — a plugin has at most ${MAX_CHANNELS} channels a side`);
+  if (instrument && !(Number.isInteger(info.voices) && info.voices! >= 1 && info.voices! <= MAX_VOICES))
+    throw new Error(`${info.voices} voices — an instrument has 1 to ${MAX_VOICES}`);
   const { roles, params, ids } = controlsOf(faust, effect, instrument);
 
   // the named values, a table after the params

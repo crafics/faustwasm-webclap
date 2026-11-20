@@ -22,6 +22,7 @@ import { ClapHost, type ClapEvent } from '../src/host.js';
 import { conformance } from '../src/conformance';
 import { paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
 import { measureTail } from '../src/tail.js';
+import { samplesBlob } from '../src/samples.js';
 import { INSTANCES, maximumPages, measureMemory, withMeasuredMemory, withMemoryMaximum } from '../src/memory.js';
 import { isOutput, readState, valueMessage } from '../src/ui.js';
 
@@ -458,6 +459,18 @@ ${EFFECT}`;
   }, 60_000);
 });
 
+describe('the build refuses what the adapter cannot hold (review 2026-11-20, R1)', () => {
+  it('more than 8 channels a side, more than 32 voices, more than 16 soundfiles — said, never clamped', async () => {
+    // (clamped, a Faust module of 9 outputs still wrote all 9: past the adapter's pointer tables into the instance)
+    await expect(bytesOf('process = par(i, 9, _);')).rejects.toThrow('9 inputs — a plugin has at most 8 channels a side');
+    await expect(bytesOf('process = 0 <: par(i, 9, _);')).rejects.toThrow('9 outputs — a plugin has at most 8 channels a side');
+    await expect(bytesOf(PLAIN, 33)).rejects.toThrow('33 voices — an instrument has 1 to 32');
+    const one = { index: 0, parts: [{ sampleRate: SR, channels: [new Float32Array(4)] }] };
+    expect(() => samplesBlob(Array.from({ length: 17 }, () => one))).toThrow('17 soundfiles — a plugin carries at most 16');
+    expect(() => samplesBlob(Array.from({ length: 16 }, () => one))).not.toThrow();
+  }, 30_000);
+});
+
 describe('what a host asks of the plugin', () => {
   it('the descriptor and the ports say what it is', async () => {
     const synth = await pluginOf(SYNTH, 2);
@@ -524,9 +537,15 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect(host.loadState(new Uint8Array([1, 2, 3]))).toBe(false);
     // why, told the host (clap.log, CLAP_LOG_ERROR) — not only a `false`
     expect(host.logs).toEqual([{ severity: 3, message: 'faust-webclap: state: not a state of this plugin (no FCS1 head) - the settings stay as they are' }]);
-    // a state cut short: the values before the cut are taken, and that is said
+    // a state cut short changes nothing — not even the values before the cut (the host would not hear of them) — said
+    host.flush([
+      { time: 0, type: 'param', id: bright, value: 700 },
+      { time: 0, type: 'param', id: echo, value: 0.1 },
+    ]);
     expect(host.loadState(saved.slice(0, 8 + 12))).toBe(false);
-    expect(host.logs.at(-1)).toEqual({ severity: 3, message: 'faust-webclap: state: cut short - the values before the cut are taken, the rest stay' });
+    expect([host.value(bright), host.value(echo)]).toEqual([700, 0.1]);
+    expect(host.rescansAsked).toBe(1);
+    expect(host.logs.at(-1)).toEqual({ severity: 3, message: 'faust-webclap: state: cut short - nothing of it is taken, the settings stay as they are' });
     // a control added before them: theirs come back, the new one keeps its own
     // (a control the sound uses — one it did not use, Faust would drop — and named before them: the places move)
     const grown = await pluginOf(
