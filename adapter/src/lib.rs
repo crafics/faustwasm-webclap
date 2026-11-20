@@ -111,26 +111,24 @@ pub extern "C" fn m_copysign(x: f64, y: f64) -> f64 {
 // 36 freq | 40 gain | 44 gate | 48 menus u32, 52 their table u32 | 56 key | 60 vel  (indices in the "faust" module, NONE when absent)
 // 64 params | 68 id[64] | 132 name[64] | 196 vendor[64] | 260 version[16] | 276, 280 unused
 // 284 ui u32 (1: the package carries a page — clap.gui + clap.webview) | 288 tail f64 (seconds; < 0: endless)
-// 296 ui width u32 | 300 ui height u32 | 304 bargraphs u32 (how many, at most MAX_BARGRAPHS)
+// 296 ui width u32 | 300 ui height u32 | 304 unused
 // 308 samples u32, 312 their length u32 — the segment of the patch's soundfiles (faust-webclap samples.ts; 0, 0 without)
 // 316 the patch's MIDI channel u32 ([midichannel:N]: 1..16; 0 every channel)
 // 320 freq[128] f64 — each MIDI key's frequency as faustwasm computes it (its pow, not ours: the same last bit)
 // 1344 params × { 0 target u32 (0 "faust", 1 "effect"), 4 index u32, 8 min f64, 16 max f64, 24 init f64, 32 step f64,
-//                40 name[32], 72 unit[16], 88 flags u32 (1 stepped), 92 clap id u32 (a hash of its Faust path: stable),
-//                96 module[64] (the groups it lies in, `a/b`) }
+//                40 name[32], 72 unit[16], 88 flags u32 (1 stepped, PARAM_OUTPUT a bargraph, PARAM_HIDDEN [hidden:1]),
+//                92 clap id u32 (a hash of its Faust path: stable), 96 module[64] (the groups it lies in, `a/b`) }
+//                — the controls, then the bargraphs: CLAP's read-only params (a bargraph's target: 0 "faust", read from
+//                voice 0, 1 "effect" — as faustwasm reads a poly patch's output from its effect, else voice 0)
 // the menus' table (config 52, from the block's start): menus × { 0 param u32 (its place above), 8 value f64, 16 label[24] }
 // — a control's named values (`[style:menu{…}]`, `[style:radio{…}]`)
-// CFG_BARGRAPHS, the block's end: bargraphs × { 0 target u32 (0 "faust" — read from voice 0 —, 1 "effect"), 4 index u32 } —
-// the patch's bargraphs, read as the page is told (faustwasm reads a poly patch's output from its effect, else voice 0)
 // (64 KB: about 400 controls)
 pub const CFG_LEN: usize = 65536;
 const CFG_FREQ: usize = 320;
 const CFG_PARAMS: usize = 1344;
 const CFG_PARAM: usize = 160;
 const CFG_MENU: usize = 40;
-const MAX_BARGRAPHS: usize = 64;
-const CFG_BARGRAPHS: usize = CFG_LEN - MAX_BARGRAPHS * 8;
-const MAX_PARAMS: usize = (CFG_BARGRAPHS - CFG_PARAMS) / CFG_PARAM;
+const MAX_PARAMS: usize = (CFG_LEN - CFG_PARAMS) / CFG_PARAM;
 const NONE: u32 = u32::MAX;
 const MAX_VOICES: usize = 32;
 const MAX_CH: usize = 8;
@@ -643,7 +641,7 @@ struct Inst {
     /** The place of the next tick of the clock, in ticks (24 a quarter, whole: exact) — `[midi:songpos]` becomes it ÷ 6
      *  at that tick. */
     next_tick: f64,
-    told: [u8; TOLD_HEAD + MAX_PARAMS * 12 + MAX_BARGRAPHS * 8],
+    told: [u8; TOLD_HEAD + MAX_PARAMS * 12],
 }
 /** The instance a host's plugin pointer is. */
 unsafe fn inst<'a>(p: *const clap_plugin) -> &'a mut Inst {
@@ -722,7 +720,14 @@ unsafe fn set_all(s: &mut Inst, index: u32, value: f64) {
         v += 1;
     }
 }
+unsafe fn is_output(i: usize) -> bool {
+    cfg_u32(param(i) + 88) & PARAM_OUTPUT != 0
+}
 unsafe fn apply(s: &mut Inst, id: usize, value: f64) {
+    // (an output is the patch's to tell: a host, the page, a state or a controller sets none)
+    if is_output(id) {
+        return;
+    }
     let at = param(id);
     s.values[id] = value;
     if cfg_u32(at) == 0 {
@@ -1470,8 +1475,39 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
             c += 1;
         }
     }
+    tell_outputs(s, pr.out_events, frames);
     s.samples += frames as f64;
     1 // CLAP_PROCESS_CONTINUE
+}
+
+/** The bargraphs as they stand after the block, each that changed told the host as a read-only param's value
+ *  (CLAP_EVENT_PARAM_VALUE on the block's last sample — params.h: a plugin tells its read-only params' changes so). */
+unsafe fn tell_outputs(s: &mut Inst, out: *const clap_output_events, frames: usize) {
+    let mut i = 0;
+    while i < params() {
+        if is_output(i) {
+            let at = param(i);
+            let index = cfg_u32(at + 4) as i32;
+            let v = if cfg_u32(at) == 1 { effect_get(s.effect, index) } else { voice_get(s.voices[0].dsp, index) };
+            if v.to_bits() != s.values[i].to_bits() {
+                s.values[i] = v;
+                if !out.is_null() {
+                    let e = clap_event_param_value {
+                        header: clap_event_header { size: 48, time: frames.saturating_sub(1) as u32, space_id: 0, type_: EV_PARAM_VALUE, flags: 0 },
+                        param_id: param_id(i),
+                        cookie: ptr::null_mut(),
+                        note_id: -1,
+                        port_index: -1,
+                        channel: -1,
+                        key: -1,
+                        value: v,
+                    };
+                    ((*out).try_push)(out, ptr::addr_of!(e).cast());
+                }
+            }
+        }
+        i += 1;
+    }
 }
 
 /** A sample for the host: as f32, and 0 where f32 would make it subnormal — the patch computes in f64 (where -ftz 2
@@ -1519,6 +1555,10 @@ unsafe extern "C" fn notes_get(_p: *const clap_plugin, index: u32, is_input: boo
 static NOTE_PORTS: clap_plugin_note_ports = clap_plugin_note_ports { count: notes_count, get: notes_get };
 
 const PARAM_NAMED: u32 = 1 << 5;
+/** A bargraph: an output of the patch, CLAP_PARAM_IS_READONLY — the plugin tells its value, no one sets it. */
+const PARAM_OUTPUT: u32 = 1 << 7;
+/** Faust's `[hidden:1]`: CLAP_PARAM_IS_HIDDEN, a host shows it to no one. */
+const PARAM_HIDDEN: u32 = 1 << 26;
 unsafe fn menus() -> usize {
     (cfg_u32(48) as usize).min((CFG_LEN - CFG_PARAMS) / CFG_MENU)
 }
@@ -1565,9 +1605,15 @@ unsafe extern "C" fn params_info(_p: *const clap_plugin, index: u32, info: *mut 
     }
     let at = param(index as usize);
     (*info).id = param_id(index as usize);
-    // CLAP_PARAM_IS_AUTOMATABLE, and CLAP_PARAM_IS_STEPPED for a whole-number one (a button, a checkbox, a step of 1)
+    // CLAP_PARAM_IS_AUTOMATABLE, and CLAP_PARAM_IS_STEPPED for a whole-number one (a button, a checkbox, a step of 1);
+    // a bargraph CLAP_PARAM_IS_READONLY; [hidden:1] CLAP_PARAM_IS_HIDDEN
     let flags = cfg_u32(at + 88);
-    (*info).flags = 1 << 5 | (flags & 1) | if flags & PARAM_NAMED != 0 { 1 << 16 } else { 0 }; // …, CLAP_PARAM_IS_ENUM
+    let hidden = if flags & PARAM_HIDDEN != 0 { 1 << 2 } else { 0 };
+    (*info).flags = if flags & PARAM_OUTPUT != 0 {
+        1 << 3 | hidden
+    } else {
+        1 << 5 | (flags & 1) | hidden | if flags & PARAM_NAMED != 0 { 1 << 16 } else { 0 } // …, CLAP_PARAM_IS_ENUM
+    };
     (*info).cookie = ptr::null_mut();
     copy_text((*info).name.as_mut_ptr(), 256, cfg(at + 40), 32);
     copy_text((*info).module.as_mut_ptr(), 1024, cfg(at + 96), 64);
@@ -1779,7 +1825,15 @@ static PARAMS: clap_plugin_params = clap_plugin_params {
 // again by their id when the patch changed (a control added, removed or moved keeps or drops its own value)
 unsafe extern "C" fn state_save(p: *const clap_plugin, stream: *const clap_ostream) -> bool {
     let s = inst(p);
-    let n = params();
+    // (the controls: a bargraph is the patch's to tell, not a setting)
+    let mut n = 0;
+    let mut i = 0;
+    while i < params() {
+        if !is_output(i) {
+            n += 1;
+        }
+        i += 1;
+    }
     let mut head = [0u8; 8];
     head[..4].copy_from_slice(b"FCS1");
     head[4..].copy_from_slice(&(n as u32).to_le_bytes());
@@ -1787,7 +1841,11 @@ unsafe extern "C" fn state_save(p: *const clap_plugin, stream: *const clap_ostre
         return false;
     }
     let mut i = 0;
-    while i < n {
+    while i < params() {
+        if is_output(i) {
+            i += 1;
+            continue;
+        }
         let mut b = [0u8; 12];
         b[..4].copy_from_slice(&param_id(i).to_le_bytes());
         b[4..].copy_from_slice(&s.values[i].to_le_bytes());
@@ -1866,23 +1924,6 @@ unsafe extern "C" fn tail_get(p: *const clap_plugin) -> u32 {
     if samples >= u32::MAX as f64 { u32::MAX } else { samples as u32 }
 }
 static TAIL: clap_plugin_tail = clap_plugin_tail { get: tail_get };
-
-// ---- io.github.crafics.faust-webclap.bargraphs/1: the patch's bargraphs for a host that reads them ---------------------
-// CLAP has no outputs beside the sound; a host that wants a patch's bargraphs (a meter, a value to modulate by) reads them
-// here after a block — the same values, in the same order, as the page is told (plugin.json names them).
-#[repr(C)]
-pub struct faust_webclap_bargraphs {
-    count: unsafe extern "C" fn(*const clap_plugin) -> u32,
-    get: unsafe extern "C" fn(*const clap_plugin, u32) -> f64,
-}
-unsafe extern "C" fn bargraphs_count(_p: *const clap_plugin) -> u32 {
-    cfg_u32(304).min(MAX_BARGRAPHS as u32)
-}
-unsafe extern "C" fn bargraphs_get(p: *const clap_plugin, k: u32) -> f64 {
-    let s = inst(p);
-    if k >= bargraphs_count(p) { 0.0 } else { bargraph(s, k as usize) }
-}
-static BARGRAPHS: faust_webclap_bargraphs = faust_webclap_bargraphs { count: bargraphs_count, get: bargraphs_get };
 
 // ---- the page: clap.gui with the webview API, clap.webview/3 (only when the package carries one) -----------------------
 static WEBVIEW_API: &[u8] = b"webview\0";
@@ -1995,15 +2036,9 @@ unsafe extern "C" fn webview_resource(_p: *const clap_plugin, _path: *const c_ch
 // ---- what the page is told: the host's transport, the params, the bargraphs -------------------------------------------
 
 /** What the page is told when it asks (a message of kind 0), little endian: 0 kind u8 (1) | 1 playing u8 | 2 params u16 |
- *  4 bargraphs u16 | 6 unused u16 | 8 tempo f64 | 16 the song's beat f64 | 24 for each param: its id u32, its value f64
- *  | then each bargraph's value f64, in the config's order (faust-webclap's pluginBargraphs names them). */
+ *  4 unused u32 | 8 tempo f64 | 16 the song's beat f64 | 24 for each param — the controls, then the bargraphs (as the
+ *  last block left them, tell_outputs) —: its id u32, its value f64. */
 const TOLD_HEAD: usize = 24;
-/** A bargraph's value now: from the effect, or from voice 0 (faustwasm's FaustPolyWebAudioDsp.getParamValue). */
-unsafe fn bargraph(s: &mut Inst, k: usize) -> f64 {
-    let at = CFG_BARGRAPHS + k * 8;
-    let index = cfg_u32(at + 4) as i32;
-    if cfg_u32(at) == 1 { effect_get(s.effect, index) } else { voice_get(s.voices[0].dsp, index) }
-}
 /** What the page is told when it asks where it is (a message of kind 2): 0 kind u8 (2), then the host's own name
  *  (clap_host.name, UTF-8, at most 127 bytes) — a page may look at home in the host it is shown in. */
 unsafe fn tell_host(s: &mut Inst) -> bool {
@@ -2033,12 +2068,10 @@ unsafe fn tell_page(s: &mut Inst) -> bool {
         return false;
     }
     let n = params();
-    let m = (cfg_u32(304) as usize).min(MAX_BARGRAPHS);
     let (playing, bpm, beat) = (s.playing, s.transport_bpm, s.transport_beat);
     s.told[0] = 1;
     s.told[1] = playing as u8;
     s.told[2..4].copy_from_slice(&(n as u16).to_le_bytes());
-    s.told[4..6].copy_from_slice(&(m as u16).to_le_bytes());
     s.told[8..16].copy_from_slice(&bpm.to_le_bytes());
     s.told[16..24].copy_from_slice(&beat.to_le_bytes());
     let mut i = 0;
@@ -2049,14 +2082,7 @@ unsafe fn tell_page(s: &mut Inst) -> bool {
         s.told[at + 4..at + 12].copy_from_slice(&value.to_le_bytes());
         i += 1;
     }
-    let mut k = 0;
-    while k < m {
-        let at = TOLD_HEAD + n * 12 + k * 8;
-        let value = bargraph(s, k);
-        s.told[at..at + 8].copy_from_slice(&value.to_le_bytes());
-        k += 1;
-    }
-    ((*view).send)(s.host, s.told.as_ptr().cast(), (TOLD_HEAD + n * 12 + m * 8) as u32)
+    ((*view).send)(s.host, s.told.as_ptr().cast(), (TOLD_HEAD + n * 12) as u32)
 }
 
 /** A message from the page, one of fixed layout (little endian): [kind u8] — 2: which host this is (tell_host), 0: how
@@ -2079,7 +2105,7 @@ unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *const c_voi
     let kind = *b as u16;
     let id = u32::from_le_bytes([*b.add(1), *b.add(2), *b.add(3), *b.add(4)]);
     let index = index_of(id);
-    if index == usize::MAX {
+    if index == usize::MAX || is_output(index) {
         return false;
     }
     let value = if kind == EV_PARAM_VALUE {
@@ -2165,9 +2191,6 @@ unsafe extern "C" fn plugin_get_extension(_p: *const clap_plugin, id: *const c_c
     if has_ui() && streq(id, b"clap.webview/3\0") {
         return ptr::addr_of!(WEBVIEW).cast();
     }
-    if cfg_u32(304) > 0 && streq(id, b"io.github.crafics.faust-webclap.bargraphs/1\0") {
-        return ptr::addr_of!(BARGRAPHS).cast();
-    }
     ptr::null()
 }
 
@@ -2232,7 +2255,7 @@ unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, host: *const
         pos_beat: 0.0,
         pos_known: false,
         next_tick: 0.0,
-        told: [0; TOLD_HEAD + MAX_PARAMS * 12 + MAX_BARGRAPHS * 8],
+        told: [0; TOLD_HEAD + MAX_PARAMS * 12],
     });
     ptr::addr_of!((*at).plugin)
 }

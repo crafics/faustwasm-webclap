@@ -11,14 +11,15 @@
  *   import { connect } from './faust-webclap-ui.js';
  *   const plugin = await connect();
  *   plugin.host;                           // the host's own name: a page may look at home in it
- *   plugin.onState((state) => …);          // every picture: the params' values, the bargraphs, the transport
+ *   plugin.onState((state) => …);          // every picture: the params' values (the bargraphs' too), the transport
  *   plugin.begin('filter/cutoff'); plugin.set('filter/cutoff', 1200); plugin.end('filter/cutoff');   // a hand on a control
  *
  * The messages are the adapter's (adapter/src/lib.rs, webview_receive and tell_page); they travel as clap.webview/3 has
  * them — to the plugin by `window.parent.postMessage`, from it as a `message` event, each an ArrayBuffer.
  */
 
-/** A control of the plugin, as its page shows it. */
+/** A param of the plugin, as its page shows it: a control, or a bargraph — an output of the patch beside its sound,
+ *  read-only (CLAP_PARAM_IS_READONLY: the plugin tells its value, no one sets it). */
 export interface ParamDescription {
   /** Its CLAP id — the same in the host's automation. */
   id: number;
@@ -29,7 +30,7 @@ export interface ParamDescription {
   /** Its Faust address (`/Patch/filter/cutoff`, an effect's in the effect's own) — a host that knows the patch's JSON
    *  finds it there. */
   address: string;
-  /** Faust's widget: hslider, vslider, nentry, button, checkbox. */
+  /** Faust's widget: hslider, vslider, nentry, button, checkbox — or hbargraph, vbargraph (read-only). */
   type: string;
   min: number;
   max: number;
@@ -43,17 +44,12 @@ export interface ParamDescription {
   style: string;
   /** A menu's or a radio's named values (`[style:menu{'Sine':0;'Saw':1}]`); none for any other. */
   values: { label: string; value: number }[];
+  /** Faust's `[hidden:1]` — CLAP_PARAM_IS_HIDDEN: a host shows it to no one. */
+  hidden: boolean;
 }
-/** An output of the patch beside its sound (a bargraph). */
-export interface BargraphDescription {
-  path: string;
-  label: string;
-  /** Its Faust address, as a param's. */
-  address: string;
-  min: number;
-  max: number;
-}
-/** `plugin.json`: what the plugin is, its controls and its bargraphs in the order their values are told. */
+/** Whether a param is a bargraph: an output, read-only. */
+export const isOutput = (p: ParamDescription): boolean => p.type === 'hbargraph' || p.type === 'vbargraph';
+/** `plugin.json`: what the plugin is and its params (its controls, then its bargraphs). */
 export interface PluginDescription {
   id: string;
   name: string;
@@ -64,7 +60,6 @@ export interface PluginDescription {
   /** A polyphonic instrument's voices. */
   voices?: number;
   params: ParamDescription[];
-  bargraphs: BargraphDescription[];
 }
 /** How things stand in the plugin. */
 export interface PluginState {
@@ -72,10 +67,8 @@ export interface PluginState {
   playing: boolean;
   tempo: number;
   beat: number;
-  /** Each param's value, by its id. */
+  /** Each param's value, by its id — a bargraph's as the last block left it. */
   values: Map<number, number>;
-  /** Each bargraph's value, in the description's order. */
-  bargraphs: number[];
 }
 
 const VALUE = 5;
@@ -117,17 +110,14 @@ export function readState(bytes: ArrayBuffer | ArrayBufferView): PluginState | n
   const d = ArrayBuffer.isView(bytes) ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new DataView(bytes);
   if (d.byteLength < 24 || d.getUint8(0) !== 1) return null;
   const params = d.getUint16(2, true);
-  const bargraphs = d.getUint16(4, true);
-  if (d.byteLength < 24 + params * 12 + bargraphs * 8) return null;
+  if (d.byteLength < 24 + params * 12) return null;
   const values = new Map<number, number>();
   for (let i = 0; i < params; i++) values.set(d.getUint32(24 + i * 12, true), d.getFloat64(28 + i * 12, true));
-  const at = 24 + params * 12;
   return {
     playing: d.getUint8(1) === 1,
     tempo: d.getFloat64(8, true),
     beat: d.getFloat64(16, true),
     values,
-    bargraphs: Array.from({ length: bargraphs }, (_, k) => d.getFloat64(at + k * 8, true)),
   };
 }
 

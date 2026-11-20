@@ -53,6 +53,10 @@ export interface ClapParam {
   automatable: boolean;
   /** CLAP_PARAM_IS_ENUM: its values have names. */
   named: boolean;
+  /** CLAP_PARAM_IS_READONLY: an output of the plugin (a bargraph) — it tells the value, no one sets it. */
+  readonly: boolean;
+  /** CLAP_PARAM_IS_HIDDEN: shown to no one. */
+  hidden: boolean;
   /** The groups it lies in (`a/b`). */
   module: string;
 }
@@ -127,9 +131,6 @@ export class ClapHost {
   readonly notes: boolean;
   /** The plugin offers a page (clap.gui with the webview API, clap.webview/3). */
   readonly page: boolean;
-  /** How many bargraphs it lets a host read (io.github.crafics.faust-webclap.bargraphs/1; 0 without). */
-  readonly bargraphCount: number;
-  private bargraphsExt = 0;
   /** What the plugin sent its page (clap.webview/3 send), in order. */
   readonly toPage: Uint8Array[] = [];
   /** How often the plugin asked for a flush (clap.params request_flush). */
@@ -143,7 +144,11 @@ export class ClapHost {
   private hostWebview = 0;
   private hostParams = 0;
   private outEvents: ClapOut[] = [];
-  /** Every event the plugin pushed since the last `pushed()`: its time, type and space (a testing host checks them). */
+  /** Each read-only param's value as the plugin last told it (an output: a bargraph) — a host keeps the latest. */
+  private outputValues = new Map<number, number>();
+  private readonlyIds = new Set<number>();
+  /** Every event the plugin pushed in the last block (or since, outside one; until `pushed()`): its time, type and
+   *  space (a testing host checks them). */
   private outRaw: { time: number; type: number; space: number }[] = [];
   /** At most this many bytes a state stream moves in one call (0: all asked) — a host that reads or writes in pieces. */
   streamChunk = 0;
@@ -192,7 +197,8 @@ export class ClapHost {
           const type = d.getUint16(e + 10, true);
           const id = d.getUint32(e + 16, true);
           this.outRaw.push({ time: d.getUint32(e + 4, true), type, space: d.getUint16(e + 8, true) });
-          if (type === 5) this.outEvents.push({ type: 'value', id, value: d.getFloat64(e + 40, true) });
+          if (type === 5 && this.readonlyIds.has(id)) this.outputValues.set(id, d.getFloat64(e + 40, true));
+          else if (type === 5) this.outEvents.push({ type: 'value', id, value: d.getFloat64(e + 40, true) });
           else if (type === 7 || type === 8) this.outEvents.push({ type: type === 7 ? 'begin' : 'end', id });
           return 1;
         },
@@ -260,8 +266,6 @@ export class ClapHost {
     this.paramsExt = this.extension('clap.params');
     this.stateExt = this.extension('clap.state');
     this.page = !!this.extension('clap.gui') && !!this.extension('clap.webview/3');
-    this.bargraphsExt = this.extension('io.github.crafics.faust-webclap.bargraphs/1');
-    this.bargraphCount = this.bargraphsExt ? this.fn(this.u32(this.bargraphsExt))(this.plugin) >>> 0 : 0;
     // the input events' list and their pool: the plugin's from its start — a host flushes values before it activates
     this.pool = this.take(EVENT_SIZE * EVENTS);
     this.list = this.take(12);
@@ -286,9 +290,12 @@ export class ClapHost {
           stepped: (this.u32(this.scratch + INFO.flags) & 1) !== 0,
           automatable: (this.u32(this.scratch + INFO.flags) & (1 << 5)) !== 0,
           named: (this.u32(this.scratch + INFO.flags) & (1 << 16)) !== 0,
+          readonly: (this.u32(this.scratch + INFO.flags) & (1 << 3)) !== 0,
+          hidden: (this.u32(this.scratch + INFO.flags) & (1 << 2)) !== 0,
           module: this.cstr(this.scratch + INFO.module),
         });
       }
+      for (const p of this.params) if (p.readonly) this.readonlyIds.add(p.id);
     }
   }
 
@@ -362,7 +369,7 @@ export class ClapHost {
     this.events = events.map((e, i) => this.event(e, this.pool + i * EVENT_SIZE));
     const f = new Float32Array(this.x.memory.buffer);
     this.ins.forEach((p, c) => f.set(inputs[c] ?? new Float32Array(this.frames), p / 4));
-    this.lastStatus = this.fn(this.u32(this.plugin + PLUGIN.process))(this.plugin, this.proc);
+    this.lastStatus = this.callProcess();
     this.events = [];
     const g = new Float32Array(this.x.memory.buffer);
     return this.outs.map((p) => g.slice(p / 4, p / 4 + this.frames));
@@ -391,13 +398,18 @@ export class ClapHost {
       const f = new Float32Array(this.x.memory.buffer);
       this.ins.forEach((p, c) => (inputs[c] ? f.set(inputs[c].subarray(from, from + n), p / 4) : f.fill(0, p / 4, p / 4 + n)));
     }
-    this.lastStatus = this.fn(this.u32(this.plugin + PLUGIN.process))(this.plugin, this.proc);
+    this.lastStatus = this.callProcess();
     this.events = [];
     d.setUint32(this.proc + 8, this.frames, true);
     const g = new Float32Array(this.x.memory.buffer);
     for (let c = 0; c < outputs.length && c < this.outs.length; c++) outputs[c].set(g.subarray(this.outs[c] / 4, this.outs[c] / 4 + n), from);
   }
 
+  /** The plugin's process over the block set up — what it pushes meanwhile is the block's (pushed()). */
+  private callProcess(): number {
+    this.outRaw = [];
+    return this.fn(this.u32(this.plugin + PLUGIN.process))(this.plugin, this.proc);
+  }
   /** The status the last block returned (clap_process_status: 0 error, 1 continue, 2 continue if not quiet, 3 tail,
    *  4 sleep). */
   lastStatus = 1;
@@ -496,7 +508,7 @@ export class ClapHost {
     const aout = d.getUint32(this.proc + 20, true);
     d.setBigUint64(aout + 16, 0n, true);
     d.setUint32(this.proc + 8, n, true);
-    const status = this.fn(this.u32(this.plugin + PLUGIN.process))(this.plugin, this.proc);
+    const status = this.callProcess();
     this.lastStatus = status;
     this.events = [];
     d.setUint32(this.proc + 8, this.frames, true);
@@ -528,7 +540,13 @@ export class ClapHost {
     this.fn(this.u32(this.paramsExt + 20))(this.plugin, this.list, this.outList);
     this.events = [];
   }
-  /** What the plugin told the host since the last call (values, gestures) — taken. */
+  /** A read-only param's value as the plugin last told it (its CLAP_EVENT_PARAM_VALUE out of a block) — undefined
+   *  before it told one. */
+  output(id: number): number | undefined {
+    return this.outputValues.get(id);
+  }
+  /** What the plugin told the host of its controls since the last call (values, gestures) — taken; its outputs'
+   *  values are kept apart, the latest each (output). */
   told(): ClapOut[] {
     const out = this.outEvents;
     this.outEvents = [];
@@ -538,10 +556,6 @@ export class ClapHost {
   latency(): number | null {
     const ext = this.extension('clap.latency');
     return ext ? this.fn(this.u32(ext))(this.plugin) >>> 0 : null;
-  }
-  /** Its bargraph `k` now (after a block), in plugin.json's order. */
-  bargraph(k: number): number {
-    return this.bargraphsExt ? this.fn(this.u32(this.bargraphsExt + 4))(this.plugin, k) : 0;
   }
   tail(): number | null {
     const ext = this.extension('clap.tail');

@@ -251,13 +251,16 @@ function randomValue(r: Rng, p: ClapParam): number {
   const v = r.float(p.min, p.max);
   return p.stepped ? Math.round(v) : v;
 }
+/** The params a host may set — the validator leaves out the read-only ones (a plugin's outputs: our bargraphs). */
+const settable = (params: readonly ClapParam[]) => params.filter((p) => !p.readonly);
 function randomizeParamsAt(r: Rng, params: readonly ClapParam[], time: number, snap = false): ClapEvent[] {
-  // (this plugin has no read-only params; each event its flags as the validator gives them)
-  return params.map((p) =>
+  // (each event its flags as the validator gives them)
+  return settable(params).map((p) =>
     paramEvent(time, p.id, snap ? (r.bool(0.5) ? p.min : p.max) : randomValue(r, p), { flags: p.automatable ? 0 : IS_LIVE }),
   );
 }
-function fuzzEvents(r: Rng, params: readonly ClapParam[], samples: number): ClapEvent[] {
+function fuzzEvents(r: Rng, all: readonly ClapParam[], samples: number): ClapEvent[] {
+  const params = settable(all);
   // (the validator's generate_events: the -10..=20 loop decides how many; every event at 0; no param is modulatable here)
   const out: ClapEvent[] = [];
   let at = Math.max(0, r.int(-10, 20));
@@ -444,7 +447,8 @@ function approx(p: ClapParam, a: number, b: number): boolean {
   return Math.abs((a - p.min) / (p.max - p.min) - (b - p.min) / (p.max - p.min)) <= 1e-4;
 }
 function values(h: ClapHost): Map<number, number> {
-  return new Map(h.params.map((p) => [p.id, h.value(p.id)]));
+  // (a read-only param's value is the plugin's to change — a bargraph after a block — so values compare without them)
+  return new Map(settable(h.params).map((p) => [p.id, h.value(p.id)]));
 }
 /** param_generate_diff: params whose texts (or, without texts, values) differ — the first five, and how many more. */
 function diff(h: ClapHost, a: Map<number, number>, b: Map<number, number>): string | null {
@@ -454,7 +458,7 @@ function diff(h: ClapHost, a: Map<number, number>, b: Map<number, number>): stri
     const t = h.valueToText(p.id, v);
     return t !== null ? `${t} (${v.toFixed(4)})` : v.toFixed(4);
   };
-  for (const p of h.params) {
+  for (const p of settable(h.params)) {
     const [x, y] = [a.get(p.id), b.get(p.id)];
     const tx = x === undefined ? null : h.valueToText(p.id, x);
     const ty = y === undefined ? null : h.valueToText(p.id, y);
@@ -834,7 +838,7 @@ const TESTS: Record<string, Test> = {
     const [aloneA, aloneB] = [make(), make()];
     a.flush(ev);
     aloneA.flush(ev);
-    if (a.params.some((p) => b.value(p.id) !== aloneB.value(p.id))) fail('A value set on one plugin of the module changed another plugin of the same module.');
+    if (settable(a.params).some((p) => b.value(p.id) !== aloneB.value(p.id))) fail('A value set on one plugin of the module changed another plugin of the same module.');
     const scopes = [a, b, aloneA, aloneB].map((h) => new Scope(h, BUFFER));
     const notes = new NoteGenerator(noteScopeEvents(a), [-4, 64]);
     for (let k = 0; k < 4; k++) {

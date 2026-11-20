@@ -66,10 +66,11 @@ const CFG_PARAMS = 1344;
 const CFG_PARAM = 160;
 /** A named value of a control: its entry in the table after the params. */
 const CFG_MENU = 40;
-/** The bargraphs a plugin reads for its page, at most; their table ends the block. */
-export const MAX_BARGRAPHS = 64;
-const CFG_BARGRAPHS = CFG_LEN - MAX_BARGRAPHS * 8;
-export const MAX_PARAMS = Math.floor((CFG_BARGRAPHS - CFG_PARAMS) / CFG_PARAM);
+/** The params a plugin carries, at most: its controls and its bargraphs. */
+export const MAX_PARAMS = Math.floor((CFG_LEN - CFG_PARAMS) / CFG_PARAM);
+/** A param's flags (config 88): a bargraph — CLAP_PARAM_IS_READONLY —, and Faust's `[hidden:1]` — CLAP_PARAM_IS_HIDDEN. */
+const PARAM_OUTPUT = 1 << 7;
+const PARAM_HIDDEN = 1 << 26;
 const NONE = 0xffffffff;
 /** Where the samples' segment is (u32) and how long (u32 after it) — samples.ts writes them. */
 const CFG_SAMPLES = 308;
@@ -126,14 +127,12 @@ export function soundfilesOf(json: FaustJson): { label: string; index: number; n
   return out;
 }
 
-/** A patch's bargraphs (its outputs beside the sound) as a plugin reads them for its page: the effect's, then the voice's
+/** A patch's bargraphs (its outputs beside the sound), the plugin's read-only params: the effect's, then the voice's
  *  that the effect does not have (faustwasm reads a poly patch's output from its effect when it is there, else voice 0). */
 function bargraphsOf(faust: FaustJson, effect: FaustJson): { target: 0 | 1; it: FaustUiItem }[] {
   const fx = itemsOf(effect, BARGRAPHS);
   const fxAt = new Set(fx.map((it) => it.path));
-  const all = [...fx.map((it) => ({ target: 1 as const, it })), ...itemsOf(faust, BARGRAPHS).filter((it) => !fxAt.has(it.path)).map((it) => ({ target: 0 as const, it }))];
-  if (all.length > MAX_BARGRAPHS) throw new Error(`${all.length} bargraphs — a plugin reads at most ${MAX_BARGRAPHS}`);
-  return all;
+  return [...fx.map((it) => ({ target: 1 as const, it })), ...itemsOf(faust, BARGRAPHS).filter((it) => !fxAt.has(it.path)).map((it) => ({ target: 0 as const, it }))];
 }
 
 /**
@@ -165,11 +164,13 @@ function controlsOf(faust: FaustJson, effect: FaustJson, instrument: boolean) {
       }
     : { freq: NONE, gain: NONE, gate: NONE, key: NONE, vel: NONE };
   const played = new Set<number>(Object.values(roles));
+  // the controls, then the bargraphs (CLAP's read-only params — the patch's outputs beside its sound)
   const params = [
     ...own.filter((it) => !played.has(it.index!)).map((it) => ({ target: 0, it })),
     ...inputsOf(effect).map((it) => ({ target: 1, it })),
+    ...bargraphsOf(faust, effect),
   ];
-  if (params.length > MAX_PARAMS) throw new Error(`${params.length} controls — a plugin carries at most ${MAX_PARAMS}`);
+  if (params.length > MAX_PARAMS) throw new Error(`${params.length} controls and bargraphs — a plugin carries at most ${MAX_PARAMS}`);
   const ids = params.map(({ target, it }) => paramId(target as 0 | 1, it.path ?? ''));
   const twice = ids.findIndex((id, i) => ids.indexOf(id) !== i);
   if (twice >= 0) throw new Error(`two controls share a path — "${params[twice].it.address}"; name them apart`);
@@ -191,6 +192,9 @@ function menuOf(it: FaustUiItem): { label: string; value: number }[] {
     .map((m) => ({ label: m[1], value: Number(m[2]) }));
 }
 const isToggle = (it: FaustUiItem) => it.type === 'button' || it.type === 'checkbox';
+const isOutput = (it: FaustUiItem) => BARGRAPHS.has(it.type);
+/** Faust's `[hidden:1]` (MetaDataUI): a control or a bargraph no one is shown. */
+const isHidden = (it: FaustUiItem) => metaOf(it, 'hidden').trim() === '1';
 
 /**
  * What MIDI a control listens to, as faustwasm reads it (FaustBaseWebAudioDsp.parseUI): `[midi:ctrl N]` or
@@ -238,8 +242,8 @@ export function midiChannelOf(json: FaustJson): number {
   return channel >= 0 && channel <= 16 ? channel : 0;
 }
 
-/** What a plugin's page needs to know of it — `plugin.json` beside the page: its controls in the config block's order
- *  (their ids the host's), its bargraphs in the order their values are told. */
+/** What a plugin's page needs to know of it — `plugin.json` beside the page: its params in the config block's order
+ *  (their ids the host's) — the controls, then the bargraphs (read-only). */
 export function pluginDescription(faust: FaustJson, effect: FaustJson, info: PluginInfo): PluginDescription {
   const { params, ids } = controlsOf(faust, effect, info.voices !== undefined);
   return {
@@ -264,8 +268,8 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
       scale: metaOf(it, 'scale') === 'log' ? 'log' : metaOf(it, 'scale') === 'exp' ? 'exp' : 'linear',
       style: metaOf(it, 'style').replace(/[{].*$/, '').trim(),
       values: menuOf(it),
+      hidden: isHidden(it),
     })),
-    bargraphs: bargraphsOf(faust, effect).map(({ it }) => ({ path: pathOf(it), label: it.label ?? '', address: it.address ?? '', min: it.min ?? 0, max: it.max ?? 1 })),
   };
 }
 
@@ -280,7 +284,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   // the named values, a table after the params
   const menus = params.flatMap(({ it }, i) => menuOf(it).map((entry) => ({ i, ...entry })));
   const menusAt = CFG_PARAMS + params.length * CFG_PARAM;
-  if (menusAt + menus.length * CFG_MENU > CFG_BARGRAPHS) throw new Error(`${params.length} controls with ${menus.length} named values — more than a plugin carries`);
+  if (menusAt + menus.length * CFG_MENU > CFG_LEN) throw new Error(`${params.length} controls with ${menus.length} named values — more than a plugin carries`);
 
   const cfg = new Uint8Array(CFG_LEN);
   const d = new DataView(cfg.buffer);
@@ -334,7 +338,8 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     const named = menuOf(it).length > 0;
     const whole = (x: number) => Number.isInteger(x);
     const stepped = toggle || named || (step > 0 && whole(step) && whole(min) && whole(max)) ? 1 : 0;
-    d.setUint32(o + 88, stepped | midiBits(it) | (named ? 32 : 0), true);
+    const flags = isOutput(it) ? PARAM_OUTPUT : stepped | midiBits(it) | (named ? 32 : 0);
+    d.setUint32(o + 88, (flags | (isHidden(it) ? PARAM_HIDDEN : 0)) >>> 0, true);
     d.setUint32(o + 92, ids[i], true);
   });
   menus.forEach(({ i, label, value }, k) => {
@@ -342,13 +347,6 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     d.setUint32(o, i, true);
     d.setFloat64(o + 8, value, true);
     text(label, o + 16, 24);
-  });
-  // the bargraphs: their count, their table at the block's end
-  const bargraphs = bargraphsOf(faust, effect);
-  d.setUint32(304, bargraphs.length, true);
-  bargraphs.forEach(({ target, it }, k) => {
-    d.setUint32(CFG_BARGRAPHS + k * 8, target, true);
-    d.setUint32(CFG_BARGRAPHS + k * 8 + 4, it.index!, true);
   });
   const out = adapter.slice();
   out.set(cfg, at);

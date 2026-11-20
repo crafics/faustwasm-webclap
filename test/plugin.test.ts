@@ -22,6 +22,7 @@ import { ClapHost, type ClapEvent } from '../src/host.js';
 import { conformance } from '../src/conformance';
 import { paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
 import { measureTail } from '../src/tail.js';
+import { isOutput, readState, valueMessage } from '../src/ui.js';
 
 const SR = 48000;
 const BLOCK = 128;
@@ -731,20 +732,20 @@ process = os.osc(freq) * gain * gate * (1 + lfo * 0.001) <: _, _;
 effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     const { faust, effect } = await partsOf(source, 2);
     const described = pluginDescription(faust.json, effect.json, { id: 'a.b', name: 'P', vendor: 'V', version: '1', voices: 2 });
-    expect(described.bargraphs.map((b) => b.label)).toEqual(['fxout', 'lfo']);
-    // each with its Faust address, as the patch's JSON has it — a param too
-    expect(described.bargraphs.map((b) => b.address.split('/').at(-1))).toEqual(['fxout', 'lfo']);
-    expect(described.bargraphs.every((b) => b.address.startsWith('/'))).toBe(true);
+    // the bargraphs are params after the controls — read-only (CLAP_PARAM_IS_READONLY)
+    const outputs = described.params.filter(isOutput);
+    expect(outputs.map((b) => b.label)).toEqual(['fxout', 'lfo']);
+    expect(described.params.slice(-2)).toEqual(outputs);
     expect(described.params.every((p) => p.address.startsWith('/') && p.address.endsWith('/' + p.label))).toBe(true);
     const host = await pluginOf(source, 2, { ui: { width: 640, height: 360 } });
+    const [fx, lfo] = outputs.map((o) => host.params.find((p) => p.id === o.id)!);
+    expect([fx.readonly, lfo.readonly, fx.automatable, fx.hidden]).toEqual([true, true, false, false]);
+    expect(host.params.filter((p) => p.readonly)).toHaveLength(2);
     const tell = () => {
       host.fromPage(new Uint8Array([0]));
       const b = host.toPage.at(-1)!;
-      const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
-      const end = 24 + d.getUint16(2, true) * 12;
-      expect(d.getUint16(4, true)).toBe(2);
-      expect(b.byteLength).toBe(end + 2 * 8);
-      return [d.getFloat64(end, true), d.getFloat64(end + 8, true)];
+      const state = readState(b)!;
+      return [state.values.get(fx.id)!, state.values.get(lfo.id)!];
     };
     host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }]);
     const [fx1, lfo1] = tell();
@@ -754,27 +755,35 @@ effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     // the voice's LFO moves while its note sounds
     expect(lfo2).not.toBe(lfo1);
     expect(Math.abs(lfo2)).toBeLessThanOrEqual(1);
-    // a host reads the same, in the same order (io.github.crafics.faust-webclap.bargraphs/1)
-    expect(host.bargraphCount).toBe(2);
-    expect([host.bargraph(0), host.bargraph(1)]).toEqual(tell());
-    expect(host.bargraph(2)).toBe(0);
+    // a host reads the same, by its params (get_value)
+    expect([host.value(fx.id), host.value(lfo.id)]).toEqual(tell());
+    // no one sets an output: not the host, not the page
+    host.process([{ time: 0, type: 'param', id: fx.id, value: 0.1 }]);
+    expect(host.value(fx.id)).toBe(0.75);
+    expect(host.fromPage(valueMessage(fx.id, 0.1))).toBe(false);
   }, 30_000);
 
-  it('a host reads the bargraphs without a page too; a patch without any offers no extension', async () => {
+  it('a host reads the bargraphs without a page too: by get_value, and each change as a value event of the block', async () => {
     const host = await pluginOf(`import("stdfaust.lib");
 process = os.osc(2) : hbargraph("lfo", -1, 1);`);
     expect(host.page).toBe(false);
-    expect(host.bargraphCount).toBe(1);
+    const lfo = host.params.find((p) => p.readonly)!;
+    expect(lfo.name).toBe('lfo');
     const seen = new Set<number>();
     for (let k = 0; k < 100; k++) {
       const [out] = host.process();
       // the bargraph holds the block's last sample of what it measures
-      expect(Math.abs(host.bargraph(0) - out[out.length - 1])).toBeLessThan(1e-6);
-      seen.add(host.bargraph(0));
+      expect(Math.abs(host.value(lfo.id) - out[out.length - 1])).toBeLessThan(1e-6);
+      // and the host was told so, as CLAP tells a read-only param's change
+      expect(host.output(lfo.id)).toBe(host.value(lfo.id));
+      expect(host.pushed().at(-1)).toEqual({ time: 127, type: 5, space: 0 });
+      seen.add(host.value(lfo.id));
     }
     expect(seen.size).toBeGreaterThan(50);
+    // a state carries the controls, not the outputs
+    expect(host.saveState()!.length).toBe(8);
     const plain = await pluginOf(SYNTH, 2);
-    expect(plain.bargraphCount).toBe(0);
+    expect(plain.params.some((p) => p.readonly)).toBe(false);
   }, 30_000);
 
   it("a hand's long drag while the host does not process: its begin, its last value and its end reach the host, a flush asked", async () => {
@@ -913,7 +922,9 @@ describe('two plugins of one module instance (a host with two tracks of it)', ()
 });
 
 describe("clap-validator's tests, carried over (src/conformance.ts): each patch kind passes them", () => {
-  for (const [kind, source, voices] of [['an effect', EFFECT, undefined], ['an instrument with its effect', SYNTH, 2], ['an instrument without', PLAIN, 4]] as const) {
+  // (a patch with bargraphs: read-only params, which the validator sets none of)
+  const METERED = 'import("stdfaust.lib");\nprocess = _ <: attach(_, an.amp_follower(0.1) : hbargraph("level", 0, 1));';
+  for (const [kind, source, voices] of [['an effect', EFFECT, undefined], ['an instrument with its effect', SYNTH, 2], ['an instrument without', PLAIN, 4], ['an effect with a bargraph', METERED, undefined]] as const) {
     it(kind, async () => {
       const results = await conformance(await bytesOf(source, voices));
       const failed = results.filter((x) => x.status === 'failed');
