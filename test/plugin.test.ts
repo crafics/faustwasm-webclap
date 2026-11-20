@@ -565,6 +565,16 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect(unmeasured.tail()).toBe(0xffffffff);
   }, 60_000);
 
+  it("clap.voice-info: an instrument's voices, all usable, overlapping notes not claimed; an effect offers none", async () => {
+    const synth = await pluginOf(SYNTH, 2);
+    synth.activate(SR, BLOCK);
+    expect(synth.voiceInfo()).toEqual({ count: 2, capacity: 2, flags: 0 });
+    const mono = await pluginOf(SYNTH, 1);
+    mono.activate(SR, BLOCK);
+    expect(mono.voiceInfo()).toEqual({ count: 1, capacity: 1, flags: 0 });
+    expect((await pluginOf(EFFECT)).voiceInfo()).toBeNull();
+  }, 30_000);
+
   it('the page: clap.gui with the webview API and clap.webview/3 when the package carries one — its values and gestures reach the host', async () => {
     expect((await pluginOf(SYNTH, 2)).page).toBe(false);
     const host = await pluginOf(SYNTH, 2, { ui: { width: 640, height: 360 } });

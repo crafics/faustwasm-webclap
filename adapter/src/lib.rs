@@ -1950,6 +1950,26 @@ unsafe extern "C" fn tail_get(p: *const clap_plugin) -> u32 {
 }
 static TAIL: clap_plugin_tail = clap_plugin_tail { get: tail_get };
 
+// voice-info (ext/voice-info.h): an instrument's voices, all of them usable — what a host's polyphonic modulation follows
+// (one voice: the host maps its modulation globally). Overlapping notes are not claimed: a note's end finds its voice by
+// channel and key, not by note_id.
+#[repr(C)]
+pub struct clap_voice_info {
+    voice_count: u32,
+    voice_capacity: u32,
+    flags: u64,
+}
+#[repr(C)]
+pub struct clap_plugin_voice_info {
+    get: unsafe extern "C" fn(*const clap_plugin, *mut clap_voice_info) -> bool,
+}
+unsafe extern "C" fn voice_info_get(_p: *const clap_plugin, info: *mut clap_voice_info) -> bool {
+    let n = voices() as u32;
+    *info = clap_voice_info { voice_count: n, voice_capacity: n, flags: 0 };
+    true
+}
+static VOICE_INFO: clap_plugin_voice_info = clap_plugin_voice_info { get: voice_info_get };
+
 // ---- the page: clap.gui with the webview API, clap.webview/3 (only when the package carries one) -----------------------
 static WEBVIEW_API: &[u8] = b"webview\0";
 static PAGE: &[u8] = b"index.html";
@@ -2221,6 +2241,9 @@ unsafe extern "C" fn plugin_get_extension(_p: *const clap_plugin, id: *const c_c
     }
     if streq(id, b"clap.tail\0") {
         return ptr::addr_of!(TAIL).cast();
+    }
+    if instrument() && streq(id, b"clap.voice-info\0") {
+        return ptr::addr_of!(VOICE_INFO).cast();
     }
     if has_ui() && streq(id, b"clap.gui\0") {
         return ptr::addr_of!(GUI).cast();

@@ -573,6 +573,17 @@ export class ClapHost {
     const ext = this.extension('clap.tail');
     return ext ? this.fn(this.u32(ext))(this.plugin) >>> 0 : null;
   }
+  /** Its voices (clap.voice-info get); null: it offers none (not an instrument). */
+  voiceInfo(): { count: number; capacity: number; flags: number } | null {
+    const ext = this.extension('clap.voice-info');
+    if (!ext) return null;
+    const info = this.take(16);
+    if (!this.fn(this.u32(ext))(this.plugin, info)) throw new Error('clap.voice-info get failed');
+    const d = this.view();
+    const out = { count: d.getUint32(info, true), capacity: d.getUint32(info + 4, true), flags: Number(d.getBigUint64(info + 8, true)) };
+    this.give(info);
+    return out;
+  }
   /** The page: its uri (clap.webview/3 get_uri) and its size (clap.gui get_size). */
   pageUri(): string {
     const ext = this.extension('clap.webview/3');
