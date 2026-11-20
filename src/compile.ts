@@ -10,10 +10,8 @@
  * faustwasm is the caller's — its module and a compiler of it are handed in, so this package loads none (it runs in a
  * browser as in Node).
  */
-import { pluginDescription, pluginModule, soundfilesOf, withTail, type FaustJson, type FaustPart, type PluginInfo } from './plugin.js';
-import type { PluginSample } from './samples.js';
-import { measureTail } from './tail.js';
-import { withMeasuredMemory } from './memory.js';
+import { pluginDescription, type FaustJson, type FaustPart, type PluginInfo } from './plugin.js';
+import { buildPlugin, samplesFor, type Sounds } from './build.js';
 import type { PluginDescription } from './ui.js';
 
 interface Factory {
@@ -91,7 +89,7 @@ export async function faustParts(
 }
 
 /** A patch's decoded sounds by the names its soundfiles' urls give (`soundfile("s[url:{'a.wav'}]", 2)`: `a.wav`). */
-export type Sounds = Record<string, { sampleRate: number; channels: Float32Array[] }>;
+export type { Sounds };
 
 /**
  * The plugin of a patch: compiled, merged with `adapter` (this package's `faust-webclap.wasm`), its samples carried in it,
@@ -129,27 +127,16 @@ export async function compilePlugin(
     ...(voices ? { voices } : {}),
     ...(info.ui ? { ui: info.ui } : {}),
   };
-  const sounds = options.sounds ?? {};
-  const samples: PluginSample[] = soundfilesOf(faust.json).map((sf) => ({
-    index: sf.index,
-    parts: sf.names.map((n) => {
-      if (!sounds[n]) throw new Error(`the patch plays "${n}" — no such sound was given`);
-      return sounds[n];
-    }),
-  }));
-  const built = pluginModule(adapter, faust, effect, resolved, samples);
-  const { seconds } = await measureTail(built);
-  // its memory's maximum: what it takes for INSTANCES of it, measured (memory.ts)
-  const { module, pages } = await withMeasuredMemory(withTail(built, seconds));
+  const { module, tail, memoryPages } = await buildPlugin(adapter, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));
   return {
     module,
-    memoryPages: pages,
+    memoryPages,
     info: resolved,
     description: pluginDescription(faust.json, effect.json, resolved),
     declared,
     faust: faust.json,
     effect: effect.json,
     voices,
-    tail: seconds,
+    tail,
   };
 }
