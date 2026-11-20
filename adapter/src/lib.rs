@@ -203,14 +203,27 @@ unsafe fn has_ui() -> bool {
     cfg_u32(284) & 1 != 0
 }
 
-// ---- malloc ------------------------------------------------------------------------------------------------------------
+// ---- malloc and free ---------------------------------------------------------------------------------------------------
+// The module's memory is the plugins' and the host's: each instance takes its voices, its effect and its buffers here, and
+// a host its own bits (the wclap-bridge its arenas, a test host its structs) — and gives them back. Each block carries a
+// 16-byte head: its size class, or its size. Small blocks (head included, up to 64 KiB) come in powers of two and go back
+// to their class's list: malloc and free take the same few steps whatever was freed before (none of it is called while a
+// block plays — init, activate and destroy are the main thread's). Large ones (a long delay, a sample) keep their size;
+// a freed one is taken again by a request that fits it at least half-full, so a plugin made again finds its blocks.
 extern "C" {
     static __heap_base: u8;
 }
 static mut BRK: usize = 0;
+const HEAD: usize = 16;
+const SMALL_CLASSES: usize = 17; // 1 << 16 = 64 KiB
+/** The freed small blocks of each class (2^k bytes, head included): each points to the next in its first word. */
+static mut SMALL_FREE: [usize; SMALL_CLASSES] = [0; SMALL_CLASSES];
+/** The freed large blocks: each points to the next in its first word (its size is in its head). */
+static mut LARGE_FREE: usize = 0;
+/** A head's mark for a large block (its size is the rest); a small one's head holds its class. */
+const LARGE: usize = 1 << 31;
 
-#[no_mangle]
-pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
+unsafe fn grow_to(size: usize) -> usize {
     if BRK == 0 {
         // (above the samples' segment when the build put one past the heap's start)
         BRK = (ptr::addr_of!(__heap_base) as usize).max(samples_span().1);
@@ -219,14 +232,75 @@ pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
     let end = start + size;
     let have = core::arch::wasm32::memory_size(0) * 65536;
     if end > have && core::arch::wasm32::memory_grow(0, (end - have + 65535) / 65536) == usize::MAX {
-        return ptr::null_mut();
+        return 0;
     }
     BRK = end;
-    start as *mut c_void
+    start
 }
 
 #[no_mangle]
-pub extern "C" fn free(_p: *mut c_void) {}
+pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
+    let need = size.max(1) + HEAD;
+    let block;
+    if need <= 1 << (SMALL_CLASSES - 1) {
+        let mut k = 5; // 32 bytes at least
+        while (1usize << k) < need {
+            k += 1;
+        }
+        block = if SMALL_FREE[k] != 0 {
+            let b = SMALL_FREE[k];
+            SMALL_FREE[k] = *(b as *const usize);
+            b
+        } else {
+            grow_to(1 << k)
+        };
+        if block == 0 {
+            return ptr::null_mut();
+        }
+        *(block as *mut usize) = k;
+    } else {
+        // a freed large block it fills at least half
+        let (mut prev, mut at) = (0usize, LARGE_FREE);
+        while at != 0 {
+            let have = *((at + 4) as *const usize);
+            if have >= need && have / 2 <= need {
+                break;
+            }
+            prev = at;
+            at = *(at as *const usize);
+        }
+        block = if at != 0 {
+            let next = *(at as *const usize);
+            if prev == 0 { LARGE_FREE = next } else { *(prev as *mut usize) = next }
+            at
+        } else {
+            let b = grow_to(need);
+            if b == 0 {
+                return ptr::null_mut();
+            }
+            *((b + 4) as *mut usize) = need;
+            b
+        };
+        *(block as *mut usize) = LARGE;
+    }
+    (block + HEAD) as *mut c_void
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn free(p: *mut c_void) {
+    if p.is_null() {
+        return;
+    }
+    let block = p as usize - HEAD;
+    let mark = *(block as *const usize);
+    if mark == LARGE {
+        *(block as *mut usize) = LARGE_FREE;
+        LARGE_FREE = block;
+    } else if mark < SMALL_CLASSES {
+        *(block as *mut usize) = SMALL_FREE[mark];
+        SMALL_FREE[mark] = block;
+    }
+}
 
 // ---- CLAP, the part used (C ABI, wasm32) -------------------------------------------------------------------------------
 #[repr(C)]
@@ -589,7 +663,7 @@ const PLUGIN_FNS: clap_plugin = clap_plugin {
     desc: ptr::null(),
     plugin_data: ptr::null_mut(),
     init: plugin_init,
-    destroy: plugin_nothing,
+    destroy: plugin_destroy,
     activate: plugin_activate,
     deactivate: plugin_nothing,
     start_processing: plugin_true,
@@ -792,6 +866,10 @@ unsafe extern "C" fn plugin_activate(p: *const clap_plugin, sample_rate: f64, _m
         s.max_frames = max as usize;
         let mut c = 0;
         while c < MAX_CH {
+            // (the smaller ones it had go back)
+            for b in [s.in_[c], s.temp[c], s.mix[c], s.out[c]] {
+                free(b as *mut c_void);
+            }
             s.in_[c] = malloc(8 * s.max_frames) as u32;
             s.temp[c] = malloc(8 * s.max_frames) as u32;
             s.mix[c] = malloc(8 * s.max_frames) as u32;
@@ -806,6 +884,25 @@ unsafe extern "C" fn plugin_activate(p: *const clap_plugin, sample_rate: f64, _m
     true
 }
 unsafe extern "C" fn plugin_nothing(_p: *const clap_plugin) {}
+/** The instance gone: what it took goes back — its voices, its effect, its buffers, itself (the soundfiles are the
+ *  module's). */
+unsafe extern "C" fn plugin_destroy(p: *const clap_plugin) {
+    let s = inst(p);
+    let mut v = 0;
+    while v < MAX_VOICES {
+        free(s.voices[v].dsp as *mut c_void);
+        v += 1;
+    }
+    free(s.effect as *mut c_void);
+    let mut c = 0;
+    while c < MAX_CH {
+        for b in [s.in_[c], s.temp[c], s.mix[c], s.out[c]] {
+            free(b as *mut c_void);
+        }
+        c += 1;
+    }
+    free(p as *mut c_void);
+}
 unsafe extern "C" fn plugin_true(_p: *const clap_plugin) -> bool {
     true
 }

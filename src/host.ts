@@ -114,6 +114,8 @@ export class ClapHost {
   /** How often the plugin said its values changed (clap.params rescan, CLAP_PARAM_RESCAN_VALUES) — after a state loaded. */
   rescansAsked = 0;
   private x: any;
+  /** What this host took of the module's memory for its plugin — given back when the plugin is destroyed. */
+  private owned = new Set<number>();
   private host = 0;
   private hostWebview = 0;
   private hostParams = 0;
@@ -180,14 +182,14 @@ export class ClapHost {
     table.grow(9);
     ['size', 'get', 'write', 'read', 'push', 'ext', 'send', 'flush', 'rescan'].forEach((k, i) => table.set(this.base + i, t[k]));
     // the host: its get_extension (offset 32 of clap_host) — clap.webview/3, whose send keeps what the page is told
-    this.host = x.malloc(48);
+    this.host = this.take(48);
     new Uint8Array(x.memory.buffer, this.host, 48).fill(0);
     this.view().setUint32(this.host + 32, this.base + 5, true);
     this.view().setUint32(this.host + 16, this.text(ClapHost.NAME), true);
-    this.hostWebview = x.malloc(4);
+    this.hostWebview = this.take(4);
     this.view().setUint32(this.hostWebview, this.base + 6, true);
     // clap_host_params: rescan, clear (never called here), request_flush
-    this.hostParams = x.malloc(12);
+    this.hostParams = this.take(12);
     new Uint8Array(x.memory.buffer, this.hostParams, 12).fill(0);
     this.view().setUint32(this.hostParams, this.base + 8, true);
     this.view().setUint32(this.hostParams + 8, this.base + 7, true);
@@ -212,7 +214,7 @@ export class ClapHost {
     const ports = this.extension('clap.audio-ports');
     const channels = (input: boolean) => {
       if (!ports || !this.fn(this.u32(ports))(this.plugin, input)) return 0;
-      const info = x.malloc(296);
+      const info = this.take(296);
       this.fn(this.u32(ports + 4))(this.plugin, 0, input, info);
       return this.u32(info + 264);
     };
@@ -225,10 +227,10 @@ export class ClapHost {
     this.page = !!this.extension('clap.gui') && !!this.extension('clap.webview/3');
     this.bargraphsExt = this.extension('io.github.crafics.faust-webclap.bargraphs/1');
     this.bargraphCount = this.bargraphsExt ? this.fn(this.u32(this.bargraphsExt))(this.plugin) >>> 0 : 0;
-    this.outList = x.malloc(8);
+    this.outList = this.take(8);
     this.view().setUint32(this.outList, 0, true);
     this.view().setUint32(this.outList + 4, this.base + 4, true);
-    this.scratch = x.malloc(INFO.size);
+    this.scratch = this.take(INFO.size);
     if (this.paramsExt) {
       const n = this.fn(this.u32(this.paramsExt))(this.plugin);
       for (let i = 0; i < n; i++) {
@@ -265,16 +267,15 @@ export class ClapHost {
 
   /** Ready to play at `sampleRate`, blocks of up to `frames`, at `bpm` (the transport not playing). */
   activate(sampleRate: number, frames: number, bpm = 120): void {
-    const x = this.x;
     this.frames = frames;
     if (!this.fn(this.u32(this.plugin + PLUGIN.activate))(this.plugin, sampleRate, 1, frames)) throw new Error('activate failed');
     const buffer = (n: number, chans: number[]) => {
-      const arr = x.malloc(4 * Math.max(n, 1));
+      const arr = this.take(4 * Math.max(n, 1));
       for (let c = 0; c < n; c++) {
-        chans.push(x.malloc(4 * frames));
+        chans.push(this.take(4 * frames));
         this.view().setUint32(arr + 4 * c, chans[c], true);
       }
-      const b = x.malloc(24);
+      const b = this.take(24);
       const d = this.view();
       d.setUint32(b, arr, true);
       d.setUint32(b + 4, 0, true);
@@ -285,10 +286,10 @@ export class ClapHost {
     };
     const ain = buffer(this.audioIn, this.ins);
     const aout = buffer(this.audioOut, this.outs);
-    this.pool = x.malloc(EVENT_SIZE * EVENTS);
-    this.list = x.malloc(12);
-    this.transport = x.malloc(48);
-    this.proc = x.malloc(40);
+    this.pool = this.take(EVENT_SIZE * EVENTS);
+    this.list = this.take(12);
+    this.transport = this.take(48);
+    this.proc = this.take(40);
     const d = this.view();
     d.setUint32(this.list, 0, true);
     d.setUint32(this.list + 4, this.base, true);
@@ -368,6 +369,12 @@ export class ClapHost {
   }
   destroy(): void {
     this.fn(this.u32(this.plugin + PLUGIN.destroy))(this.plugin);
+    for (const p of this.owned) this.x.free(p);
+    this.owned.clear();
+  }
+  /** How big the module instance's memory is now (bytes) — what its plugins have taken of it. */
+  memoryBytes(): number {
+    return this.x.memory.buffer.byteLength;
   }
   /** The id of the descriptor the plugin instance itself carries (clap_plugin.desc) — the factory's, it should be. */
   instanceDescriptorId(): string {
@@ -383,7 +390,9 @@ export class ClapHost {
   }
   textToValue(id: number, text: string): number | null {
     const at = this.text(text);
-    return this.fn(this.u32(this.paramsExt + 16))(this.plugin, id, at, this.scratch) ? this.view().getFloat64(this.scratch, true) : null;
+    const ok = this.fn(this.u32(this.paramsExt + 16))(this.plugin, id, at, this.scratch);
+    this.give(at);
+    return ok ? this.view().getFloat64(this.scratch, true) : null;
   }
   /** Param values set outside processing (params.flush) — what the plugin tells back lands in `told()`. */
   flush(events: ClapEvent[] = []): void {
@@ -415,20 +424,20 @@ export class ClapHost {
     const ext = this.extension('clap.webview/3');
     // (its length with the NUL — clap.webview/3)
     const n = this.fn(this.u32(ext))(this.plugin, 0, 0);
-    const at = this.x.malloc(n);
+    const at = this.take(n);
     this.fn(this.u32(ext))(this.plugin, at, n);
     return this.cstr(at);
   }
   pageSize(): { width: number; height: number } {
     const ext = this.extension('clap.gui');
-    const at = this.x.malloc(8);
+    const at = this.take(8);
     if (!this.fn(this.u32(ext + 20))(this.plugin, at, at + 4)) throw new Error('no size');
     return { width: this.u32(at), height: this.u32(at + 4) };
   }
   /** A message from the page (clap.webview/3 receive): whether the plugin took it. */
   fromPage(bytes: Uint8Array): boolean {
     const ext = this.extension('clap.webview/3');
-    const at = this.x.malloc(Math.max(bytes.length, 1));
+    const at = this.take(Math.max(bytes.length, 1));
     new Uint8Array(this.x.memory.buffer).set(bytes, at);
     return !!this.fn(this.u32(ext + 8))(this.plugin, at, bytes.length);
   }
@@ -462,17 +471,30 @@ export class ClapHost {
   }
   private text(s: string): number {
     const bytes = utf8Encode(s);
-    const p = this.x.malloc(bytes.length + 1);
+    const p = this.take(bytes.length + 1);
     const b = new Uint8Array(this.x.memory.buffer);
     b.set(bytes, p);
     b[p + bytes.length] = 0;
     return p;
   }
   private extension(id: string): number {
-    return this.fn(this.u32(this.plugin + PLUGIN.extension))(this.plugin, this.text(id));
+    const name = this.text(id);
+    const ext = this.fn(this.u32(this.plugin + PLUGIN.extension))(this.plugin, name);
+    this.give(name);
+    return ext;
+  }
+  private take(n: number): number {
+    const p = this.x.malloc(n);
+    this.owned.add(p);
+    return p;
+  }
+  /** A block taken for one call only, given back. */
+  private give(p: number): void {
+    this.owned.delete(p);
+    this.x.free(p);
   }
   private stateStream(slot: number): number {
-    const s = this.x.malloc(8);
+    const s = this.take(8);
     this.view().setUint32(s, 0, true);
     this.view().setUint32(s + 4, this.base + slot, true);
     return s;

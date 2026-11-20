@@ -768,6 +768,29 @@ describe('two plugins of one module instance (a host with two tracks of it)', ()
     }
   });
 
+  it('a plugin destroyed leaves its memory to the next one made — a host making and removing tracks does not grow it', async () => {
+    const a = await pluginOf(SYNTH, 2);
+    const cycle = () => {
+      const b = a.another();
+      b.activate(SR, BLOCK, BPM);
+      b.process([{ time: 0, type: 'on', key: 60, velocity: 0.8 }]);
+      b.deactivate();
+      b.destroy();
+    };
+    cycle();
+    // (the host's own bits for each plugin — its trampolines, its event pool — are the host's: made once here)
+    const after = a.memoryBytes();
+    for (let k = 0; k < 40; k++) cycle();
+    expect(a.memoryBytes()).toBe(after);
+    // and one made from the spares sounds as a fresh one
+    const again = a.another();
+    again.activate(SR, BLOCK, BPM);
+    const fresh = await pluginOf(SYNTH, 2);
+    const on = [{ time: 0, type: 'on' as const, key: 57, velocity: 0.8 }];
+    expect(again.process(on)).toEqual(fresh.process(on));
+    expect(again.process([])).toEqual(fresh.process([]));
+  });
+
   it('making a second does not reset the first', async () => {
     const a = await pluginOf(EFFECT);
     const cut = a.params[0].id;
