@@ -187,7 +187,7 @@ const groupOf = (it: FaustUiItem) => pathOf(it).split('/').slice(0, -1).join('/'
 /** A control as its Faust metadata is read: its type and its meta (the UI JSON's item). */
 export interface FaustControlMeta {
   type?: string;
-  meta?: Record<string, string>[];
+  meta?: Record<string, string | undefined>[];
 }
 const metaOf = (it: FaustControlMeta, key: string): string => it.meta?.find((m) => key in m)?.[key] ?? '';
 /** A control's named values: `[style:menu{'Sine':0;'Saw':1}]` or `[style:radio{…}]` — none for any other. (libfaust's
@@ -226,7 +226,7 @@ export function midiCcOf(it: FaustControlMeta): number | undefined {
  * MIDI sync, played by the host's transport: `[midi:start]` bit 2, `[midi:stop]` bit 3, `[midi:clock]` bit 4,
  * `[midi:songpos]` bit 6 (MIDI's Song Position Pointer — a proposal to Faust: docs of the FaustWave IDE, FAUST-UPSTREAM-PATCHES P1).
  */
-export function midiBits(it: { meta?: Record<string, string>[] }): number {
+export function midiBits(it: FaustControlMeta): number {
   let sync = 0;
   let bound = 0;
   for (const m of it.meta ?? []) {
