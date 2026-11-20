@@ -239,6 +239,8 @@ process = clk, play;`;
   it('[midi:start] 1 as the transport begins, [midi:stop] 0 as it ends; [midi:clock] toggles 24 times a quarter note, on its sample', async () => {
     const host = await pluginOf(SYNC);
     expect(host.params.map((p) => p.name)).toEqual(['clk', 'play']);
+    // the transport plays them, no hand: a host shows them to no one (CLAP_PARAM_IS_HIDDEN)
+    expect(host.params.map((p) => p.hidden)).toEqual([true, true]);
     // standing: nothing moves
     const still = run(host, 4);
     expect([...new Set(still.clk), ...new Set(still.play)]).toEqual([0, 0]);
@@ -481,6 +483,8 @@ describe('what a host asks of the plugin', () => {
     ]);
     // (CLAP_PARAM_IS_AUTOMATABLE, bit 5: a host records and plays their automation)
     expect(host.params.every((p) => p.automatable)).toBe(true);
+    // a hand's controls are shown
+    expect(host.params.some((p) => p.hidden)).toBe(false);
     const [bright, echo] = host.params.map((p) => p.id);
     expect(host.valueToText(bright, 2400)).toBe('2400 Hz');
     expect(host.valueToText(echo, 0.3)).toBe('0.30');

@@ -193,8 +193,11 @@ function menuOf(it: FaustUiItem): { label: string; value: number }[] {
 }
 const isToggle = (it: FaustUiItem) => it.type === 'button' || it.type === 'checkbox';
 const isOutput = (it: FaustUiItem) => BARGRAPHS.has(it.type);
-/** Faust's `[hidden:1]` (MetaDataUI): a control or a bargraph no one is shown. */
-const isHidden = (it: FaustUiItem) => metaOf(it, 'hidden').trim() === '1';
+/** Faust's `[hidden:1]` (MetaDataUI): a control or a bargraph no one is shown — CLAP_PARAM_IS_HIDDEN. */
+/** …and a control the host's transport plays (Faust's sync controls: `[midi:start]`, `[midi:stop]`, `[midi:clock]`,
+ *  `[midi:songpos]` — fwsync.lib's) — no hand turns it, so a host shows it to no one either. */
+const SYNC_BITS = 4 | 8 | 16 | 64;
+const isHidden = (it: FaustUiItem) => metaOf(it, 'hidden').trim() === '1' || (!isOutput(it) && (midiBits(it) & SYNC_BITS) !== 0);
 
 /**
  * What MIDI a control listens to, as faustwasm reads it (FaustBaseWebAudioDsp.parseUI): `[midi:ctrl N]` or
