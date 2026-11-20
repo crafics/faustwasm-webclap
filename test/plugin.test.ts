@@ -701,6 +701,16 @@ process = _ * (k60 + on62 + off62 + k64 * 3);`;
     expect(host.value(id('k64'))).toBe(0);
     host.process([{ time: 0, type: 'on', key: 64, velocity: 1, channel: 1 }]);
     expect(host.value(id('k64'))).toBe(1);
+    // clap.note-name: the keys by their controls' labels, in the params' order — 62 once (the first of its two controls
+    // there names it), 64 on its channel (2 → CLAP's 1)
+    expect(host.params.filter((p) => p.name !== 'k60').map((p) => p.name)).toEqual(['k64', 'off62', 'on62']);
+    expect(host.noteNames()).toEqual([
+      { name: 'k60', port: 0, key: 60, channel: -1 },
+      { name: 'k64', port: 0, key: 64, channel: 1 },
+      { name: 'off62', port: 0, key: 62, channel: -1 },
+    ]);
+    // an instrument plays every key: it names none
+    expect((await pluginOf(SYNTH, 2)).noteNames()).toBeNull();
   }, 30_000);
 
   it("a note's end finds its voice by channel and key — two voices on one key, one let go", async () => {

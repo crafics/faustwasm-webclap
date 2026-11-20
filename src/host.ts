@@ -573,6 +573,21 @@ export class ClapHost {
     const ext = this.extension('clap.tail');
     return ext ? this.fn(this.u32(ext))(this.plugin) >>> 0 : null;
   }
+  /** The names it gives keys (clap.note-name); null: it offers none. */
+  noteNames(): { name: string; port: number; key: number; channel: number }[] | null {
+    const ext = this.extension('clap.note-name');
+    if (!ext) return null;
+    const out: { name: string; port: number; key: number; channel: number }[] = [];
+    const n = this.fn(this.u32(ext))(this.plugin) >>> 0;
+    const at = this.take(262);
+    for (let i = 0; i < n; i++) {
+      if (!this.fn(this.u32(ext + 4))(this.plugin, i, at)) throw new Error(`clap.note-name get ${i} failed`);
+      const d = this.view();
+      out.push({ name: this.cstr(at), port: d.getInt16(at + 256, true), key: d.getInt16(at + 258, true), channel: d.getInt16(at + 260, true) });
+    }
+    this.give(at);
+    return out;
+  }
   /** Its voices (clap.voice-info get); null: it offers none (not an instrument). */
   voiceInfo(): { count: number; capacity: number; flags: number } | null {
     const ext = this.extension('clap.voice-info');

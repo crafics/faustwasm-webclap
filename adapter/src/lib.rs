@@ -1970,6 +1970,71 @@ unsafe extern "C" fn voice_info_get(_p: *const clap_plugin, info: *mut clap_voic
 }
 static VOICE_INFO: clap_plugin_voice_info = clap_plugin_voice_info { get: voice_info_get };
 
+// note-name (ext/note-name.h): a patch without voices names the keys its controls are bound to (`[midi:key N]`,
+// `[midi:keyon N]`, `[midi:keyoff N]`) by the control's label — a drum patch shows "kick" where a host showed C1. A key
+// bound twice (its keyon and its keyoff) is named once, by the first of them in the params' order.
+#[repr(C)]
+pub struct clap_note_name {
+    name: [c_char; 256],
+    port: i16,
+    key: i16,
+    channel: i16,
+}
+#[repr(C)]
+pub struct clap_plugin_note_name {
+    count: unsafe extern "C" fn(*const clap_plugin) -> u32,
+    get: unsafe extern "C" fn(*const clap_plugin, u32, *mut clap_note_name) -> bool,
+}
+/** The key and channel (flags' bits 8..15 key + 1, 16..23 channel 0 any / 1..16) a param is bound to by a key tag. */
+unsafe fn key_binding(i: usize) -> Option<(u32, u32)> {
+    let flags = cfg_u32(param(i) + 88);
+    let (n, ch, which) = ((flags >> 8) & 0xFF, (flags >> 16) & 0xFF, (flags >> 24) & 3);
+    if which != CTRL && n != 0 { Some((n - 1, ch)) } else { None }
+}
+/** The `k`-th named key: the param that names it; None past the last. */
+unsafe fn named_key(k: u32) -> Option<usize> {
+    let mut found = 0;
+    let mut i = 0;
+    while i < params() {
+        if let Some(b) = key_binding(i) {
+            let mut first = true;
+            let mut j = 0;
+            while j < i {
+                if key_binding(j) == Some(b) {
+                    first = false;
+                    break;
+                }
+                j += 1;
+            }
+            if first {
+                if found == k {
+                    return Some(i);
+                }
+                found += 1;
+            }
+        }
+        i += 1;
+    }
+    None
+}
+unsafe extern "C" fn note_name_count(_p: *const clap_plugin) -> u32 {
+    let mut n = 0;
+    while named_key(n).is_some() {
+        n += 1;
+    }
+    n
+}
+unsafe extern "C" fn note_name_get(_p: *const clap_plugin, index: u32, out: *mut clap_note_name) -> bool {
+    let Some(i) = named_key(index) else { return false };
+    let (key, ch) = key_binding(i).unwrap();
+    copy_text((*out).name.as_mut_ptr(), 256, cfg(param(i) + 40), 32);
+    (*out).port = 0;
+    (*out).key = key as i16;
+    (*out).channel = if ch == 0 { -1 } else { ch as i16 - 1 };
+    true
+}
+static NOTE_NAME: clap_plugin_note_name = clap_plugin_note_name { count: note_name_count, get: note_name_get };
+
 // ---- the page: clap.gui with the webview API, clap.webview/3 (only when the package carries one) -----------------------
 static WEBVIEW_API: &[u8] = b"webview\0";
 static PAGE: &[u8] = b"index.html";
@@ -2244,6 +2309,9 @@ unsafe extern "C" fn plugin_get_extension(_p: *const clap_plugin, id: *const c_c
     }
     if instrument() && streq(id, b"clap.voice-info\0") {
         return ptr::addr_of!(VOICE_INFO).cast();
+    }
+    if !instrument() && streq(id, b"clap.note-name\0") && named_key(0).is_some() {
+        return ptr::addr_of!(NOTE_NAME).cast();
     }
     if has_ui() && streq(id, b"clap.gui\0") {
         return ptr::addr_of!(GUI).cast();
