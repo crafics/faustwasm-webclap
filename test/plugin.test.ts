@@ -828,6 +828,30 @@ process = os.osc(freq) * gain * gate <: _, _;`;
     expect(worst).toBe(0);
   }, 30_000);
 
+  it("CLAP's wildcards and the choke (review 2026-11-20, R3): a note-off of key -1 releases every voice, a choke stops at once", async () => {
+    const peakOf = (h: ClapHost, events: ClapEvent[] = []) => Math.max(...h.process(events).flatMap((c) => [...c].map(Math.abs)));
+    const chord = (h: ClapHost) => h.process([60, 64, 67].map((key) => ({ time: 0, type: 'on' as const, key, velocity: 1, channel: k(key) })));
+    const k = (key: number) => (key === 64 ? 1 : 0);
+    // PLAIN: a triangle by en.ar(0.002, 0.3, gate) — it sounds out over 0.3 s after its gate falls
+    const off = await pluginOf(PLAIN, 4);
+    off.activate(SR, BLOCK);
+    chord(off);
+    for (let b = 0; b < 10; b++) off.process();
+    off.process([{ time: 0, type: 'off', key: -1, channel: -1 }]);
+    // released, not cut: still sounding a moment later, gone after the release (before: no voice matched -1, they hung)
+    expect(peakOf(off)).toBeGreaterThan(0.01);
+    for (let b = 0; b < Math.ceil((0.5 * SR) / BLOCK); b++) off.process();
+    expect(peakOf(off)).toBeLessThan(1e-4);
+
+    const choke = await pluginOf(PLAIN, 4);
+    choke.activate(SR, BLOCK);
+    chord(choke);
+    for (let b = 0; b < 10; b++) choke.process();
+    // a choke of one key on its channel stops that voice alone; of every key, all at once — no release
+    choke.process([{ time: 0, type: 'choke', key: -1, channel: -1 }]);
+    expect(peakOf(choke)).toBe(0);
+  }, 30_000);
+
   it('[midichannel:N] — the patch hears that channel alone, notes and controls', async () => {
     const source = `declare options "[nvoices:2][midichannel:2]";
 import("stdfaust.lib");

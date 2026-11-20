@@ -15,7 +15,8 @@
  */
 
 export type ClapEvent =
-  | { time: number; type: 'on' | 'off'; key: number; velocity?: number; channel?: number }
+  /** A note (CLAP_EVENT_NOTE_ON / OFF / CHOKE); key and channel -1: every one (events.h). */
+  | { time: number; type: 'on' | 'off' | 'choke'; key: number; velocity?: number; channel?: number }
   | { time: number; type: 'param'; id: number; value: number }
   | { time: number; type: 'midi'; data: [number, number, number] }
   /** Any CLAP event as its bytes (its header included, at most EVENT_SIZE) — what a host that tests the plugin sends. */
@@ -724,7 +725,7 @@ export class ClapHost {
       e.data.forEach((b, k) => d.setUint8(at + 18 + k, b));
     } else {
       d.setUint32(at, 40, true);
-      d.setUint16(at + 10, e.type === 'on' ? 0 : 1, true); // CLAP_EVENT_NOTE_ON / OFF
+      d.setUint16(at + 10, e.type === 'on' ? 0 : e.type === 'off' ? 1 : 2, true); // CLAP_EVENT_NOTE_ON / OFF / CHOKE
       d.setInt32(at + 16, -1, true);
       d.setInt16(at + 20, 0, true);
       d.setInt16(at + 22, e.channel ?? 0, true);

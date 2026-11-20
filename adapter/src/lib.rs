@@ -1028,6 +1028,43 @@ unsafe fn note_on(s: &mut Inst, key: i32, velocity: f64, chan: i32) {
         key_on(s, v, key, velocity);
     }
 }
+/** A note-off or a choke whose key or channel is CLAP's wildcard -1 (events.h: "-1 for every key/channel"), or any choke:
+ *  every matching note ends — a note-off releases (the voices sound out), a choke stops them at once (freed, silent from
+ *  its sample). Before, a -1 key matched no voice (the notes hung) and a -1 channel became 0; a choke was a release
+ *  (review 2026-11-20, R3). A patch without voices: its key controls let go. */
+unsafe fn end_notes(s: &mut Inst, key: i32, chan: i32, choke: bool, velocity: f64) {
+    if chan >= 0 && !hears_channel(chan) {
+        return;
+    }
+    if instrument() {
+        let mut v = 0;
+        while v < voices() {
+            let w = s.voices[v];
+            // (a held voice by its key; a released one no longer knows its key — only a choke of every key stops it)
+            let held = if w.cur == LEGATO { w.next_key } else { w.cur };
+            let sounding = w.cur >= 0 || w.cur == LEGATO || (choke && key < 0 && w.cur == RELEASE);
+            let ends = sounding && (key < 0 || held == key) && (chan < 0 || w.chan == chan);
+            if ends {
+                set_one(s.voices[v].dsp, 44, 0.0);
+                s.voices[v].cur = if choke { FREE } else { RELEASE };
+            }
+            v += 1;
+        }
+        return;
+    }
+    let (from, to) = if chan < 0 { (0, 16) } else { (chan, chan + 1) };
+    let mut c = from;
+    while c < to {
+        let (k0, k1) = if key < 0 { (0, 128) } else { (key, key + 1) };
+        let mut k = k0;
+        while k < k1 {
+            key_controls(s, c, k, false, velocity);
+            k += 1;
+        }
+        c += 1;
+    }
+}
+
 unsafe fn note_off(s: &mut Inst, key: i32, chan: i32) {
     // the oldest voice of the channel playing the key, or about to (a stolen one) — faustwasm's getPlayingVoice
     let (mut pick, mut oldest) = (usize::MAX, u32::MAX);
@@ -1202,11 +1239,21 @@ unsafe fn take_event(s: &mut Inst, h: *const clap_event_header) {
         return;
     }
     match (*h).type_ {
-        EV_NOTE_ON | EV_NOTE_OFF | EV_NOTE_CHOKE => {
+        EV_NOTE_ON => {
             let e = h as *const clap_event_note;
-            let (key, chan) = ((*e).key as i32, ((*e).channel as i32).max(0));
-            let velocity = if (*h).type_ == EV_NOTE_CHOKE { 0.0 } else { (*e).velocity };
-            note(s, key, chan, (*h).type_ == EV_NOTE_ON, velocity);
+            if (*e).key >= 0 {
+                note(s, (*e).key as i32, ((*e).channel as i32).max(0), true, (*e).velocity);
+            }
+        }
+        EV_NOTE_OFF | EV_NOTE_CHOKE => {
+            let e = h as *const clap_event_note;
+            let (key, chan, choke) = ((*e).key as i32, (*e).channel as i32, (*h).type_ == EV_NOTE_CHOKE);
+            if key >= 0 && chan >= 0 && !choke {
+                // (its velocity too: [midi:keyoff N] takes the note-off's)
+                note(s, key, chan, false, (*e).velocity);
+            } else {
+                end_notes(s, key, chan, choke, (*e).velocity);
+            }
         }
         EV_MIDI => {
             let d = (*(h as *const clap_event_midi)).data;
