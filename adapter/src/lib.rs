@@ -1070,11 +1070,15 @@ unsafe fn control_change(s: &mut Inst, chan: i32, ctrl: u32, value: f64) {
         i += 1;
     }
 }
-unsafe fn pitch_wheel(s: &mut Inst, wheel: f64) {
+/** The pitch wheel of MIDI channel `chan` (0..15) onto the controls bound to it — on every channel, or on theirs
+ *  (bits 16..23: 1..16, as a ctrl's). */
+unsafe fn pitch_wheel(s: &mut Inst, chan: i32, wheel: f64) {
     let mut i = 0;
     while i < params() {
         let at = param(i);
-        if cfg_u32(at + 88) & PITCHWHEEL != 0 {
+        let flags = cfg_u32(at + 88);
+        let ch = (flags >> 16) & 0xFF;
+        if flags & PITCHWHEEL != 0 && (ch == 0 || ch as i32 == chan + 1) {
             let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
             apply(s, i, lo + wheel / 16383.0 * (hi - lo));
         }
@@ -1176,7 +1180,7 @@ unsafe fn take_event(s: &mut Inst, h: *const clap_event_header) {
             match d[0] & 0xF0 {
                 0x90 | 0x80 => note(s, d[1] as i32, chan, d[0] & 0xF0 == 0x90 && d[2] > 0, d[2] as f64 / 127.0),
                 0xB0 => control_change(s, chan, d[1] as u32, d[2] as f64),
-                0xE0 => pitch_wheel(s, d[2] as f64 * 128.0 + d[1] as f64),
+                0xE0 => pitch_wheel(s, chan, d[2] as f64 * 128.0 + d[1] as f64),
                 _ => {}
             }
         }

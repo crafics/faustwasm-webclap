@@ -194,8 +194,9 @@ const isToggle = (it: FaustUiItem) => it.type === 'button' || it.type === 'check
 
 /**
  * What MIDI a control listens to, as faustwasm reads it (FaustBaseWebAudioDsp.parseUI): `[midi:ctrl N]` or
- * `[midi:ctrl N M]` (M a channel 1..16, none: any) — bits 8..15 N + 1, bits 16..23 M; exactly `[midi:pitchwheel]` — bit 1
- * (faustwasm takes no channel for it: "pitchwheel 2" is no pitch wheel there, so none here); `[midi:key N]`,
+ * `[midi:ctrl N M]` (M a channel 1..16, none: any) — bits 8..15 N + 1, bits 16..23 M; `[midi:pitchwheel]` or
+ * `[midi:pitchbend]`, with a channel M or not — bit 1, M in bits 16..23 (as the C++ MidiUI reads them; faustwasm dropped
+ * "pitchwheel M" and did not know "pitchbend" — proposed to it, the FaustWave IDE's docs/FAUST-UPSTREAM-PATCHES.md F9); `[midi:key N]`,
  * `[midi:keyon N]`, `[midi:keyoff N]` (each with a channel M or not) — N and M as a ctrl's, bits 24..25 1, 2, 3 (a patch
  * without voices only: faustwasm's poly dsp gives notes to its voices). The first such meta counts. Beside it Faust's
  * MIDI sync, played by the host's transport: `[midi:start]` bit 2, `[midi:stop]` bit 3, `[midi:clock]` bit 4,
@@ -212,7 +213,7 @@ export function midiBits(it: { meta?: Record<string, string>[] }): number {
     else if (midi === 'clock') sync |= 16;
     else if (midi === 'songpos') sync |= 64;
     else if (bound) continue;
-    else if (midi === 'pitchwheel') bound = 2;
+    else if (/^(pitchwheel|pitchbend)(\s+\d+)?(\s|$)/.test(midi)) bound = 2 | (Number(/^\S+\s+(\d+)/.exec(midi)?.[1] ?? 0) << 16);
     else {
       const ctrl = /^ctrl\s(\d+)(?:\s(\d+))?/.exec(midi);
       const key = /^(key|keyon|keyoff)\s+(\d+)(?:\s+(\d+))?$/.exec(midi);

@@ -583,7 +583,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect(host.value(bright)).toBe(9000);
   }, 30_000);
 
-  it('MIDI onto the controls as faustwasm maps them: [midi:ctrl N], [midi:ctrl N M] on its channel, [midi:pitchwheel]; CC 123 lets the voices go', async () => {
+  it('MIDI onto the controls as MidiUI maps them: [midi:ctrl N], [midi:ctrl N M] on its channel, [midi:pitchwheel], on one channel too, and [midi:pitchbend]; CC 123 lets the voices go', async () => {
     const source = `declare options "[nvoices:2]";
 import("stdfaust.lib");
 freq = hslider("freq", 440, 20, 2000, 0.01);
@@ -592,7 +592,9 @@ gate = button("gate");
 cut = hslider("cut[midi:ctrl 74]", 0.5, 0, 1, 0.001);
 ch2 = hslider("ch2[midi:ctrl 7 2]", 0, 0, 10, 0.1);
 bend = hslider("bend[midi:pitchwheel]", 0, -2, 2, 0.001);
-process = os.osc(freq * (1 + bend * 0.01)) * gain * gate * (cut + ch2) <: _, _;`;
+bend2 = hslider("bend2[midi:pitchwheel 2]", 0, -2, 2, 0.001);
+alias = hslider("alias[midi:pitchbend]", 0, -2, 2, 0.001);
+process = os.osc(freq * (1 + (bend + bend2 + alias) * 0.01)) * gain * gate * (cut + ch2) <: _, _;`;
     const host = await pluginOf(source, 2);
     const id = (name: string) => host.params.find((p) => p.name === name)!.id;
     const midi = (...data: [number, number, number]): ClapEvent => ({ time: 0, type: 'midi', data });
@@ -608,6 +610,11 @@ process = os.osc(freq * (1 + bend * 0.01)) * gain * gate * (cut + ch2) <: _, _;`
     // the wheel: 0..16383 laid onto -2..2 — its middle (8192) a hair above 0, as faustwasm's remap has it
     host.process([midi(0xe0, 0, 0x40)]);
     expect(host.value(id('bend'))).toBeCloseTo(-2 + (8192 / 16383) * 4, 12);
+    // [midi:pitchbend]: the same wheel; [midi:pitchwheel 2]: channel 2 only (as the C++ MidiUI reads them)
+    expect(host.value(id('alias'))).toBeCloseTo(-2 + (8192 / 16383) * 4, 12);
+    expect(host.value(id('bend2'))).toBe(0);
+    host.process([midi(0xe1, 0x7f, 0x7f)]);
+    expect(host.value(id('bend2'))).toBe(2);
     // a note sounding; CC 123 on its channel lets it go — the gate falls, the patch (no envelope) is silent
     const loud = (out: Float32Array[]) => out[0].some((x) => Math.abs(x) > 1e-4);
     expect(loud(host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }]))).toBe(true);
