@@ -447,7 +447,10 @@ function approx(p: ClapParam, a: number, b: number): boolean {
   return Math.abs((a - p.min) / (p.max - p.min) - (b - p.min) / (p.max - p.min)) <= 1e-4;
 }
 function values(h: ClapHost): Map<number, number> {
-  // (a read-only param's value is the plugin's to change — a bargraph after a block — so values compare without them)
+  // (a read-only param's value is the plugin's to change — a bargraph after a block — so values compare without them.
+  // The validator 0.4.1 compares them in param-set-wrong-namespace (param_get_values: every param), though its own
+  // ParamFuzzer leaves them out — a plugin whose output follows the noise it is fed fails there; proven 20.11.: the
+  // same patch with a bargraph that stays 0 passes. Here CLAP's rule; the report to free-audio is prepared.)
   return new Map(settable(h.params).map((p) => [p.id, h.value(p.id)]));
 }
 /** param_generate_diff: params whose texts (or, without texts, values) differ — the first five, and how many more. */
