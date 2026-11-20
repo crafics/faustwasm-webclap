@@ -404,8 +404,11 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     const saved = host.saveState()!;
     host.flush([{ time: 0, type: 'param', id: bright, value: 300 }]);
     expect(host.value(bright)).toBe(300);
+    expect(host.rescansAsked).toBe(0);
     expect(host.loadState(saved)).toBe(true);
     expect([host.value(bright), host.value(echo)]).toEqual([5000, 0.6]);
+    // the host is told its values changed (clap.params rescan) — clap-validator's state-reproducibility asks it
+    expect(host.rescansAsked).toBe(1);
     expect(host.loadState(new Uint8Array([1, 2, 3]))).toBe(false);
     // a control added before them: theirs come back, the new one keeps its own
     // (a control the sound uses — one it did not use, Faust would drop — and named before them: the places move)

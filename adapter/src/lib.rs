@@ -1640,6 +1640,8 @@ unsafe extern "C" fn state_load(_p: *const clap_plugin, stream: *const clap_istr
         }
         k += 1;
     }
+    // (the values changed without the host's doing: it reads them again — its lanes and its knobs show the state's)
+    rescan_values();
     true
 }
 static STATE: clap_plugin_state = clap_plugin_state { save: state_save, load: state_load };
@@ -1921,6 +1923,16 @@ unsafe fn request_flush() {
     let params = ((*HOST).get_extension)(HOST, b"clap.params\0".as_ptr().cast()) as *const clap_host_params;
     if !params.is_null() {
         ((*params).request_flush)(HOST);
+    }
+}
+/** Tell the host every value may have changed (clap.params rescan, CLAP_PARAM_RESCAN_VALUES): after a state was loaded. */
+unsafe fn rescan_values() {
+    if HOST.is_null() {
+        return;
+    }
+    let params = ((*HOST).get_extension)(HOST, b"clap.params\0".as_ptr().cast()) as *const clap_host_params;
+    if !params.is_null() {
+        ((*params).rescan)(HOST, 1 << 0);
     }
 }
 static WEBVIEW: clap_plugin_webview = clap_plugin_webview { get_uri: webview_uri, get_resource: webview_resource, receive: webview_receive };

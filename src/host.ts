@@ -45,20 +45,21 @@ const EVENT_SIZE = 48;
 const EVENTS = 256;
 
 /** The wrappers: size(list), get(list, i), write(stream, ptr, n), read(stream, ptr, n), push(list, event), the host's
- *  get_extension(host, id) and its clap.webview send(host, ptr, n) — each calls its import. */
+ *  get_extension(host, id), its clap.webview send(host, ptr, n), its clap.params request_flush(host) and rescan(host,
+ *  flags) — each calls its import. */
 function trampolineBytes(): Uint8Array<ArrayBuffer> {
   const str = (s: string) => [s.length, ...[...s].map((c) => c.charCodeAt(0))];
   const section = (id: number, body: number[]) => [id, body.length, ...body];
-  const names = ['size', 'get', 'write', 'read', 'push', 'ext', 'send', 'flush'];
-  const types = [0, 1, 2, 2, 1, 1, 3, 4];
-  const params = [1, 2, 3, 3, 2, 2, 3, 1];
+  const names = ['size', 'get', 'write', 'read', 'push', 'ext', 'send', 'flush', 'rescan'];
+  const types = [0, 1, 2, 2, 1, 1, 3, 4, 5];
+  const params = [1, 2, 3, 3, 2, 2, 3, 1, 2];
   const bodies = names.map((_, i) => {
     const b = [0, ...Array.from({ length: params[i] }, (_, k) => [0x20, k]).flat(), 0x10, i, 0x0b];
     return [b.length, ...b];
   });
   return new Uint8Array([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-    ...section(1, [5, 0x60, 1, 0x7f, 1, 0x7f, 0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 3, 0x7f, 0x7f, 0x7e, 1, 0x7e, 0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 1, 0x7f, 0]),
+    ...section(1, [6, 0x60, 1, 0x7f, 1, 0x7f, 0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 3, 0x7f, 0x7f, 0x7e, 1, 0x7e, 0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 1, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 0]),
     ...section(2, [names.length, ...names.flatMap((n, i) => [...str('h'), ...str(n), 0x00, types[i]])]),
     ...section(3, [names.length, ...types]),
     ...section(7, [names.length, ...names.flatMap((n, i) => [...str(n), 0x00, names.length + i])]),
@@ -110,6 +111,8 @@ export class ClapHost {
   readonly toPage: Uint8Array[] = [];
   /** How often the plugin asked for a flush (clap.params request_flush). */
   flushesAsked = 0;
+  /** How often the plugin said its values changed (clap.params rescan, CLAP_PARAM_RESCAN_VALUES) — after a state loaded. */
+  rescansAsked = 0;
   private x: any;
   private host = 0;
   private hostWebview = 0;
@@ -164,6 +167,9 @@ export class ClapHost {
         flush: () => {
           this.flushesAsked++;
         },
+        rescan: (_h: number, flags: number) => {
+          if (flags & 1) this.rescansAsked++;
+        },
         send: (_h: number, p: number, n: number) => {
           this.toPage.push(new Uint8Array(this.x.memory.buffer.slice(p, p + n)));
           return 1;
@@ -171,8 +177,8 @@ export class ClapHost {
       },
     }).exports;
     this.base = table.length;
-    table.grow(8);
-    ['size', 'get', 'write', 'read', 'push', 'ext', 'send', 'flush'].forEach((k, i) => table.set(this.base + i, t[k]));
+    table.grow(9);
+    ['size', 'get', 'write', 'read', 'push', 'ext', 'send', 'flush', 'rescan'].forEach((k, i) => table.set(this.base + i, t[k]));
     // the host: its get_extension (offset 32 of clap_host) — clap.webview/3, whose send keeps what the page is told
     this.host = x.malloc(48);
     new Uint8Array(x.memory.buffer, this.host, 48).fill(0);
@@ -183,6 +189,7 @@ export class ClapHost {
     // clap_host_params: rescan, clear (never called here), request_flush
     this.hostParams = x.malloc(12);
     new Uint8Array(x.memory.buffer, this.hostParams, 12).fill(0);
+    this.view().setUint32(this.hostParams, this.base + 8, true);
     this.view().setUint32(this.hostParams + 8, this.base + 7, true);
 
     const entry = x.clap_entry.value;
