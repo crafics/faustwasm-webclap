@@ -375,6 +375,7 @@ const EV_NOTE_CHOKE: u16 = 2;
 const EV_PARAM_VALUE: u16 = 5;
 const EV_PARAM_GESTURE_BEGIN: u16 = 7;
 const EV_PARAM_GESTURE_END: u16 = 8;
+const EV_TRANSPORT: u16 = 9;
 const EV_MIDI: u16 = 10;
 
 #[repr(C)]
@@ -1092,6 +1093,27 @@ unsafe fn note(s: &mut Inst, key: i32, chan: i32, on: bool, velocity: f64) {
     }
 }
 
+/** The host's transport — the block's (clap_process.transport, at its start) or an event of the block's (CLAP_EVENT_TRANSPORT,
+ *  on its sample: the block is played up to it first) — the same struct: its tempo, its beat, its play. */
+unsafe fn take_transport(s: &mut Inst, t: *const clap_event_transport) {
+    let t = &*t;
+    if t.flags & TRANSPORT_HAS_TEMPO != 0 {
+        // the wait for the next tick is in samples at the old tempo: what is left of the tick, at the new one —
+        // else every tick of a tempo ramp comes late and the clock stays behind the host's beat after it
+        if t.tempo >= 1.0 && s.transport_bpm >= 1.0 && t.tempo != s.transport_bpm {
+            s.clock_wait *= s.transport_bpm / t.tempo;
+        }
+        s.transport_bpm = t.tempo;
+    }
+    // (CLAP_BEATTIME_FACTOR: a beat is 2^31)
+    s.transport_beat = t.song_pos_beats as f64 / 2147483648.0;
+    let playing = t.flags & TRANSPORT_IS_PLAYING != 0;
+    if playing != s.playing {
+        transport_changed(s, playing);
+    }
+    s.playing = playing;
+}
+
 unsafe fn take_event(s: &mut Inst, h: *const clap_event_header) {
     if h.is_null() || (*h).space_id != 0 {
         return;
@@ -1116,6 +1138,8 @@ unsafe fn take_event(s: &mut Inst, h: *const clap_event_header) {
                 _ => {}
             }
         }
+        // (a transport event: a host that changes play or tempo on its sample, inside the block — CLAP's events.h)
+        EV_TRANSPORT => take_transport(s, h as *const clap_event_transport),
         EV_PARAM_VALUE => {
             let e = h as *const clap_event_param_value;
             let i = index_of((*e).param_id);
@@ -1297,22 +1321,7 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
     s.voices_at = 0;
     s.effect_changes_n = 0;
     if !pr.transport.is_null() {
-        let t = &*pr.transport;
-        if t.flags & TRANSPORT_HAS_TEMPO != 0 {
-            // the wait for the next tick is in samples at the old tempo: what is left of the tick, at the new one —
-            // else every tick of a tempo ramp comes late and the clock stays behind the host's beat after it
-            if t.tempo >= 1.0 && s.transport_bpm >= 1.0 && t.tempo != s.transport_bpm {
-                s.clock_wait *= s.transport_bpm / t.tempo;
-            }
-            s.transport_bpm = t.tempo;
-        }
-        // (CLAP_BEATTIME_FACTOR: a beat is 2^31)
-        s.transport_beat = t.song_pos_beats as f64 / 2147483648.0;
-        let playing = t.flags & TRANSPORT_IS_PLAYING != 0;
-        if playing != s.playing {
-            transport_changed(s, playing);
-        }
-        s.playing = playing;
+        take_transport(s, pr.transport);
     }
     // the host's input as doubles (an effect's); none: silence
     let fin = faust_in();

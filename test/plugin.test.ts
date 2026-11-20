@@ -255,6 +255,40 @@ process = clk, play;`;
     expect(edges(after.clk)).toEqual([]);
   }, 30_000);
 
+  it('a transport event inside the block (CLAP_EVENT_TRANSPORT): play and tempo on its sample, as a host sends them', async () => {
+    /** clap_event_transport at `time`: playing or not, at `bpm`. */
+    const transport = (time: number, playing: boolean, bpm: number): ClapEvent => {
+      const bytes = new Uint8Array(104);
+      const d = new DataView(bytes.buffer);
+      d.setUint32(0, 104, true);
+      d.setUint32(4, time, true);
+      d.setUint16(10, 9, true); // CLAP_EVENT_TRANSPORT
+      d.setUint32(16, 1 | (playing ? 1 << 4 : 0), true); // has tempo, playing
+      d.setFloat64(40, bpm, true);
+      return { time, type: 'raw', bytes };
+    };
+    const host = await pluginOf(SYNC);
+    // the block's transport stands; the host starts it at sample 100 of the block
+    const first = host.process([transport(100, true, BPM)]);
+    expect(first[1].indexOf(1)).toBe(100);
+    expect(first[0].indexOf(1)).toBe(100);
+    // (from the next block on the block's transport says what the host now is: playing — as a host's does)
+    host.setTransport(true, BPM, 0);
+    // the tempo halved on sample 100 of the next block (228 from the start): the wait for the next tick, left at the old
+    // tempo, is twice as long from that sample on — the tick at 228 + (100 + fast - 228) · 2, not where the next
+    // block's transport would put it (256 + (100 + fast - 256) · 2, 28 samples sooner)
+    const all = [...first[0]];
+    const fast = (SR * 60) / (BPM * 24);
+    for (let b = 0; b < 20; b++) {
+      all.push(...host.process(b === 0 ? [transport(100, true, BPM / 2)] : [])[0]);
+      if (b === 0) host.setTransport(true, BPM / 2, 0);
+    }
+    const ticks = edges(all);
+    const expected = 228 + (100 + fast - 228) * 2;
+    expect(ticks[0]).toBe(100);
+    expect(Math.abs(ticks.find((t) => t > 228)! - expected)).toBeLessThanOrEqual(1);
+  }, 30_000);
+
   it("an instrument's effect: a control changed inside the block on its sample, as a voice's — the clock's ticks too", async () => {
     const source = `declare options "[nvoices:2]";
 freq = hslider("freq", 440, 20, 8000, 0.01);
