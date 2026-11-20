@@ -560,8 +560,8 @@ const TESTS: Record<string, Test> = {
     s.run(notes.stopAll(0));
     for (let k = 1; k < 38; k++) s.run();
     s.deactivate();
-    // (this plugin never sets an output's constant flag; the check that a flagged channel is quiet ran on every block)
-    return { status: 'passed', details: 'The plugin never set the constant flag on any output' };
+    // (the check that a channel flagged constant is so ran on every block — Scope.run)
+    return { status: 'passed', details: 'Every output channel flagged constant was constant' };
   },
   'process-sleep-process-status': (make, r) => {
     const h = make();

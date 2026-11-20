@@ -656,6 +656,10 @@ struct Inst {
      *  at that tick. */
     next_tick: f64,
     told: [u8; TOLD_HEAD + MAX_PARAMS * 12],
+    /** Whether it may tell the host to stop calling it (CLAP_PROCESS_SLEEP), set at init (see `may_sleep`), and the
+     *  samples it has been quiet for: no input, no voice sounding. */
+    sleeps: bool,
+    quiet_for: f64,
 }
 /** The instance a host's plugin pointer is. */
 unsafe fn inst<'a>(p: *const clap_plugin) -> &'a mut Inst {
@@ -850,6 +854,7 @@ unsafe fn make_soundfiles() -> bool {
 }
 
 unsafe fn start(s: &mut Inst, sample_rate: i32, fresh: bool) {
+    s.quiet_for = 0.0;
     let mut v = 0;
     while v < voices() {
         voice_init(s.voices[v].dsp, sample_rate);
@@ -894,6 +899,7 @@ unsafe extern "C" fn plugin_init(p: *const clap_plugin) -> bool {
     }
     s.has_clock = sync_controls(s, SYNC_CLOCK, None);
     s.has_songpos = sync_controls(s, SYNC_SONGPOS, None);
+    s.sleeps = may_sleep(s);
     start(s, 48000, true);
     true
 }
@@ -1407,6 +1413,7 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
     }
     // the host's input as doubles (an effect's); none: silence
     let fin = faust_in();
+    let mut silent_in = true;
     let mut c = 0;
     while c < fin {
         let to = s.in_[c] as *mut f64;
@@ -1414,7 +1421,9 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
         let from = if have { *(*pr.audio_inputs).data32.add(c) } else { ptr::null_mut() };
         let mut i = 0;
         while i < frames {
-            *to.add(i) = if from.is_null() { 0.0 } else { *from.add(i) as f64 };
+            let x = if from.is_null() { 0.0 } else { *from.add(i) as f64 };
+            silent_in &= x == 0.0;
+            *to.add(i) = x;
             i += 1;
         }
         c += 1;
@@ -1484,23 +1493,55 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
     }
     s.effect_changes_n = 0;
     if pr.audio_outputs_count > 0 {
-        let b = &*pr.audio_outputs;
+        let b = &mut *pr.audio_outputs;
         let oc = out_channels();
+        // (a channel the same value all through the block — silence, mostly — is said constant: constant_mask,
+        // audio-buffer.h — a host may skip reading it)
+        let mut constant = 0u64;
         let mut c = 0;
         while c < b.channel_count as usize {
             let from = s.out[c.min(oc - 1)] as *const f64;
             let to = *b.data32.add(c);
+            let mut same = true;
             let mut i = 0;
             while i < frames {
                 *to.add(i) = to_host(*from.add(i));
+                same &= *to.add(i) == *to;
                 i += 1;
+            }
+            if same && c < 64 {
+                constant |= 1 << c;
             }
             c += 1;
         }
+        b.constant_mask = constant;
     }
     tell_outputs(s, pr.out_events, frames);
     s.samples += frames as f64;
-    1 // CLAP_PROCESS_CONTINUE
+    // quiet: no input and (an instrument) no voice sounding; quiet for longer than the tail, it may sleep
+    let mut quiet = silent_in;
+    if instrument() {
+        let mut v = 0;
+        while v < voices() {
+            quiet &= s.voices[v].cur == FREE;
+            v += 1;
+        }
+    }
+    s.quiet_for = if quiet { s.quiet_for + frames as f64 } else { 0.0 };
+    if s.sleeps && s.quiet_for > cfg_f64(288) * s.sample_rate {
+        4 // CLAP_PROCESS_SLEEP: until the next event or a change of its input
+    } else {
+        1 // CLAP_PROCESS_CONTINUE
+    }
+}
+
+/** Whether the plugin may ever sleep (process.h CLAP_PROCESS_SLEEP — the host calls it again on the next event or a
+ *  change of its input): its tail measured and finite, so it knows when it has rung out (an endless one — a drone, a
+ *  generator — never sleeps); and nothing sounds without an event or input: no control played by the transport (the
+ *  sync tags: it plays while the transport runs, no event needed) and none held by a key (`[midi:key N]` holds its value
+ *  while the key is down, between two events). */
+unsafe fn may_sleep(s: &mut Inst) -> bool {
+    cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && named_key(0).is_none()
 }
 
 /** The bargraphs as they stand after the block, each that changed told the host as a read-only param's value
@@ -2550,6 +2591,8 @@ unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, host: *const
         pos_known: false,
         next_tick: 0.0,
         told: [0; TOLD_HEAD + MAX_PARAMS * 12],
+        sleeps: false,
+        quiet_for: 0.0,
     });
     ptr::addr_of!((*at).plugin)
 }

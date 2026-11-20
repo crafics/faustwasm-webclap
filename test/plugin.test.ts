@@ -575,6 +575,55 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect((await pluginOf(EFFECT)).voiceInfo()).toBeNull();
   }, 30_000);
 
+  it('CLAP_PROCESS_SLEEP once quiet for longer than the tail — not a drone, not a patch the transport or a held key plays; a silent channel flagged constant', async () => {
+    const built = async (source: string, voices?: number) => {
+      const bytes = await bytesOf(source, voices);
+      const host = await ClapHost.load(withTail(bytes, (await measureTail(bytes)).seconds));
+      host.activate(SR, BLOCK);
+      return host;
+    };
+    const blocks = (seconds: number) => Math.ceil((seconds * SR) / BLOCK);
+    const noise = () => [0, 1].map(() => Float32Array.from({ length: BLOCK }, () => Math.random() - 0.5));
+    const silence = () => [0, 1].map(() => new Float32Array(BLOCK));
+    // an effect: awake while fed; quiet, it sleeps after its tail — and the next input wakes it
+    const fx = await built(EFFECT);
+    const fxTail = fx.tail()!;
+    fx.process([], noise());
+    expect(fx.lastStatus).toBe(1);
+    const statuses: number[] = [];
+    for (let k = 0; k < Math.ceil(fxTail / BLOCK) + 3; k++) {
+      fx.process([], silence());
+      statuses.push(fx.lastStatus);
+    }
+    expect(statuses.at(-1)).toBe(4);
+    // (not before its tail has passed)
+    expect(statuses.indexOf(4) * BLOCK).toBeGreaterThanOrEqual(fxTail - BLOCK);
+    fx.process([], noise());
+    expect(fx.lastStatus).toBe(1);
+    // constant_mask: a channel exactly the same all through the block (a fresh plugin fed silence), never a sounding one
+    // (nor the faint ring after a tail: below the tail's threshold, yet not constant)
+    const fresh = await built(EFFECT);
+    expect(fresh.processChecked(BLOCK, [], silence(), 0).constantMask).toBe(3n);
+    expect(fresh.processChecked(BLOCK, [], noise(), 0).constantMask).toBe(0n);
+    // an instrument: awake while a voice sounds, however long it is held; after its release and its effect's tail, asleep
+    const synth = await built(SYNTH, 2);
+    synth.process([{ time: 0, type: 'on', key: 60, velocity: 1 }]);
+    for (let k = 0; k < blocks(2); k++) synth.process();
+    expect(synth.lastStatus).toBe(1);
+    synth.process([{ time: 0, type: 'off', key: 60 }]);
+    for (let k = 0; k < blocks(0.5) + Math.ceil(synth.tail()! / BLOCK) + 2; k++) synth.process();
+    expect(synth.lastStatus).toBe(4);
+    // never asleep: a drone (an endless tail), a patch the transport plays, one a held key plays
+    // (the two others pass their input — a finite tail — and add a tone the transport or the key turns on)
+    const tone = (control: string) => `import("stdfaust.lib");\nprocess = _ + os.osc(440) * ${control};`;
+    for (const source of ['process = +~_;', tone('checkbox("run[midi:start]")'), tone('hslider("k[midi:key 60]", 0, 0, 1, 0.01)')]) {
+      const host = await built(source);
+      if (source !== 'process = +~_;') expect(host.tail()).toBeLessThan(BLOCK);
+      for (let k = 0; k < blocks(1); k++) host.process([], [new Float32Array(BLOCK)]);
+      expect(host.lastStatus).toBe(1);
+    }
+  }, 60_000);
+
   it("clap.remote-controls/2: a page of 8 per Faust group, named by it; the controls outside any group the plugin's page; no bargraph, no hidden control", async () => {
     const host = await pluginOf(`import("stdfaust.lib");
 level = hslider("level", 0.5, 0, 1, 0.01);
