@@ -11,6 +11,7 @@
  *
  * It plays the module; a WebCLAP has nothing native to check (scan-rtld-now, threads: one thread here).
  */
+import { CLAP_CORE_SPACE, CLAP_EVENT, CLAP_EVENT_IS_LIVE, writeExpression, writeHeader, writeMidi, writeNote, writeParam, writeTransport, type NoteAddress } from './clapEvents.js';
 import { ClapHost, type ClapEvent, type ClapParam, type ClapTransport } from './host.js';
 
 export type ConformanceStatus = 'passed' | 'failed' | 'skipped' | 'warning';
@@ -72,59 +73,25 @@ class Rng {
 }
 
 // ---- CLAP events as bytes (clap/events.h, wasm32) -------------------------------------------------------------------------
-const EV = { noteOn: 0, noteOff: 1, choke: 2, end: 3, expression: 4, paramValue: 5, paramMod: 6, transport: 9, midi: 10 };
-const IS_LIVE = 1;
-const CORE_SPACE = 0;
-function header(b: DataView, size: number, time: number, type: number, flags = 0, space = CORE_SPACE): void {
-  b.setUint32(0, size, true);
-  b.setUint32(4, time, true);
-  b.setUint16(8, space, true);
-  b.setUint16(10, type, true);
-  b.setUint32(12, flags, true);
-}
-function noteEvent(time: number, type: number, n: { noteId: number; port: number; channel: number; key: number }, velocity: number, flags = 0): ClapEvent {
-  const bytes = new Uint8Array(40);
-  const b = new DataView(bytes.buffer);
-  header(b, 40, time, type, flags);
-  b.setInt32(16, n.noteId, true);
-  b.setInt16(20, n.port, true);
-  b.setInt16(22, n.channel, true);
-  b.setInt16(24, n.key, true);
-  b.setFloat64(32, velocity, true);
+const EV = CLAP_EVENT;
+const IS_LIVE = CLAP_EVENT_IS_LIVE;
+/** An event of `size` bytes, written by the package's one encoder (clapEvents.ts) — as the host writes it. */
+function raw(time: number, size: number, write: (d: DataView) => void): ClapEvent {
+  const bytes = new Uint8Array(size);
+  write(new DataView(bytes.buffer));
   return { time, type: 'raw', bytes };
 }
-function expressionEvent(time: number, n: { noteId: number; port: number; channel: number; key: number }, id: number, value: number, flags = 0): ClapEvent {
-  const bytes = new Uint8Array(40);
-  const b = new DataView(bytes.buffer);
-  header(b, 40, time, EV.expression, flags);
-  b.setInt32(16, id, true);
-  b.setInt32(20, n.noteId, true);
-  b.setInt16(24, n.port, true);
-  b.setInt16(26, n.channel, true);
-  b.setInt16(28, n.key, true);
-  b.setFloat64(32, value, true);
-  return { time, type: 'raw', bytes };
+function noteEvent(time: number, type: number, n: NoteAddress, velocity: number, flags = 0): ClapEvent {
+  return raw(time, 40, (d) => writeNote(d, 0, time, type, n, velocity, flags));
+}
+function expressionEvent(time: number, n: NoteAddress, id: number, value: number, flags = 0): ClapEvent {
+  return raw(time, 40, (d) => writeExpression(d, 0, time, n, id, value, flags));
 }
 function paramEvent(time: number, id: number, value: number, o: { flags?: number; space?: number; noteId?: number; port?: number; channel?: number; key?: number } = {}): ClapEvent {
-  const bytes = new Uint8Array(48);
-  const b = new DataView(bytes.buffer);
-  header(b, 48, time, EV.paramValue, o.flags ?? 0, o.space ?? CORE_SPACE);
-  b.setUint32(16, id, true);
-  b.setUint32(20, 0, true); // cookie: this plugin gives none (clap_param_info.cookie null)
-  b.setInt32(24, o.noteId ?? -1, true);
-  b.setInt16(28, o.port ?? -1, true);
-  b.setInt16(30, o.channel ?? -1, true);
-  b.setInt16(32, o.key ?? -1, true);
-  b.setFloat64(40, value, true);
-  return { time, type: 'raw', bytes };
+  return raw(time, 48, (d) => writeParam(d, 0, time, id, value, o));
 }
 function midiEvent(time: number, port: number, data: [number, number, number], flags = 0): ClapEvent {
-  const bytes = new Uint8Array(24);
-  const b = new DataView(bytes.buffer);
-  header(b, 24, time, EV.midi, flags);
-  b.setUint16(16, port, true);
-  bytes.set(data, 18);
-  return { time, type: 'raw', bytes };
+  return raw(time, 24, (d) => writeMidi(d, 0, time, port, data, flags));
 }
 
 // ---- the note generator (clap-validator src/tests/rng.rs NoteGenerator) --------------------------------------------------
@@ -319,14 +286,8 @@ function transportEvent(time: number, t: Transport): ClapEvent {
   const c = clapTransport(t);
   const bytes = new Uint8Array(104);
   const b = new DataView(bytes.buffer);
-  header(b, 104, time, EV.transport);
-  b.setUint32(16, c.flags, true);
-  b.setBigInt64(24, c.songPosBeats, true);
-  b.setBigInt64(32, c.songPosSeconds, true);
-  b.setFloat64(40, c.tempo, true);
-  b.setFloat64(48, c.tempoInc, true);
-  b.setUint16(100, c.tsigNum, true);
-  b.setUint16(102, c.tsigDenom, true);
+  writeHeader(b, 0, 104, time, EV.transport);
+  writeTransport(b, 0, c);
   return { time, type: 'raw', bytes };
 }
 
@@ -419,7 +380,7 @@ class Scope {
     for (const e of this.host.pushed()) {
       if (e.time < last) fail(`The plugin output an event for sample ${e.time} after it had previously output an event for sample ${last}.`);
       if (e.time >= n) fail(`The plugin output an event for sample ${e.time} but the audio buffer only contains ${n} samples.`);
-      if (e.space === CORE_SPACE && e.type === EV.transport) fail('The plugin emitted a transport event during processing, which is not allowed.');
+      if (e.space === CLAP_CORE_SPACE && e.type === EV.transport) fail('The plugin emitted a transport event during processing, which is not allowed.');
       last = e.time;
     }
     return r.status;

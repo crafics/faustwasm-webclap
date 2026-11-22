@@ -606,7 +606,10 @@ const MAX_PENDING: usize = 64;
 /** An instrument's "effect" module runs once over the block, after the voices: what changes its controls while the
  *  voices play (an event, the transport's sync) waits here with its sample, and the effect is cut there — each change
  *  on its sample, as a voice's. Unchanged, the effect plays as in one piece (Faust computes on, sample by sample). */
-const EFFECT_QUEUE: usize = 256;
+/// As many as a block may bring (the host of this package takes at most 1024 events a block, host.ts EVENTS): at 256,
+/// the 257th change of one block went to the effect at once — on the wrong sample, and nothing said it. A host that
+/// sends more than this in one block still gets that: the change at once rather than lost.
+const EFFECT_QUEUE: usize = 1024;
 /** The voices are being played (the effect's changes wait), and the sample they have reached. */
 
 /** One plugin instance — everything that is its own (a DAW makes several of one module: the wclap-bridge keeps one

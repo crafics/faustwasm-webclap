@@ -11,46 +11,9 @@
  * in Node.
  */
 
-const enc = new TextEncoder();
-const dec = new TextDecoder();
+import { Reader } from './leb.js';
 
-class Reader {
-  constructor(
-    readonly b: Uint8Array,
-    public at = 0,
-    readonly end = b.length,
-  ) {}
-  byte(): number {
-    return this.b[this.at++];
-  }
-  u32(): number {
-    let r = 0;
-    let s = 0;
-    for (;;) {
-      const x = this.b[this.at++];
-      r |= (x & 0x7f) << s;
-      if (!(x & 0x80)) return r >>> 0;
-      s += 7;
-    }
-  }
-  /** A signed LEB of any length, skipped (its bytes returned). */
-  sleb(): Uint8Array {
-    const from = this.at;
-    while (this.b[this.at++] & 0x80);
-    return this.b.subarray(from, this.at);
-  }
-  bytes(n: number): Uint8Array {
-    const out = this.b.subarray(this.at, this.at + n);
-    this.at += n;
-    return out;
-  }
-  name(): string {
-    return dec.decode(this.bytes(this.u32()));
-  }
-  done(): boolean {
-    return this.at >= this.end;
-  }
-}
+const enc = new TextEncoder();
 
 /** Bytes written one after another (no spreading of long arrays into a call). */
 class Out {

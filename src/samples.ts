@@ -16,6 +16,8 @@
  *   samples one after another, f32) }
  */
 
+import { Reader, sleb32, uleb } from './leb.js';
+
 /** One soundfile of the patch: its zone in the "faust" module's DSP and its parts (`soundfile("x[url:{'a';'b'}]", n)`
  *  names two), each decoded — what faustwasm's AudioData holds. */
 export interface PluginSample {
@@ -67,45 +69,6 @@ export function samplesBlob(samples: PluginSample[]): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-class Reader {
-  constructor(
-    readonly b: Uint8Array,
-    public at = 0,
-  ) {}
-  u32(): number {
-    let r = 0;
-    let s = 0;
-    for (;;) {
-      const x = this.b[this.at++];
-      r += (x & 0x7f) * 2 ** s;
-      if (!(x & 0x80)) return r;
-      s += 7;
-    }
-  }
-}
-const uleb = (n: number): number[] => {
-  const out: number[] = [];
-  do {
-    let b = n % 128;
-    n = Math.floor(n / 128);
-    if (n) b |= 0x80;
-    out.push(b);
-  } while (n);
-  return out;
-};
-const sleb32 = (n: number): number[] => {
-  const out: number[] = [];
-  n |= 0;
-  for (;;) {
-    const b = n & 0x7f;
-    n >>= 7;
-    if ((n === 0 && !(b & 0x40)) || (n === -1 && b & 0x40)) {
-      out.push(b);
-      return out;
-    }
-    out.push(b | 0x80);
-  }
-};
 
 /**
  * The module with `blob` as one more data segment, at the end of the memory it had (its minimum grown to hold it), and

@@ -312,7 +312,15 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
 
   const cfg = new Uint8Array(CFG_LEN);
   const d = new DataView(cfg.buffer);
-  const text = (s: string, off: number, cap: number) => cfg.set(new TextEncoder().encode(s).subarray(0, cap - 1), off);
+  // a text in its field, NUL-terminated: cut at a character's start — cut at a byte, it ended in half a UTF-8 character
+  const text = (s: string, off: number, cap: number) => {
+    const bytes = new TextEncoder().encode(s);
+    let end = Math.min(bytes.length, cap - 1);
+    while (end > 0 && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
+    cfg.set(bytes.subarray(0, end), off);
+  };
+  // the plugin's id is not cut: cut, two ids could become one, and a host take the one plugin for the other
+  if (new TextEncoder().encode(info.id).length > 63) throw new Error(`the plugin id "${info.id}" is longer than 63 bytes — a CLAP id is not cut, choose a shorter one`);
   text(MAGIC, 0, 9);
   const u32s = [
     instrument ? 1 : 0,

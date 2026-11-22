@@ -1121,3 +1121,13 @@ describe("clap-validator's tests, carried over (src/conformance.ts): each patch 
     }, 300_000);
   }
 });
+
+// review R8#16: a text was cut at a byte — its field could end in half a UTF-8 character; an id cut silently
+describe('the texts a plugin carries', () => {
+  it('a name too long is cut at a character, never inside one; an id too long is refused', async () => {
+    // 'ä' is two bytes: 31 of them are 62 bytes, the 63-byte field ends between two characters, not in one
+    const host = await pluginOf(EFFECT, undefined, { name: 'x' + 'ä'.repeat(40) });
+    expect(host.descriptor.name).toBe('x' + 'ä'.repeat(31));
+    await expect(bytesOf(EFFECT, undefined, { id: 'com.example.' + 'a'.repeat(60) })).rejects.toThrow(/longer than 63 bytes/);
+  });
+});

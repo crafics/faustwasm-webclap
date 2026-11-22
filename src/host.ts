@@ -4,15 +4,20 @@
  */
 
 /**
- * A small CLAP host for one WebCLAP module without imports — the ones this package builds: the tests play
- * a plugin through it against faustwasm, and its tail is measured through it. It speaks what the adapter
- * speaks: the factory, audio and note ports, params (with text), state, notes and param values on their sample, the
+ * A small CLAP host for one WebCLAP module without imports — the ones this package builds. A host plays its plugins
+ * through it (FaustWave's engine plays every patch so, in its audio worklet), the tests play a plugin through it against
+ * faustwasm, and its tail is measured through it. It speaks what the adapter speaks: the factory, audio and note ports, params (with text), state, notes and param values on their sample, the
  * transport's tempo, what the plugin tells the host (values, gestures), latency and tail, the page (clap.gui webview,
  * clap.webview/3: its uri, a message from it). Not a host for anyone's plugin.
  *
  * The plugin calls back into the host (the event list, the state streams) through its function table, and a table holds
  * only wasm functions — so a few lines of wasm, written here as bytes, wrap the JavaScript ones.
  */
+
+import { CLAP_EVENT, writeMidi, writeNote, writeParam, writeTransport } from './clapEvents.js';
+
+/** How many of what the plugin told (values, gestures) are kept until told() takes them. */
+const TOLD_KEPT = 1024;
 
 export type ClapEvent =
   /** A note (CLAP_EVENT_NOTE_ON / OFF / CHOKE); key and channel -1: every one (events.h). */
@@ -151,6 +156,12 @@ export class ClapHost {
   private hostParams = 0;
   private hostLog = 0;
   private outEvents: ClapOut[] = [];
+  /** What the plugin told, kept for told() — the latest TOLD_KEPT: a host that never asks (an engine playing its
+   *  plugins) let it grow on the audio thread for as long as it played. */
+  private tell(e: ClapOut): void {
+    this.outEvents.push(e);
+    if (this.outEvents.length > TOLD_KEPT) this.outEvents.splice(0, this.outEvents.length - TOLD_KEPT);
+  }
   /** Each read-only param's value as the plugin last told it (an output: a bargraph) — a host keeps the latest. */
   private outputValues = new Map<number, number>();
   private readonlyIds = new Set<number>();
@@ -205,8 +216,8 @@ export class ClapHost {
           const id = d.getUint32(e + 16, true);
           this.outRaw.push({ time: d.getUint32(e + 4, true), type, space: d.getUint16(e + 8, true) });
           if (type === 5 && this.readonlyIds.has(id)) this.outputValues.set(id, d.getFloat64(e + 40, true));
-          else if (type === 5) this.outEvents.push({ type: 'value', id, value: d.getFloat64(e + 40, true) });
-          else if (type === 7 || type === 8) this.outEvents.push({ type: type === 7 ? 'begin' : 'end', id });
+          else if (type === 5) this.tell({ type: 'value', id, value: d.getFloat64(e + 40, true) });
+          else if (type === 7 || type === 8) this.tell({ type: type === 7 ? 'begin' : 'end', id });
           return 1;
         },
         ext: (_h: number, id: number) => {
@@ -488,21 +499,7 @@ export class ClapHost {
   setTransportFull(t: ClapTransport | null): void {
     this.view().setUint32(this.proc + 12, t ? this.transport : 0, true);
     if (!t) return;
-    const d = this.view();
-    const at = this.transport;
-    d.setUint32(at + 16, t.flags, true);
-    d.setBigInt64(at + 24, t.songPosBeats, true);
-    d.setBigInt64(at + 32, t.songPosSeconds, true);
-    d.setFloat64(at + 40, t.tempo, true);
-    d.setFloat64(at + 48, t.tempoInc, true);
-    d.setBigInt64(at + 56, t.loopStartBeats, true);
-    d.setBigInt64(at + 64, t.loopEndBeats, true);
-    d.setBigInt64(at + 72, t.loopStartSeconds, true);
-    d.setBigInt64(at + 80, t.loopEndSeconds, true);
-    d.setBigInt64(at + 88, t.barStart, true);
-    d.setInt32(at + 96, t.barNumber, true);
-    d.setUint16(at + 100, t.tsigNum, true);
-    d.setUint16(at + 102, t.tsigDenom, true);
+    writeTransport(this.view(), this.transport, t);
   }
   /** One block of `n` frames (at most the activated block) as a host that checks the plugin plays it: each input channel
    *  written whole (the activated length), each output channel filled with `fill` (as f32 bits) first — what is still
@@ -708,29 +705,11 @@ export class ClapHost {
       new Uint8Array(this.x.memory.buffer).set(e.bytes, at);
       return at;
     }
-    d.setUint32(at + 4, e.time, true);
-    if (e.type === 'param') {
-      d.setUint32(at, 48, true);
-      d.setUint16(at + 10, 5, true); // CLAP_EVENT_PARAM_VALUE
-      d.setUint32(at + 16, e.id, true);
-      d.setInt32(at + 24, -1, true);
-      d.setInt16(at + 28, -1, true);
-      d.setInt16(at + 30, -1, true);
-      d.setInt16(at + 32, -1, true);
-      d.setFloat64(at + 40, e.value, true);
-    } else if (e.type === 'midi') {
-      d.setUint32(at, 24, true);
-      d.setUint16(at + 10, 10, true); // CLAP_EVENT_MIDI
-      d.setUint16(at + 16, 0, true);
-      e.data.forEach((b, k) => d.setUint8(at + 18 + k, b));
-    } else {
-      d.setUint32(at, 40, true);
-      d.setUint16(at + 10, e.type === 'on' ? 0 : e.type === 'off' ? 1 : 2, true); // CLAP_EVENT_NOTE_ON / OFF / CHOKE
-      d.setInt32(at + 16, -1, true);
-      d.setInt16(at + 20, 0, true);
-      d.setInt16(at + 22, e.channel ?? 0, true);
-      d.setInt16(at + 24, e.key, true);
-      d.setFloat64(at + 32, e.velocity ?? 0, true);
+    if (e.type === 'param') writeParam(d, at, e.time, e.id, e.value);
+    else if (e.type === 'midi') writeMidi(d, at, e.time, 0, e.data);
+    else {
+      const type = e.type === 'on' ? CLAP_EVENT.noteOn : e.type === 'off' ? CLAP_EVENT.noteOff : CLAP_EVENT.choke;
+      writeNote(d, at, e.time, type, { noteId: -1, port: 0, channel: e.channel ?? 0, key: e.key }, e.velocity ?? 0);
     }
     return at;
   }

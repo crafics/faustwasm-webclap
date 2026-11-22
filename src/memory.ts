@@ -9,10 +9,12 @@
  * maximum and their own ceiling (wclap-host-js: "Plug-in authors should declare realistic memory limits at build time").
  *
  * Realistic is measured on the built plugin: one module holds every instance a DAW makes of it (the wclap-bridge keeps
- * one per .wclap), so what one more instance takes is measured — two instances made, each activated at the most a host
- * asks (192 kHz, 8192 frames a block) — and the maximum is the module's own part and INSTANCES of them, in whole pages.
+ * one per .wclap), so what one more instance takes is measured — INSTANCES of them made, each activated at the most a
+ * host asks (192 kHz, 8192 frames a block) — and the maximum is the module's own part and INSTANCES of them, in whole
+ * pages, and one page more.
  */
 import { ClapHost } from './host.js';
+import { Reader, uleb } from './leb.js';
 
 /** How many instances of one plugin the memory holds (Mani 2026-11-20: 16 tracks of one instrument). */
 export const INSTANCES = 16;
@@ -22,18 +24,21 @@ const CEILING_PAGES = 32768;
 
 /** What one instance takes and what is the module's own (bytes), measured. */
 export async function measureMemory(module: Uint8Array<ArrayBuffer>): Promise<{ perInstance: number; base: number }> {
+  // INSTANCES of them made, not two: the allocator grows by whole 64 KiB pages, so what one more instance takes read
+  // from one to two is where a page boundary fell — under the instance's size, 16 of them did not fit the maximum
+  // measured so (review R8#18). Over INSTANCES the boundaries even out.
   const one = await ClapHost.load(module);
   one.activate(192000, 8192);
   const withOne = one.memoryBytes();
-  const two = one.another();
-  two.activate(192000, 8192);
-  const perInstance = Math.max(one.memoryBytes() - withOne, 0);
+  for (let k = 1; k < INSTANCES; k++) one.another().activate(192000, 8192);
+  const perInstance = Math.max(Math.ceil((one.memoryBytes() - withOne) / (INSTANCES - 1)), 0);
   return { perInstance, base: Math.max(withOne - perInstance, 0) };
 }
 
 /** The pages a plugin of this measure declares as its memory's maximum. */
 export function maximumPages(m: { perInstance: number; base: number }): number {
-  return Math.min(Math.ceil((m.base + INSTANCES * m.perInstance) / PAGE), CEILING_PAGES);
+  // one page beyond what was measured: the measure is one activation's, a later grow by a few bytes past it would fail
+  return Math.min(Math.ceil((m.base + INSTANCES * m.perInstance) / PAGE) + 1, CEILING_PAGES);
 }
 
 /** The module with its memory's maximum declared — a copy, its memory section rewritten (each memory's limits:
@@ -41,52 +46,31 @@ export function maximumPages(m: { perInstance: number; base: number }): number {
 export function withMemoryMaximum(module: Uint8Array, pages: number): Uint8Array<ArrayBuffer> {
   const b = module;
   if (b[0] !== 0 || b[1] !== 0x61 || b[2] !== 0x73 || b[3] !== 0x6d) throw new Error('not a wasm module');
-  let at = 8;
-  const uleb = (): number => {
-    let v = 0;
-    let shift = 0;
-    for (;;) {
-      const byte = b[at++];
-      v += (byte & 0x7f) * 2 ** shift;
-      if (!(byte & 0x80)) return v;
-      shift += 7;
-    }
-  };
-  const enc = (v: number): number[] => {
-    const out: number[] = [];
-    do {
-      let byte = v % 128;
-      v = Math.floor(v / 128);
-      if (v > 0) byte |= 0x80;
-      out.push(byte);
-    } while (v > 0);
-    return out;
-  };
-  while (at < b.length) {
-    const start = at;
-    const id = b[at++];
-    const size = uleb();
-    const content = at;
-    const end = content + size;
+  const r = new Reader(b, 8);
+  while (!r.done()) {
+    const start = r.at;
+    const id = r.byte();
+    const size = r.u32();
+    const end = r.at + size;
     if (id === 5) {
       const body: number[] = [];
-      const n = uleb();
-      body.push(...enc(n));
+      const n = r.u32();
+      body.push(...uleb(n));
       for (let k = 0; k < n; k++) {
-        const flag = uleb();
-        const min = uleb();
-        if (flag & 1) uleb();
-        body.push(...enc(flag | 1), ...enc(min), ...enc(Math.max(pages, min)));
+        const flag = r.u32();
+        const min = r.u32();
+        if (flag & 1) r.u32();
+        body.push(...uleb(flag | 1), ...uleb(min), ...uleb(Math.max(pages, min)));
       }
-      if (at !== end) throw new Error('the memory section has more than its memories');
-      const section = [5, ...enc(body.length), ...body];
+      if (r.at !== end) throw new Error('the memory section has more than its memories');
+      const section = [5, ...uleb(body.length), ...body];
       const out = new Uint8Array(b.length - (end - start) + section.length);
       out.set(b.subarray(0, start), 0);
       out.set(section, start);
       out.set(b.subarray(end), start + section.length);
       return out;
     }
-    at = end;
+    r.at = end;
   }
   throw new Error('the module defines no memory');
 }
