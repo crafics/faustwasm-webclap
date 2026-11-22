@@ -190,6 +190,11 @@ export interface FaustControlMeta {
   meta?: Record<string, string | undefined>[];
 }
 const metaOf = (it: FaustControlMeta, key: string): string => it.meta?.find((m) => key in m)?.[key] ?? '';
+/** A control's scale — `[scale:log]` / `[scale:exp]`, Faust's metadata; linear for any other. A host's knob turns it so. */
+export function scaleOf(it: FaustControlMeta): 'linear' | 'log' | 'exp' {
+  const s = metaOf(it, 'scale').trim();
+  return s === 'log' || s === 'exp' ? s : 'linear';
+}
 /** A control's named values: `[style:menu{'Sine':0;'Saw':1}]` or `[style:radio{…}]` — none for any other. (libfaust's
  *  wasm backend writes the quotes of its JSON as `-`, as in a soundfile's url.) */
 export function menuOf(it: FaustControlMeta): { label: string; value: number }[] {
