@@ -9,7 +9,7 @@
  * own licence files.
  */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cargoNotices } from './cargo-notices.mjs';
@@ -21,7 +21,15 @@ const out = path.join(root, 'dist');
 
 execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'inherit' });
 mkdirSync(out, { recursive: true });
-copyFileSync(path.join(crate, 'target', target, 'release', 'faust_webclap.wasm'), path.join(out, 'faust-webclap.wasm'));
+
+/** A file staged whole, at once: written beside and renamed over — a host reading it meanwhile (an IDE starting) reads the
+ *  old one or the new one, never half; and dated now, as a build is (a copy keeps the crate's date on Windows, and the
+ *  IDE's freshness check, the adapter's sources against this file, then built it again on every start). */
+const stage = (name, data) => {
+  const to = path.join(out, name);
+  writeFileSync(`${to}.part`, data);
+  renameSync(`${to}.part`, to);
+};
 
 const { text, count } = cargoNotices({
   manifest: path.join(crate, 'Cargo.toml'),
@@ -30,5 +38,7 @@ const { text, count } = cargoNotices({
   title: 'The plugin adapter — third-party notices',
   intro: ['The part of a plugin that speaks CLAP (faust-webclap) is built from these Rust crates. Each keeps its licence; their own', 'licence files follow below.'],
 });
-writeFileSync(path.join(out, 'THIRD-PARTY-NOTICES.md'), text);
+stage('THIRD-PARTY-NOTICES.md', text);
+// the adapter last: it is the mark the IDE dates a build by
+stage('faust-webclap.wasm', readFileSync(path.join(crate, 'target', target, 'release', 'faust_webclap.wasm')));
 console.log(`staged ${out}: the adapter and the notices of ${count} crates`);
