@@ -1019,17 +1019,39 @@ unsafe extern "C" fn plugin_destroy(p: *const clap_plugin) {
 unsafe extern "C" fn plugin_true(_p: *const clap_plugin) -> bool {
     true
 }
+/** clap plugin.h: "Clears all buffers, performs a full reset of the processing state (filters, oscillators, envelopes,
+ *  lfo, ...) and kills all voices. The parameter's value remain unchanged." — the voices and the effect initialised again
+ *  (Faust's init: its delays, counters and soundfile reads from the start), the params at their values, and what this
+ *  adapter keeps of the transport as a new instance has it: not playing, no song position, no clock — so the next play
+ *  is a start again (`[midi:start]`, fwsync's reset). It only let the voices go, and a host that stopped calling process
+ *  while its transport stopped (a plugin kept between plays) got one that still thought it played: no start, every
+ *  counter where it was (26.11.). */
 unsafe extern "C" fn plugin_reset(p: *const clap_plugin) {
     let s = inst(p);
-    let mut v = 0;
-    while v < voices() {
-        if s.voices[v].cur != FREE {
-            voice_set(s.voices[v].dsp, cfg_u32(44) as i32, 0.0);
+    // (the controls the transport plays are this adapter's, not the host's: back where a new instance has them — and a
+    // `[midi:key N]` held: in a patch without voices that control is the voice, and a reset kills the voices; no
+    // note-off follows a reset to let it go. `[midi:keyon]`/`[midi:keyoff]` hold a velocity, not a sounding key.)
+    let mut i = 0;
+    while i < params() {
+        let flags = cfg_u32(param(i) + 88);
+        let held_key = (flags >> 24) & 3 == KEY && (flags >> 8) & 0xFF != 0;
+        if flags & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) != 0 || held_key {
+            s.values[i] = cfg_f64(param(i) + 24);
         }
-        let dsp = s.voices[v].dsp;
-        s.voices[v] = Voice { dsp, ..SILENT };
-        v += 1;
+        i += 1;
     }
+    start(s, s.sample_rate as i32, false);
+    s.playing = false;
+    s.clock_wait = 0.0;
+    s.clock_state = false;
+    s.effect_changes_n = 0;
+    s.in_voices = false;
+    s.voices_at = 0;
+    s.samples = 0.0;
+    s.pos_at = 0.0;
+    s.pos_beat = 0.0;
+    s.pos_known = false;
+    s.next_tick = 0.0;
 }
 
 // ---- notes: faustwasm's poly-dsp ---------------------------------------------------------------------------------------

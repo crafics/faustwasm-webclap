@@ -1014,6 +1014,61 @@ process = os.osc(2) : hbargraph("lfo", -1, 1);`);
   }, 30_000);
 });
 
+// clap plugin.h, reset: "Clears all buffers, performs a full reset of the processing state (filters, oscillators,
+// envelopes, lfo, ...) and kills all voices. The parameter's value remain unchanged." A host that keeps a plugin between
+// plays (stop_processing while its transport stands, reset before the next play) must hear what a new one plays.
+describe('reset: the plugin as a new one, its params kept', () => {
+  // a count since the play began (fwsync.lib's, reset by the transport's start), one since the instance began, a note
+  const PATCH = `import("stdfaust.lib");
+play = checkbox("play[midi:start][midi:stop]");
+started = play > play';
+level = hslider("level", 0.5, 0, 1, 0.01);
+process = (+(1) : *(1 - started)) ~ _, (+(1) ~ _), os.osc(440) * level;`;
+  const playFor = (host: ClapHost, blocks: number, first: ClapEvent[] = []) => {
+    const out: number[][] = [[], [], []];
+    for (let b = 0; b < blocks; b++) {
+      host.setTransport(true, BPM, (b * BLOCK * BPM) / (60 * SR));
+      host.process(b === 0 ? first : []).forEach((ch, c) => out[c].push(...ch));
+    }
+    return out;
+  };
+
+  it('plays after a play, a stop and a reset exactly what a new instance plays — the level it was given kept', async () => {
+    const level = (host: ClapHost) => host.params.find((p) => p.name === 'level')!.id;
+    const fresh = await pluginOf(PATCH);
+    const expected = playFor(fresh, 20, [{ time: 0, type: 'param', id: level(fresh), value: 0.8 }]);
+
+    const kept = await pluginOf(PATCH);
+    playFor(kept, 30, [{ time: 0, type: 'param', id: level(kept), value: 0.8 }]);
+    // the host's transport stops; it calls process no more (the plugin never hears the stop), then plays again
+    kept.stopProcessing();
+    kept.reset();
+    expect(kept.value(level(kept))).toBeCloseTo(0.8, 6);
+    expect(playFor(kept, 20)).toEqual(expected);
+  }, 30_000);
+
+  it('stands after a reset as a new one stands: the transport\'s controls and a held [midi:key] at their start', async () => {
+    const SOURCE = `play = checkbox("play[midi:start][midi:stop]");
+gate = button("gate[midi:key 60]");
+process = play, gate;`;
+    const standing = (host: ClapHost) => {
+      const out = host.process();
+      return [out[0][BLOCK - 1], out[1][BLOCK - 1]];
+    };
+    const fresh = await pluginOf(SOURCE);
+    expect(standing(fresh)).toEqual([0, 0]);
+    const kept = await pluginOf(SOURCE);
+    kept.setTransport(true, BPM, 0);
+    // key 60 held as the transport plays; then the host stops calling process and resets — no note-off follows
+    const playing = kept.process([{ time: 0, type: 'on', key: 60, velocity: 1 }]);
+    expect([playing[0][BLOCK - 1], playing[1][BLOCK - 1]]).toEqual([1, 1]);
+    kept.stopProcessing();
+    kept.reset();
+    kept.setTransport(false, BPM, 0);
+    expect(standing(kept)).toEqual([0, 0]);
+  }, 30_000);
+});
+
 describe('two plugins of one module instance (a host with two tracks of it)', () => {
   // The wclap-bridge keeps ONE instance per .wclap and asks its factory for each plugin a DAW makes
   // (wclap-bridge source/_generic/wclap-plugin-factory.h, module.mainThread->call(create_plugin)) - each must be its own.
