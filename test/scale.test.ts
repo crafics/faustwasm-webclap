@@ -34,6 +34,9 @@ describe('a control under its scale', () => {
     // past either end: the end
     expect(valueMovedBy(0.9, 0.5, 0, 1, 'linear')).toBe(1);
     expect(valueMovedBy(300, -2, 200, 16000, 'log')).toBe(200);
+    // the top of a log range is its max, exactly (a controller at 127)
+    expect(valueBetween(1, 20, 20000, 20, 20000, 'log')).toBe(20000);
+    expect(valueAt(0, 20, 20000, 'log')).toBe(20);
   });
 
   it('a part of the way across a sub-range: linear as lo + part × (hi − lo), log by ratios; partBetween its inverse', () => {
