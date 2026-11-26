@@ -18,7 +18,8 @@
       "types": "./dist/ui.d.ts",
       "default": "./dist/ui.js"
     },
-    "./adapter.wasm": "./dist/faustwasm-webclap.wasm"
+    "./adapter.wasm": "./dist/faustwasm-webclap.wasm",
+    "./adapter-double.wasm": "./dist/faustwasm-webclap-double.wasm"
   },
   "bin": {
     "faustwasm-webclap": "dist/cli.js"

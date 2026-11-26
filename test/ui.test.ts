@@ -40,7 +40,7 @@ beforeAll(async () => {
   const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
   execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'pipe' });
   const adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
-  const { faust, effect } = await faustParts(fw, compiler, SOURCE, { voices: 2 });
+  const { faust, effect } = await faustParts(fw, compiler, SOURCE, { voices: 2, args: '-ftz 2 -double' });
   description = pluginDescription(faust.json, effect.json, INFO);
   host = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
   host.activate(48000, 128, 96);

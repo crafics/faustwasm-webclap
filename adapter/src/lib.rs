@@ -32,9 +32,9 @@ extern "C" {
     #[link_name = "init"]
     fn voice_init(dsp: u32, sample_rate: i32);
     #[link_name = "setParamValue"]
-    fn voice_set(dsp: u32, index: i32, value: f64);
+    fn voice_set_raw(dsp: u32, index: i32, value: S);
     #[link_name = "getParamValue"]
-    fn voice_get(dsp: u32, index: i32) -> f64;
+    fn voice_get_raw(dsp: u32, index: i32) -> S;
 }
 #[link(wasm_import_module = "effect")]
 extern "C" {
@@ -43,9 +43,40 @@ extern "C" {
     #[link_name = "init"]
     fn effect_init(dsp: u32, sample_rate: i32);
     #[link_name = "setParamValue"]
-    fn effect_set(dsp: u32, index: i32, value: f64);
+    fn effect_set_raw(dsp: u32, index: i32, value: S);
     #[link_name = "getParamValue"]
-    fn effect_get(dsp: u32, index: i32) -> f64;
+    fn effect_get_raw(dsp: u32, index: i32) -> S;
+}
+
+/** The Faust modules' sample: f64 for a patch compiled with -double, f32 by default (Faust's own default) - the
+ *  adapter is built once for each (the cargo feature "single"). Their soundfiles' integers are as wide (faustwasm's
+ *  Soundfile: fIntSize = fSampleSize). */
+#[cfg(not(feature = "single"))]
+type S = f64;
+#[cfg(feature = "single")]
+type S = f32;
+#[cfg(not(feature = "single"))]
+type I = i64;
+#[cfg(feature = "single")]
+type I = i32;
+const SB: usize = core::mem::size_of::<S>();
+/** The single build says so (an export of its own): a build of the package merges a patch only with its precision's. */
+#[cfg(feature = "single")]
+#[no_mangle]
+pub extern "C" fn faustwasm_webclap_single() -> i32 {
+    1
+}
+unsafe fn voice_set(dsp: u32, index: i32, value: f64) {
+    voice_set_raw(dsp, index, value as S)
+}
+unsafe fn voice_get(dsp: u32, index: i32) -> f64 {
+    voice_get_raw(dsp, index) as f64
+}
+unsafe fn effect_set(dsp: u32, index: i32, value: f64) {
+    effect_set_raw(dsp, index, value as S)
+}
+unsafe fn effect_get(dsp: u32, index: i32) -> f64 {
+    effect_get_raw(dsp, index) as f64
 }
 
 // ---- the maths the Faust modules import from "env" (the merge names this module "env") --------------------------------
@@ -61,6 +92,31 @@ math1!("_acos" m_acos libm::acos, "_asin" m_asin libm::asin, "_atan" m_atan libm
        "_cosh" m_cosh libm::cosh, "_sinh" m_sinh libm::sinh, "_tanh" m_tanh libm::tanh, "_ceil" m_ceil libm::ceil,
        "_floor" m_floor libm::floor, "_sqrt" m_sqrt libm::sqrt);
 math2!("_atan2" m_atan2 libm::atan2, "_fmod" m_fmod libm::fmod, "_pow" m_pow libm::pow);
+
+// faustwasm's float set (createWasmImport): JavaScript's Math on the float, in double, rounded back - so here: the
+// double function on the float, rounded (not libm's f32 ones: other last bits, and its expf is slow where it
+// underflows, measured 26.11.)
+macro_rules! math1f {
+    ($($export:literal $name:ident $f:path),*) => { $( #[export_name = $export] pub extern "C" fn $name(x: f32) -> f32 { $f(x as f64) as f32 } )* };
+}
+macro_rules! math2f {
+    ($($export:literal $name:ident $f:path),*) => { $( #[export_name = $export] pub extern "C" fn $name(x: f32, y: f32) -> f32 { $f(x as f64, y as f64) as f32 } )* };
+}
+math1f!("_acosf" f_acos libm::acos, "_asinf" f_asin libm::asin, "_atanf" f_atan libm::atan, "_cosf" f_cos libm::cos,
+        "_expf" f_exp libm::exp, "_logf" f_log libm::log, "_log10f" f_log10 libm::log10, "_sinf" f_sin libm::sin,
+        "_tanf" f_tan libm::tan, "_acoshf" f_acosh libm::acosh, "_asinhf" f_asinh libm::asinh, "_atanhf" f_atanh libm::atanh,
+        "_coshf" f_cosh libm::cosh, "_sinhf" f_sinh libm::sinh, "_tanhf" f_tanh libm::tanh, "_ceilf" f_ceil libm::ceil,
+        "_floorf" f_floor libm::floor, "_sqrtf" f_sqrt libm::sqrt, "_roundf" f_round js_round);
+math2f!("_atan2f" f_atan2 libm::atan2, "_fmodf" f_fmod libm::fmod, "_powf" f_pow libm::pow, "_remainderf" f_rem m_rem,
+        "_max_f" f_max m_max, "_min_f" f_min m_min, "_copysignf" f_copysign m_copysign);
+#[export_name = "_isnanf"]
+pub extern "C" fn f_isnan(x: f32) -> i32 {
+    x.is_nan() as i32
+}
+#[export_name = "_isinff"]
+pub extern "C" fn f_isinf(x: f32) -> i32 {
+    !x.is_finite() as i32
+}
 
 // The rest of faustwasm's "env" (FaustWasmInstantiator.createWasmImport, its double set), as faustwasm computes them —
 // a patch that uses one imports it (the master analysis' abs: "_abs"), and a name missing failed the plugin's build.
@@ -785,7 +841,8 @@ unsafe fn samples_span() -> (usize, usize) {
     let at = cfg_u32(308) as usize;
     (at, at + cfg_u32(312) as usize)
 }
-/** faustwasm's Soundfile for each soundfile of the segment (-double: lengths, rates and offsets i64, samples f64): one
+/** faustwasm's Soundfile for each soundfile of the segment (lengths, rates and offsets as wide as a sample - i64 with
+ *  -double, i32 else -, the samples S): one
  *  buffer a channel holding the parts one after another, then the parts it has no file for (1024 silent frames each). */
 unsafe fn make_soundfiles() -> bool {
     let (base, end) = samples_span();
@@ -806,16 +863,16 @@ unsafe fn make_soundfiles() -> bool {
             p += 1;
         }
         let head = malloc(28) as usize;
-        let lengths = malloc(SF_PARTS * 8) as usize;
-        let rates = malloc(SF_PARTS * 8) as usize;
-        let offsets = malloc(SF_PARTS * 8) as usize;
+        let lengths = malloc(SF_PARTS * SB) as usize;
+        let rates = malloc(SF_PARTS * SB) as usize;
+        let offsets = malloc(SF_PARTS * SB) as usize;
         let buffers = malloc(chans * 4) as usize;
         if head == 0 || lengths == 0 || rates == 0 || offsets == 0 || buffers == 0 {
             return false;
         }
         let mut c = 0;
         while c < chans {
-            let Some(bytes) = total.checked_mul(8) else { return false };
+            let Some(bytes) = total.checked_mul(SB) else { return false };
             let b = malloc(bytes) as usize;
             if b == 0 {
                 return false;
@@ -823,7 +880,8 @@ unsafe fn make_soundfiles() -> bool {
             ptr::write_unaligned((buffers + c * 4) as *mut u32, b as u32);
             c += 1;
         }
-        for (off, v) in [(0, buffers), (4, lengths), (8, rates), (12, offsets), (16, chans), (20, parts), (24, 1)] {
+        // (24: faustwasm's flag of a double soundfile)
+        for (off, v) in [(0, buffers), (4, lengths), (8, rates), (12, offsets), (16, chans), (20, parts), (24, (SB == 8) as usize)] {
             ptr::write_unaligned((head + off) as *mut u32, v as u32);
         }
         let mut offset = 0usize;
@@ -834,22 +892,22 @@ unsafe fn make_soundfiles() -> bool {
                 let (frames, from) = (rd(t) as usize, base + rd(t + 12) as usize);
                 let mut c = 0;
                 while c < (rd(t + 8) as usize).min(chans) {
-                    let to = rd(buffers + c * 4) as usize + offset * 8;
+                    let to = rd(buffers + c * 4) as usize + offset * SB;
                     let mut i = 0;
                     while i < frames {
                         let x = ptr::read_unaligned((from + (c * frames + i) * 4) as *const f32);
-                        ptr::write_unaligned((to + i * 8) as *mut f64, x as f64);
+                        ptr::write_unaligned((to + i * SB) as *mut S, x as S);
                         i += 1;
                     }
                     c += 1;
                 }
-                (frames, rd(t + 4) as i64)
+                (frames, rd(t + 4) as I)
             } else {
-                (SF_EMPTY_FRAMES, SF_EMPTY_RATE)
+                (SF_EMPTY_FRAMES, SF_EMPTY_RATE as I)
             };
-            ptr::write_unaligned((lengths + p * 8) as *mut i64, frames as i64);
-            ptr::write_unaligned((rates + p * 8) as *mut i64, rate);
-            ptr::write_unaligned((offsets + p * 8) as *mut i64, offset as i64);
+            ptr::write_unaligned((lengths + p * SB) as *mut I, frames as I);
+            ptr::write_unaligned((rates + p * SB) as *mut I, rate);
+            ptr::write_unaligned((offsets + p * SB) as *mut I, offset as I);
             offset += frames;
             p += 1;
         }
@@ -922,10 +980,10 @@ unsafe extern "C" fn plugin_activate(p: *const clap_plugin, sample_rate: f64, _m
             for b in [s.in_[c], s.temp[c], s.mix[c], s.out[c]] {
                 free(b as *mut c_void);
             }
-            s.in_[c] = malloc(8 * s.max_frames) as u32;
-            s.temp[c] = malloc(8 * s.max_frames) as u32;
-            s.mix[c] = malloc(8 * s.max_frames) as u32;
-            s.out[c] = malloc(8 * s.max_frames) as u32;
+            s.in_[c] = malloc(SB * s.max_frames) as u32;
+            s.temp[c] = malloc(SB * s.max_frames) as u32;
+            s.mix[c] = malloc(SB * s.max_frames) as u32;
+            s.out[c] = malloc(SB * s.max_frames) as u32;
             if s.in_[c] == 0 || s.temp[c] == 0 || s.mix[c] == 0 || s.out[c] == 0 {
                 // (the memory's maximum reached: a later activate makes them again)
                 s.max_frames = 0;
@@ -1290,7 +1348,7 @@ unsafe fn take_event(s: &mut Inst, h: *const clap_event_header) {
 unsafe fn pointers(ptrs: *mut [u32; MAX_CH], bufs: &[u32; MAX_CH], at: usize) {
     let mut c = 0;
     while c < MAX_CH {
-        (*ptrs)[c] = bufs[c] + 8 * at as u32;
+        (*ptrs)[c] = bufs[c] + (SB * at) as u32;
         c += 1;
     }
 }
@@ -1298,11 +1356,11 @@ unsafe fn pointers(ptrs: *mut [u32; MAX_CH], bufs: &[u32; MAX_CH], at: usize) {
  *  mixCheckVoice). */
 unsafe fn mix_in(s: &mut Inst, n: usize, from: usize, at: usize) -> f64 {
     let ch = faust_out();
-    let mut squares = 0.0f64;
+    let mut squares: S = 0.0;
     let mut c = 0;
     while c < ch {
-        let src = (s.temp[c] + 8 * from as u32) as *const f64;
-        let to = (s.mix[c] + 8 * at as u32) as *mut f64;
+        let src = (s.temp[c] + (SB * from) as u32) as *const S;
+        let to = (s.mix[c] + (SB * at) as u32) as *mut S;
         let mut i = 0;
         while i < n {
             let x = *src.add(i);
@@ -1312,7 +1370,7 @@ unsafe fn mix_in(s: &mut Inst, n: usize, from: usize, at: usize) -> f64 {
         }
         c += 1;
     }
-    libm::sqrt(squares / (n * ch) as f64)
+    libm::sqrt((squares / (n * ch) as S) as f64)
 }
 /** The stolen voices, over the whole block before its slices: the old note with the gate down for half the block, faded
  *  out, then the new one faded in (faustwasm's renderStolenVoices, computeLegato, fadeOut, fadeIn). */
@@ -1333,9 +1391,9 @@ unsafe fn render_stolen(s: &mut Inst, frames: usize) {
             voice_compute(dsp, (frames - half) as i32, ptr::addr_of!(s.in_ptrs) as u32, ptr::addr_of!(s.temp_ptrs) as u32);
             let mut c = 0;
             while c < ch {
-                let t = s.temp[c] as *mut f64;
-                let mut factor = 1.0f64;
-                let step = factor / half as f64;
+                let t = s.temp[c] as *mut S;
+                let mut factor: S = 1.0;
+                let step = factor / half as S;
                 let mut i = 0;
                 while i < half {
                     *t.add(i) *= factor;
@@ -1345,7 +1403,7 @@ unsafe fn render_stolen(s: &mut Inst, frames: usize) {
                 let rest = frames - half;
                 i = 0;
                 while i < rest {
-                    *t.add(half + i) *= (i + 1) as f64 / rest as f64;
+                    *t.add(half + i) *= (i + 1) as S / rest as S;
                     i += 1;
                 }
                 c += 1;
@@ -1466,17 +1524,19 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
     if !pr.transport.is_null() {
         take_transport(s, pr.transport);
     }
-    // the host's input as doubles (an effect's); none: silence
+    // the host's input as the patch's samples (an effect's); none: silence
     let fin = faust_in();
     let mut silent_in = true;
     let mut c = 0;
     while c < fin {
-        let to = s.in_[c] as *mut f64;
+        let to = s.in_[c] as *mut S;
         let have = pr.audio_inputs_count > 0 && c < (*pr.audio_inputs).channel_count as usize;
         let from = if have { *(*pr.audio_inputs).data32.add(c) } else { ptr::null_mut() };
         let mut i = 0;
         while i < frames {
-            let x = if from.is_null() { 0.0 } else { *from.add(i) as f64 };
+            // (a subnormal input flushed to 0: WebAssembly has no flush-to-zero mode, and a patch that computes on one is
+            // many times slower - the validator's process-audio-denormals, measured 26.11.)
+            let x: S = if from.is_null() { 0.0 } else { from_host(*from.add(i)) };
             silent_in &= x == 0.0;
             *to.add(i) = x;
             i += 1;
@@ -1486,7 +1546,7 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
     pointers(ptr::addr_of_mut!(s.in_ptrs), &s.in_, 0);
     c = 0;
     while c < faust_out() {
-        ptr::write_bytes(s.mix[c] as *mut f64, 0, frames);
+        ptr::write_bytes(s.mix[c] as *mut S, 0, frames);
         c += 1;
     }
     if instrument() {
@@ -1555,12 +1615,12 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
         let mut constant = 0u64;
         let mut c = 0;
         while c < b.channel_count as usize {
-            let from = s.out[c.min(oc - 1)] as *const f64;
+            let from = s.out[c.min(oc - 1)] as *const S;
             let to = *b.data32.add(c);
             let mut same = true;
             let mut i = 0;
             while i < frames {
-                *to.add(i) = to_host(*from.add(i));
+                *to.add(i) = to_host(*from.add(i) as f64);
                 same &= *to.add(i) == *to;
                 i += 1;
             }
@@ -1617,6 +1677,10 @@ unsafe fn read_outputs(s: &mut Inst) {
 /** A sample for the host: as f32, and 0 where f32 would make it subnormal — the patch computes in f64 (where -ftz 2
  *  keeps it normal) and a value such as 1e-38 is subnormal only as f32; a host computing on with it may slow down
  *  many times over (clap-validator's process checks). Far below anything heard (about -760 dBFS). */
+/** A host's sample as the patch's: subnormals 0 (see to_host). */
+fn from_host(x: f32) -> S {
+    if x != 0.0 && x.abs() < f32::MIN_POSITIVE { 0.0 } else { x as S }
+}
 fn to_host(x: f64) -> f32 {
     let y = x as f32;
     if y != 0.0 && y.abs() < f32::MIN_POSITIVE { 0.0 } else { y }

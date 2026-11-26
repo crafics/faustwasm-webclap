@@ -28,7 +28,7 @@ const USAGE = `faustwasm-webclap <patch.dsp> [options]
   --vendor <vendor>   (default: the patch's \`declare author\`, else Faust)
   --version <x.y.z>   (default: the patch's \`declare version\`, else 1.0.0)
   --nvoices <n>       a polyphonic instrument of n voices (default: as the patch declares; 0: none)
-  --args <args>       Faust compiler arguments (default: "-ftz 2"; -double is always added)
+  --args <args>       Faust compiler arguments (default: "-ftz 2", single precision; "-ftz 2 -double" for double)
   --license <file>    the LICENSE the package carries (default: the patch's name, author and \`declare license\`)
   --out <dir>         where the package goes (default: beside the patch)`;
 
@@ -63,7 +63,7 @@ const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwas
 const faustwasm = await import(pathToFileURL(path.join(dir, 'dist/esm/index.js')).href);
 const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile(path.join(dir, 'libfaust-wasm/libfaust-wasm.js'))));
 const here = path.dirname(fileURLToPath(import.meta.url));
-const adapter = new Uint8Array(readFileSync(path.join(here, 'faustwasm-webclap.wasm')));
+const adapter = { single: new Uint8Array(readFileSync(path.join(here, 'faustwasm-webclap.wasm'))), double: new Uint8Array(readFileSync(path.join(here, 'faustwasm-webclap-double.wasm'))) };
 
 // the page: its folders' files, by their path in them — a later folder's over an earlier one's
 const page = new Map<string, Uint8Array>();

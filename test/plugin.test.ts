@@ -53,6 +53,8 @@ process = par(i, 2, fi.highpass(1, cut) : ef.cubicnl(0.3, 0));
 let fw: any;
 let compiler: any;
 let adapter: Uint8Array;
+/** The single-precision adapter (Faust's default) — `adapter` is the double one, as ARGS compiles. */
+let adapterSingle: Uint8Array;
 
 beforeAll(async () => {
   const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
@@ -61,6 +63,8 @@ beforeAll(async () => {
   const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
   execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'pipe' });
   adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
+  execFileSync('cargo', ['build', '--release', '--features', 'single', '--target-dir', path.join('target', 'single')], { cwd: crate, stdio: 'pipe' });
+  adapterSingle = new Uint8Array(readFileSync(path.join(crate, 'target', 'single', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
 }, 180_000);
 
 /** A patch's two Faust modules as the build makes them: an instrument's voice and effect, or the patch and a pass-through. */
@@ -103,9 +107,9 @@ interface Note {
 const input = (c: number, i: number) => (i % 9000 === 0 ? 0.9 : 0) + 0.2 * Math.sin((2 * Math.PI * (110 + 55 * c) * i) / SR);
 
 /** The largest difference between the plugin and faustwasm over `blocks`, and the reference's peak. */
-async function compare(host: ClapHost, source: string, blocks: number, voices?: number, notes: Note[] = [], sounds: Sounds = {}) {
+async function compare(host: ClapHost, source: string, blocks: number, voices?: number, notes: Note[] = [], sounds: Sounds = {}, args = ARGS) {
   const g = voices ? new fw.FaustPolyDspGenerator() : new fw.FaustMonoDspGenerator();
-  await g.compile(compiler, 'reference', source, ARGS);
+  await g.compile(compiler, 'reference', source, args);
   if (Object.keys(sounds).length) g.addSoundfiles(sounds);
   const ref = voices ? await g.createOfflineProcessor(SR, BLOCK, voices) : await g.createOfflineProcessor(SR, BLOCK);
   let worst = 0;
@@ -128,6 +132,38 @@ async function compare(host: ClapHost, source: string, blocks: number, voices?: 
   }
   return { worst, peak };
 }
+
+describe("single precision (Faust's default, no -double): the plugin sounds as faustwasm's float build", () => {
+  const SINGLE = '-ftz 2';
+  const single = async (source: string, voices?: number) => {
+    const { faust, effect } = await faustParts(fw, compiler, source, { voices: voices ?? 0, args: SINGLE });
+    const host = await ClapHost.load(pluginModule(adapterSingle, faust, effect, { id: 'com.example.single', name: 'S', vendor: 'E', version: '1', ...(voices ? { voices } : {}) }, []));
+    host.activate(SR, BLOCK, BPM);
+    return host;
+  };
+  it('an instrument with its effect: the chord, the stolen voices', async () => {
+    const notes: Note[] = [
+      { block: 0, key: 48, on: true },
+      { block: 0, key: 55, on: true },
+      { block: 60, key: 60, on: true, steals: true },
+      { block: 150, key: 55, on: false },
+      { block: 150, key: 60, on: false },
+    ];
+    const { worst, peak } = await compare(await single(SYNTH, 2), SYNTH, 300, 2, notes, {}, SINGLE);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 30_000);
+  it('an effect: its input through it', async () => {
+    const { worst, peak } = await compare(await single(EFFECT), EFFECT, 200, undefined, [], {}, SINGLE);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 30_000);
+  it("the adapter and the patch of one precision only: a patch merged with the other's adapter is refused", async () => {
+    const { faust, effect } = await faustParts(fw, compiler, EFFECT, { voices: 0, args: SINGLE });
+    expect(faust.double).toBe(false);
+    expect(() => pluginModule(adapter, faust, effect, { id: 'a.b', name: 'S', vendor: 'E', version: '1' }, [])).toThrow('the patch is compiled in single precision');
+  }, 30_000);
+});
 
 describe('a patch as a WebCLAP plugin sounds as in faustwasm', () => {
   it('an instrument with its effect — a chord on two voices: a playing voice stolen, then a released one', async () => {
@@ -423,7 +459,7 @@ effect = _ * 0 + counter + 1000000 * clk;`;
 
 describe('from a source to its plugin in one step', () => {
   it('the voices as the patch declares them, the tail measured and written in; without [nvoices] an effect', async () => {
-    const built = await compilePlugin(fw, compiler, adapter, SYNTH, { id: 'com.example.synth', name: 'Synth', vendor: 'Example', version: '1.0.0' }, { args: ARGS });
+    const built = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, SYNTH, { id: 'com.example.synth', name: 'Synth', vendor: 'Example', version: '1.0.0' }, { args: ARGS });
     expect(built.voices).toBe(2);
     expect(built.tail).toBeGreaterThan(0.15);
     const host = await ClapHost.load(built.module);
@@ -433,7 +469,7 @@ describe('from a source to its plugin in one step', () => {
     const { worst, peak } = await compare(host, SYNTH, 120, 2, [{ block: 0, key: 57, on: true }, { block: 80, key: 57, on: false }]);
     expect(peak).toBeGreaterThan(0.05);
     expect(worst).toBe(0);
-    const effect = await compilePlugin(fw, compiler, adapter, EFFECT, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0' });
+    const effect = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, EFFECT, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0' });
     expect(effect.voices).toBeUndefined();
     expect([built.description.instrument, effect.description.instrument]).toEqual([true, false]);
     // what the patch declares of itself, where nothing else is said: its name, its author as the vendor, its version
@@ -442,20 +478,20 @@ declare author "Ada";
 declare version "2.1";
 declare license "CC0";
 ${EFFECT}`;
-    const own = await compilePlugin(fw, compiler, adapter, DECLARED, { id: 'com.example.warm-pad' }, { name: 'file-name' });
+    const own = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, DECLARED, { id: 'com.example.warm-pad' }, { name: 'file-name' });
     expect(own.info).toEqual({ id: 'com.example.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
     expect(own.declared.license).toBe('CC0');
     expect((await ClapHost.load(own.module)).descriptor).toMatchObject({ id: 'com.example.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
     // what is given wins; without a declaration the name offered (a file's), then "Plugin"
-    expect((await compilePlugin(fw, compiler, adapter, DECLARED, { id: 'com.example.mine', name: 'Mine', vendor: 'Me' })).info).toMatchObject({ id: 'com.example.mine', name: 'Mine', vendor: 'Me', version: '2.1' });
-    expect((await compilePlugin(fw, compiler, adapter, EFFECT, { id: 'com.example.fx' }, { name: 'file-name' })).info).toMatchObject({ id: 'com.example.fx', name: 'file-name', vendor: 'Faust', version: '1.0.0' });
-    expect((await compilePlugin(fw, compiler, adapter, EFFECT, { id: 'com.example.fx' })).info.name).toBe('Plugin');
+    expect((await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, DECLARED, { id: 'com.example.mine', name: 'Mine', vendor: 'Me' })).info).toMatchObject({ id: 'com.example.mine', name: 'Mine', vendor: 'Me', version: '2.1' });
+    expect((await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, EFFECT, { id: 'com.example.fx' }, { name: 'file-name' })).info).toMatchObject({ id: 'com.example.fx', name: 'file-name', vendor: 'Faust', version: '1.0.0' });
+    expect((await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, EFFECT, { id: 'com.example.fx' })).info.name).toBe('Plugin');
     // the id is the maker's to give (CLAP plugin.h: a reverse URI): none given, none made up
-    await expect(compilePlugin(fw, compiler, adapter, EFFECT)).rejects.toThrow('a plugin needs its id');
+    await expect(compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, EFFECT)).rejects.toThrow('a plugin needs its id');
     // the voices declared the faust2xx way
     expect(voicesOf({ size: 0, inputs: 0, outputs: 1, ui: [], meta: [{ nvoices: '8' }] })).toBe(8);
     // a patch that plays a sample it was not given: said, not built silent
-    await expect(compilePlugin(fw, compiler, adapter, `process = 0, 0 : soundfile("s[url:{'x.wav'}]", 1) : !, !, _;`, { id: 'a.b', name: 'S', vendor: 'E', version: '1' })).rejects.toThrow('the patch plays "x.wav"');
+    await expect(compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, `process = 0, 0 : soundfile("s[url:{'x.wav'}]", 1) : !, !, _;`, { id: 'a.b', name: 'S', vendor: 'E', version: '1' })).rejects.toThrow('the patch plays "x.wav"');
   }, 60_000);
 });
 

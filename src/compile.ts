@@ -59,7 +59,8 @@ export function declaredOf(json: FaustJson): Declared {
   return out;
 }
 
-const withDouble =(args: string) => (/(^|\s)-double(\s|$)/.test(args) ? args : `${args} -double`.trim());
+/** A patch compiled with -double (Faust's argument); else single precision, Faust's default. */
+const isDouble = (args: string) => /(^|\s)-double(\s|$)/.test(args);
 
 /**
  * A patch's two Faust modules: an instrument's voice and its effect (as faustwasm adapts them to each other), or the
@@ -72,10 +73,11 @@ export async function faustParts(
   source: string,
   options: { voices?: number; args?: string } = {},
 ): Promise<{ faust: FaustPart; effect: FaustPart; voices: number | undefined; declared: Declared }> {
-  const args = withDouble(options.args ?? '-ftz 2');
+  const args = options.args ?? '-ftz 2';
+  const double = isDouble(args);
   const partOf = (f: Factory | null): FaustPart => {
     if (!f) throw new Error(compiler.getErrorMessage() || 'the patch did not compile');
-    return { code: new Uint8Array(f.code), json: JSON.parse(f.json) as FaustJson };
+    return { code: new Uint8Array(f.code), json: JSON.parse(f.json) as FaustJson, double };
   };
   const through = async (n: number) => partOf(await compiler.createPolyDSPFactory('through', `process = ${Array(n).fill('_').join(',')};`, args));
   const patch = partOf(await compiler.createPolyDSPFactory('patch', source, args));
@@ -92,7 +94,8 @@ export async function faustParts(
 export type { Sounds };
 
 /**
- * The plugin of a patch: compiled, merged with `adapter` (this package's `faustwasm-webclap.wasm`), its samples carried in it,
+ * The plugin of a patch: compiled, merged with `adapter` (this package's `faustwasm-webclap.wasm` for single precision,
+ * Faust's default, `faustwasm-webclap-double.wasm` for `-double`; or both, the patch's taken), its samples carried in it,
  * its tail measured. What `info` leaves open the patch's own declarations fill: its name (`declare name`, else
  * `options.name` — a file's —, else "Plugin"), its vendor (`declare author`), its version, an id made of its name;
  * `info.voices` as `faustParts` takes it. Returns the plugin, what it was built as (`info`), its description for a page
@@ -101,7 +104,7 @@ export type { Sounds };
 export async function compilePlugin(
   faustwasm: Faustwasm,
   compiler: Compiler,
-  adapter: Uint8Array,
+  adapter: Uint8Array | { single: Uint8Array; double: Uint8Array },
   source: string,
   info: Partial<PluginInfo> = {},
   options: { args?: string; sounds?: Sounds; name?: string } = {},
@@ -128,7 +131,9 @@ export async function compilePlugin(
     ...(voices ? { voices } : {}),
     ...(info.ui ? { ui: info.ui } : {}),
   };
-  const { module, tail } = await buildPlugin(adapter, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));
+  // (one adapter: it must be the patch's precision's; both: the one it takes)
+  const own = adapter instanceof Uint8Array ? adapter : faust.double ? adapter.double : adapter.single;
+  const { module, tail } = await buildPlugin(own, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));
   return {
     module,
     info: resolved,

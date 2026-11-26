@@ -70,7 +70,9 @@ description, gestures. It speaks the page messages the adapter defines.
 
 ## Decisions (P2, taken 26.11.)
 
-1. **Precision**: float by default, as Faust's; `-double` a compiler argument as in Faust (E1 — in work).
+1. **Precision**: single by default, as Faust's; `-double` Faust's own argument (E1 — done: two adapter builds, a patch
+   merged only with its precision's; float as faustwasm's float build, sample for sample; the float maths in double and
+   rounded, as faustwasm's JavaScript ones).
 2. **Bargraphs**: told the page over `clap.webview` only, no CLAP params (E2 — done: the native validator passes
    every example, the page works in WebCLAP's browser-test-host).
 3. **The plugin id**: required, a reverse URI of its maker (E3 — done).

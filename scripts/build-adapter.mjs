@@ -20,6 +20,8 @@ const target = 'wasm32-unknown-unknown';
 const out = path.join(root, 'dist');
 
 execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'inherit' });
+// the single-precision build (Faust's default; the cargo feature "single"), beside the double one
+execFileSync('cargo', ['build', '--release', '--features', 'single', '--target-dir', path.join('target', 'single')], { cwd: crate, stdio: 'inherit' });
 mkdirSync(out, { recursive: true });
 
 /** A file staged whole, at once: written beside and renamed over — a host reading it meanwhile (an IDE starting) reads the
@@ -40,5 +42,6 @@ const { text, count } = cargoNotices({
 });
 stage('THIRD-PARTY-NOTICES.md', text);
 // the adapter last: it is the mark the IDE dates a build by
-stage('faustwasm-webclap.wasm', readFileSync(path.join(crate, 'target', target, 'release', 'faustwasm_webclap.wasm')));
+stage('faustwasm-webclap.wasm', readFileSync(path.join(crate, 'target', 'single', target, 'release', 'faustwasm_webclap.wasm')));
+stage('faustwasm-webclap-double.wasm', readFileSync(path.join(crate, 'target', target, 'release', 'faustwasm_webclap.wasm')));
 console.log(`staged ${out}: the adapter and the notices of ${count} crates`);

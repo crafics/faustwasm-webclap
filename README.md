@@ -26,7 +26,9 @@ Three wasm modules become one:
 | `faust` | the patch compiled by libfaust — an effect, or an instrument's voice |
 | `effect` | an instrument's `effect = …` over the voices' sum, or a module passing its input through |
 
-The Faust modules are compiled with imported memory and `-double` (faustwasm's `createPolyDSPFactory`). What the adapter
+The Faust modules are compiled with imported memory (faustwasm's `createPolyDSPFactory`), in single precision as Faust
+compiles by default, or in double with Faust's own `-double` (`--args "-ftz 2 -double"`); the adapter is built once for
+each (`adapter.wasm`, `adapter-double.wasm`), and a patch is merged only with its precision's. What the adapter
 must know of a patch — its controls, their ranges, which of them the notes play — is written into a config block in
 the adapter's data before the merge (`src/plugin.ts`, `configure`). The merge (`src/merge.ts`) is a small wasm linker
 of its own, in place of binaryen's `wasm-merge`: no dependencies, and it runs in a browser as in Node. No Rust is

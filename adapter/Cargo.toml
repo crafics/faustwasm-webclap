@@ -10,6 +10,10 @@ publish = false
 crate-type = ["cdylib"]
 path = "src/lib.rs"
 
+[features]
+# the Faust modules in single precision (f32), Faust's default; without it double (-double)
+single = []
+
 [dependencies]
 libm = "0.2"
 
