@@ -17,6 +17,9 @@ const within = (v: number, min: number, max: number): number => Math.max(min, Ma
 
 /** The value at a knob's position. */
 export function valueAt(pos: number, min: number, max: number, scale: ControlScale): number {
+  // (the ends are the ends, exactly: exp(ln(max)) is a hair below max — a controller at its top must reach it)
+  if (pos <= 0) return min;
+  if (pos >= 1) return max;
   if (scale === 'log' && min > 0 && max > 0) return within(Math.exp(ln(min) + (ln(max) - ln(min)) * pos), min, max);
   if (scale === 'exp' && min > 0 && max > min) {
     const x = within(min + pos * (max - min), min, max);
