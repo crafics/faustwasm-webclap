@@ -25,7 +25,7 @@ const USAGE = `faustwasm-webclap <patch.dsp> [options]
                       over the ones before it: --ui examples/ui --ui my-look/ (that page, another theme.css)
   --ui-size <WxH>     the page's size (default: 640x400)
   --name <name>       the plugin's name (default: the patch's \`declare name\`, else the file's)
-  --id <id>           its CLAP id, a reverse domain name (default: faust.<name>)
+  --id <id>           its CLAP id, a reverse URI of its maker (com.example.warm-keys) — required
   --vendor <vendor>   (default: the patch's \`declare author\`, else Faust)
   --version <x.y.z>   (default: the patch's \`declare version\`, else 1.0.0)
   --nvoices <n>       a polyphonic instrument of n voices (default: as the patch declares; 0: none)

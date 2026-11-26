@@ -274,7 +274,9 @@ plugin.set('filter/bright', 1200);</code></pre>
         $('build').disabled = true;
         say('Building …');
         try {
-          const built = await compilePlugin(faustwasm, compiler, adapter, $('source').value, { ui: PAGE }, { name: loaded.replace(/[.]dsp$/, '') || 'patch' });
+          // (an id under example.com, the domain kept for examples (RFC 2606): a plugin of your own takes your own)
+          const slug = (loaded.replace(/[.]dsp$/, '') || 'patch').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          const built = await compilePlugin(faustwasm, compiler, adapter, $('source').value, { id: `com.example.${slug}`, ui: PAGE }, { name: loaded.replace(/[.]dsp$/, '') || 'patch' });
           const { host, out } = await render(built.module);
           preview = out;
           draw(out[0]);

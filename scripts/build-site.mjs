@@ -57,7 +57,8 @@ const slugs = readdirSync(examples)
 const list = slugs.map((slug) => {
   const file = `${slug}.dsp`;
   cpSync(path.join(examples, file), path.join(site, 'examples', file));
-  execFileSync(process.execPath, [path.join(dist, 'cli.js'), path.join(examples, file), '--ui', path.join(examples, 'ui'), '--out', path.join(site, 'plugins')], { stdio: ['ignore', 'ignore', 'ignore'] });
+  // (their id: this package's site, crafics.github.io/faustwasm-webclap, reversed)
+  execFileSync(process.execPath, [path.join(dist, 'cli.js'), path.join(examples, file), '--id', `io.github.crafics.faustwasm-webclap.${slug}`, '--ui', path.join(examples, 'ui'), '--out', path.join(site, 'plugins')], { stdio: ['ignore', 'ignore', 'ignore'] });
   const source = readFileSync(path.join(examples, file), 'utf8');
   const declared = (key) => new RegExp(`^declare ${key} +"(.*)";`, 'm').exec(source)?.[1] ?? '';
   // (the bundle is named after the plugin: what the patch declares, else its file)

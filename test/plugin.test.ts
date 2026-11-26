@@ -443,14 +443,16 @@ declare author "Ada";
 declare version "2.1";
 declare license "CC0";
 ${EFFECT}`;
-    const own = await compilePlugin(fw, compiler, adapter, DECLARED, {}, { name: 'file-name' });
-    expect(own.info).toEqual({ id: 'faust.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
+    const own = await compilePlugin(fw, compiler, adapter, DECLARED, { id: 'com.example.warm-pad' }, { name: 'file-name' });
+    expect(own.info).toEqual({ id: 'com.example.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
     expect(own.declared.license).toBe('CC0');
-    expect((await ClapHost.load(own.module)).descriptor).toMatchObject({ id: 'faust.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
+    expect((await ClapHost.load(own.module)).descriptor).toMatchObject({ id: 'com.example.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
     // what is given wins; without a declaration the name offered (a file's), then "Plugin"
-    expect((await compilePlugin(fw, compiler, adapter, DECLARED, { name: 'Mine', vendor: 'Me' })).info).toMatchObject({ id: 'faust.mine', name: 'Mine', vendor: 'Me', version: '2.1' });
-    expect((await compilePlugin(fw, compiler, adapter, EFFECT, {}, { name: 'file-name' })).info).toMatchObject({ id: 'faust.file-name', name: 'file-name', vendor: 'Faust', version: '1.0.0' });
-    expect((await compilePlugin(fw, compiler, adapter, EFFECT)).info.name).toBe('Plugin');
+    expect((await compilePlugin(fw, compiler, adapter, DECLARED, { id: 'com.example.mine', name: 'Mine', vendor: 'Me' })).info).toMatchObject({ id: 'com.example.mine', name: 'Mine', vendor: 'Me', version: '2.1' });
+    expect((await compilePlugin(fw, compiler, adapter, EFFECT, { id: 'com.example.fx' }, { name: 'file-name' })).info).toMatchObject({ id: 'com.example.fx', name: 'file-name', vendor: 'Faust', version: '1.0.0' });
+    expect((await compilePlugin(fw, compiler, adapter, EFFECT, { id: 'com.example.fx' })).info.name).toBe('Plugin');
+    // the id is the maker's to give (CLAP plugin.h: a reverse URI): none given, none made up
+    await expect(compilePlugin(fw, compiler, adapter, EFFECT)).rejects.toThrow('a plugin needs its id');
     // the voices declared the faust2xx way
     expect(voicesOf({ size: 0, inputs: 0, outputs: 1, ui: [], meta: [{ nvoices: '8' }] })).toBe(8);
     // a patch that plays a sample it was not given: said, not built silent

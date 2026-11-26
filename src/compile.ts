@@ -119,8 +119,11 @@ export async function compilePlugin(
 }> {
   const { faust, effect, voices, declared } = await faustParts(faustwasm, compiler, source, { voices: info.voices, args: options.args });
   const name = info.name || declared.name || options.name || 'Plugin';
+  // the id is its maker's to give: a reverse URI (CLAP plugin.h: "eg: com.u-he.diva") — Faust declares none, and one
+  // made of the name collides with another maker's plugin of that name
+  if (!info.id) throw new Error('a plugin needs its id: a reverse URI of its maker, as CLAP asks ("com.u-he.diva") — give it (--id, info.id)');
   const resolved: PluginInfo = {
-    id: info.id || `faust.${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'plugin'}`,
+    id: info.id,
     name,
     vendor: info.vendor || declared.author || 'Faust',
     version: info.version || declared.version || '1.0.0',

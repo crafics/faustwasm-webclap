@@ -4,7 +4,7 @@ A [Faust](https://faust.grame.fr) patch as a WebCLAP plugin: one `.wasm` module 
 imports that speaks [CLAP](https://cleveraudio.org), packed as `<Name>.wclap`.
 
 ```
-npx faustwasm-webclap examples/keys.dsp --name "Warm Keys"
+npx faustwasm-webclap examples/keys.dsp --id com.example.warm-keys --name "Warm Keys"
 → Warm Keys.wclap/          module.wasm, LICENSE, THIRD-PARTY-NOTICES.md
 → Warm Keys.wclap.tar.gz    the same, as a web host takes it
 ```
