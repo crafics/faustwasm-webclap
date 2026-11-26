@@ -27,30 +27,24 @@ afterEach(() => {
 const watching = () => (watch = watchLifecycle(ClapHost));
 
 describe('T1: the plugin lifecycle (clap-helpers, plugin.hxx)', () => {
-  it('the checker reports a host that skips start_processing, and is quiet for one that keeps the order', async () => {
+  it('a caller that skips steps (no start, activated twice, destroyed while active): the host keeps the order', async () => {
     const w = watching();
-    const bad = await ClapHost.load(effect);
-    bad.activate(48000, 128);
-    bad.process();
-    expect(w.violations).toEqual(['Host called clap_plugin.process() without calling clap_plugin.start_processing()']);
-    w.violations.length = 0;
-    const good = await ClapHost.load(effect);
-    good.activate(48000, 128);
-    good.latency();
-    good.tail();
-    expect(good.startProcessing()).toBe(true);
-    good.process();
-    good.stopProcessing();
-    good.deactivate();
-    good.destroy();
+    const host = await ClapHost.load(effect);
+    host.activate(48000, 128);
+    host.process();
+    host.activate(44100, 256);
+    host.process();
+    host.latency();
+    host.tail();
+    host.destroy();
     expect(w.violations).toEqual([]);
   });
 
-  // KNOWN RED (measured 26.11., P1): the package's own ways of playing a plugin. Pinned, so each fix shows; P3 empties them.
+  // (measured 26.11. in P1: it processed without start_processing; the host keeps the order since P3)
   it("measureTail - the build's tail measurement", async () => {
     const w = watching();
     await measureTail(effect);
-    expect([...new Set(w.violations)]).toEqual(['Host called clap_plugin.process() without calling clap_plugin.start_processing()']);
+    expect([...new Set(w.violations)]).toEqual([]);
   });
 
   it("conformance - clap-validator's tests, carried over", async () => {
