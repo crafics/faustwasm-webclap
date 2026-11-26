@@ -19,6 +19,7 @@ import { faustTools } from './faust.js';
 import { measureTail } from '../src/tail.js';
 import { samplesBlob } from '../src/samples.js';
 import { readState, valueMessage } from '../src/ui.js';
+import { numberText, valueTextOf } from '../src/text.js';
 
 const SR = 48000;
 const BLOCK = 128;
@@ -493,6 +494,25 @@ describe('the build refuses what the adapter cannot hold (review 2026-11-20, R1)
     const one = { index: 0, parts: [{ sampleRate: SR, channels: [new Float32Array(4)] }] };
     expect(() => samplesBlob(Array.from({ length: 17 }, () => one))).toThrow('17 soundfiles — a plugin carries at most 16');
     expect(() => samplesBlob(Array.from({ length: 16 }, () => one))).not.toThrow();
+  }, 30_000);
+});
+
+// text.ts: the value's text a host's widget shows is the plugin's own (value_to_text) — one rule, the adapter's
+describe("a value's text: valueTextOf as the plugin writes it", () => {
+  it('the step\'s places always written, the unit after a space, negatives and halves rounded as the plugin rounds', async () => {
+    const host = await pluginOf(`process = _ * (hslider("a", 0, -10, 10, 1) + hslider("b[unit:Hz]", 800, 20, 20000, 0.25)
+      + hslider("c[unit:s]", 0.12, 0.001, 8, 0.001) + hslider("d", 0.5, -1, 1, 0.01) + nentry("e[unit:dB]", -6, -60, 6, 0.1));`);
+    const step: Record<string, number> = { a: 1, b: 0.25, c: 0.001, d: 0.01, e: 0.1 };
+    const unit: Record<string, string> = { b: 'Hz', c: 's', e: 'dB' };
+    const values = [-10, -0.004, -0.005, 0, 0.0005, 0.125, 0.5, 0.71, 1.005, 2, 12.345, 800, 19999.875, 20000];
+    for (const p of host.params) {
+      for (const v of values) {
+        if (v < p.min || v > p.max) continue;
+        expect(valueTextOf(v, step[p.name], unit[p.name]), `${p.name} @${v}`).toBe(host.valueToText(p.id, v));
+      }
+    }
+    expect(numberText(2, 0.001)).toBe('2.000');
+    expect(numberText(0.71, 0.001)).toBe('0.710');
   }, 30_000);
 });
 
