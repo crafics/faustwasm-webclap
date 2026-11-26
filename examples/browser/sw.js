@@ -6,7 +6,7 @@
  * a cache under live/, and this worker answers requests for live/… from there: so the bundle just built can be shown
  * like any other, its page in a frame, exactly the files of its download.
  */
-const LIVE = 'faust-webclap-live';
+const LIVE = 'faustwasm-webclap-live';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));

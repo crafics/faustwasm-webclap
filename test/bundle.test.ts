@@ -38,7 +38,7 @@ describe('a plugin package', () => {
   });
 
   it("the system's tar reads it as the folder <Name>.wclap", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'faust-webclap-'));
+    const dir = mkdtempSync(path.join(tmpdir(), 'faustwasm-webclap-'));
     try {
       const file = path.join(dir, 'Keys.wclap.tar.gz');
       writeFileSync(file, gzipSync(tar('Keys.wclap', pluginPackage(module, 'LICENCE TEXT'))));

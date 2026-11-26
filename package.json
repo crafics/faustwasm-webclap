@@ -1,5 +1,5 @@
 {
-  "name": "@crafics/faust-webclap",
+  "name": "@crafics/faustwasm-webclap",
   "version": "0.1.0",
   "private": true,
   "description": "A Faust patch as a WebCLAP plugin: an adapter (Rust → wasm) merged with the patch's Faust modules into one module without imports.",
@@ -22,10 +22,10 @@
       "types": "./dist/host.d.ts",
       "default": "./dist/host.js"
     },
-    "./adapter.wasm": "./dist/faust-webclap.wasm"
+    "./adapter.wasm": "./dist/faustwasm-webclap.wasm"
   },
   "bin": {
-    "faust-webclap": "dist/cli.js"
+    "faustwasm-webclap": "dist/cli.js"
   },
   "files": [
     "dist",

@@ -5,7 +5,7 @@
  */
 
 /**
- * `faust-webclap <patch.dsp>` — the patch as a WebCLAP plugin: the folder `<Name>.wclap/` (for a CLAP DAW through the
+ * `faustwasm-webclap <patch.dsp>` — the patch as a WebCLAP plugin: the folder `<Name>.wclap/` (for a CLAP DAW through the
  * wclap-bridge) and `<Name>.wclap.tar.gz` (for a web host), beside the patch or in `--out`.
  */
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -18,10 +18,10 @@ import { packageFolder, pluginPackage, tar } from './bundle.js';
 import { compilePlugin } from './compile.js';
 import { INSTANCES } from './memory.js';
 
-const USAGE = `faust-webclap <patch.dsp> [options]
+const USAGE = `faustwasm-webclap <patch.dsp> [options]
 
   --ui <dir>          the plugin's page: a folder with an index.html (examples/ui is one for any patch); the
-                      bundle gets plugin.json and faust-webclap-ui.js beside it. Given again, a folder lies
+                      bundle gets plugin.json and faustwasm-webclap-ui.js beside it. Given again, a folder lies
                       over the ones before it: --ui examples/ui --ui my-look/ (that page, another theme.css)
   --ui-size <WxH>     the page's size (default: 640x400)
   --name <name>       the plugin's name (default: the patch's \`declare name\`, else the file's)
@@ -64,7 +64,7 @@ const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwas
 const faustwasm = await import(pathToFileURL(path.join(dir, 'dist/esm/index.js')).href);
 const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile(path.join(dir, 'libfaust-wasm/libfaust-wasm.js'))));
 const here = path.dirname(fileURLToPath(import.meta.url));
-const adapter = new Uint8Array(readFileSync(path.join(here, 'faust-webclap.wasm')));
+const adapter = new Uint8Array(readFileSync(path.join(here, 'faustwasm-webclap.wasm')));
 
 // the page: its folders' files, by their path in them — a later folder's over an earlier one's
 const page = new Map<string, Uint8Array>();
@@ -104,7 +104,7 @@ const notices = readFileSync(path.join(here, 'THIRD-PARTY-NOTICES.md'));
 if (values.ui) {
   // what the page needs beside its own files: the plugin's description and the module that talks to the plugin
   page.set('plugin.json', new TextEncoder().encode(JSON.stringify(built.description, null, 2)));
-  if (!page.has('faust-webclap-ui.js')) page.set('faust-webclap-ui.js', new Uint8Array(readFileSync(path.join(here, 'ui.js'))));
+  if (!page.has('faustwasm-webclap-ui.js')) page.set('faustwasm-webclap-ui.js', new Uint8Array(readFileSync(path.join(here, 'ui.js'))));
 }
 const files = pluginPackage(built.module, license, new Map([['THIRD-PARTY-NOTICES.md', new Uint8Array(notices)], ...page]));
 const folder = packageFolder(name);

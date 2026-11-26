@@ -92,7 +92,7 @@ export async function faustParts(
 export type { Sounds };
 
 /**
- * The plugin of a patch: compiled, merged with `adapter` (this package's `faust-webclap.wasm`), its samples carried in it,
+ * The plugin of a patch: compiled, merged with `adapter` (this package's `faustwasm-webclap.wasm`), its samples carried in it,
  * its tail measured. What `info` leaves open the patch's own declarations fill: its name (`declare name`, else
  * `options.name` — a file's —, else "Plugin"), its vendor (`declare author`), its version, an id made of its name;
  * `info.voices` as `faustParts` takes it. Returns the plugin, what it was built as (`info`), its description for a page

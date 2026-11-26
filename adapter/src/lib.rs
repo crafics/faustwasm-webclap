@@ -6,7 +6,7 @@
 //! Two Faust modules are merged into it (the wasm backend, external memory, `-double`): "faust" — the patch itself (an
 //! effect) or its voice (an instrument) — and "effect" — an instrument's effect over the voices' sum, or a module that
 //! passes its input through. Their memory and their maths are ours. What it must know of a patch lies in
-//! FAUST_WEBCLAP_CONFIG, filled before the merge.
+//! FAUSTWASM_WEBCLAP_CONFIG, filled before the merge.
 //!
 //! An instrument plays as faustwasm's poly-dsp does, sample for sample: a free voice takes a note at once; with none free
 //! the oldest released voice, else the oldest playing one, is stolen — at the top of the next block it plays its old note
@@ -112,7 +112,7 @@ pub extern "C" fn m_copysign(x: f64, y: f64) -> f64 {
 // 64 params | 68 id[64] | 132 name[64] | 196 vendor[64] | 260 version[16] | 276, 280 unused
 // 284 ui u32 (1: the package carries a page — clap.gui + clap.webview) | 288 tail f64 (seconds; < 0: endless)
 // 296 ui width u32 | 300 ui height u32 | 304 unused
-// 308 samples u32, 312 their length u32 — the segment of the patch's soundfiles (faust-webclap samples.ts; 0, 0 without)
+// 308 samples u32, 312 their length u32 — the segment of the patch's soundfiles (faustwasm-webclap samples.ts; 0, 0 without)
 // 316 the patch's MIDI channel u32 ([midichannel:N]: 1..16; 0 every channel)
 // 320 freq[128] f64 — each MIDI key's frequency as faustwasm computes it (its pow, not ours: the same last bit)
 // 1344 params × { 0 target u32 (0 "faust", 1 "effect"), 4 index u32, 8 min f64, 16 max f64, 24 init f64, 32 step f64,
@@ -136,7 +136,7 @@ const MAX_CH: usize = 8;
 const STOP_LEVEL: f64 = 3162e-8;
 
 #[no_mangle]
-pub static mut FAUST_WEBCLAP_CONFIG: [u8; CFG_LEN] = {
+pub static mut FAUSTWASM_WEBCLAP_CONFIG: [u8; CFG_LEN] = {
     let mut a = [0xAAu8; CFG_LEN];
     let m = *b"FAUSTWC2";
     let mut i = 0;
@@ -148,7 +148,7 @@ pub static mut FAUST_WEBCLAP_CONFIG: [u8; CFG_LEN] = {
 };
 
 unsafe fn cfg(off: usize) -> *const u8 {
-    ptr::addr_of!(FAUST_WEBCLAP_CONFIG).cast::<u8>().add(off)
+    ptr::addr_of!(FAUSTWASM_WEBCLAP_CONFIG).cast::<u8>().add(off)
 }
 unsafe fn cfg_u32(off: usize) -> u32 {
     let mut b = [0u8; 4];
@@ -763,7 +763,7 @@ unsafe fn apply(s: &mut Inst, id: usize, value: f64) {
     }
 }
 
-// ---- samples: faustwasm's soundfiles, made from the segment the build carried (faust-webclap samples.ts) ------------------
+// ---- samples: faustwasm's soundfiles, made from the segment the build carried (faustwasm-webclap samples.ts) ------------------
 const MAX_SOUNDFILES: usize = 16;
 /** faustwasm's Soundfile.MAX_SOUNDFILE_PARTS, and what it gives a part it has no file for. */
 const SF_PARTS: usize = 256;
@@ -889,18 +889,18 @@ unsafe extern "C" fn plugin_init(p: *const clap_plugin) -> bool {
     while v < voices() {
         s.voices[v].dsp = malloc(size) as u32;
         if s.voices[v].dsp == 0 {
-            say(s, LOG_ERROR, b"faust-webclap: init: no memory for a voice (the module's memory maximum is reached)\0");
+            say(s, LOG_ERROR, b"faustwasm-webclap: init: no memory for a voice (the module's memory maximum is reached)\0");
             return false;
         }
         v += 1;
     }
     s.effect = malloc(cfg_u32(16) as usize) as u32;
     if s.effect == 0 {
-        say(s, LOG_ERROR, b"faust-webclap: init: no memory for the effect (the module's memory maximum is reached)\0");
+        say(s, LOG_ERROR, b"faustwasm-webclap: init: no memory for the effect (the module's memory maximum is reached)\0");
         return false;
     }
     if !make_soundfiles() {
-        say(s, LOG_ERROR, b"faust-webclap: init: no memory for the samples (the module's memory maximum is reached)\0");
+        say(s, LOG_ERROR, b"faustwasm-webclap: init: no memory for the samples (the module's memory maximum is reached)\0");
         return false;
     }
     s.has_clock = sync_controls(s, SYNC_CLOCK, None);
@@ -927,7 +927,7 @@ unsafe extern "C" fn plugin_activate(p: *const clap_plugin, sample_rate: f64, _m
             if s.in_[c] == 0 || s.temp[c] == 0 || s.mix[c] == 0 || s.out[c] == 0 {
                 // (the memory's maximum reached: a later activate makes them again)
                 s.max_frames = 0;
-                say(s, LOG_ERROR, b"faust-webclap: activate: no memory for the audio buffers (the module's memory maximum is reached; fewer frames may fit)\0");
+                say(s, LOG_ERROR, b"faustwasm-webclap: activate: no memory for the audio buffers (the module's memory maximum is reached; fewer frames may fit)\0");
                 return false;
             }
             c += 1;
@@ -1999,7 +1999,7 @@ unsafe extern "C" fn state_load(p: *const clap_plugin, stream: *const clap_istre
     let s = inst(p);
     let mut head = [0u8; 8];
     if !read_all(stream, head.as_mut_ptr(), 8) || &head[..4] != b"FCS1" {
-        say(s, LOG_ERROR, b"faust-webclap: state: not a state of this plugin (no FCS1 head) - the settings stay as they are\0");
+        say(s, LOG_ERROR, b"faustwasm-webclap: state: not a state of this plugin (no FCS1 head) - the settings stay as they are\0");
         return false;
     }
     let n = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
@@ -2011,7 +2011,7 @@ unsafe extern "C" fn state_load(p: *const clap_plugin, stream: *const clap_istre
     while k < n {
         let mut b = [0u8; 12];
         if !read_all(stream, b.as_mut_ptr(), 12) {
-            say(s, LOG_ERROR, b"faust-webclap: state: cut short - nothing of it is taken, the settings stay as they are\0");
+            say(s, LOG_ERROR, b"faustwasm-webclap: state: cut short - nothing of it is taken, the settings stay as they are\0");
             return false;
         }
         // (a saved value of a control this build has no more is read and dropped)
@@ -2479,27 +2479,27 @@ unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *const c_voi
         return tell_host(s);
     }
     if b.is_null() || size < 5 {
-        say(s, LOG_WARNING, b"faust-webclap: page: a message too short to read - dropped\0");
+        say(s, LOG_WARNING, b"faustwasm-webclap: page: a message too short to read - dropped\0");
         return false;
     }
     if s.pending_n >= MAX_PENDING {
-        say(s, LOG_WARNING, b"faust-webclap: page: too many changes before the host's next process or flush - dropped\0");
+        say(s, LOG_WARNING, b"faustwasm-webclap: page: too many changes before the host's next process or flush - dropped\0");
         return false;
     }
     let kind = *b as u16;
     let id = u32::from_le_bytes([*b.add(1), *b.add(2), *b.add(3), *b.add(4)]);
     let index = index_of(id);
     if index == usize::MAX {
-        say(s, LOG_WARNING, b"faust-webclap: page: a param id this plugin does not have - dropped\0");
+        say(s, LOG_WARNING, b"faustwasm-webclap: page: a param id this plugin does not have - dropped\0");
         return false;
     }
     if is_output(index) {
-        say(s, LOG_WARNING, b"faust-webclap: page: a read-only param (a bargraph) cannot be set - dropped\0");
+        say(s, LOG_WARNING, b"faustwasm-webclap: page: a read-only param (a bargraph) cannot be set - dropped\0");
         return false;
     }
     let value = if kind == EV_PARAM_VALUE {
         if size < 13 {
-            say(s, LOG_WARNING, b"faust-webclap: page: a value message without its value - dropped\0");
+            say(s, LOG_WARNING, b"faustwasm-webclap: page: a value message without its value - dropped\0");
             return false;
         }
         let mut v = [0u8; 8];
@@ -2514,7 +2514,7 @@ unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *const c_voi
     } else if kind == EV_PARAM_GESTURE_BEGIN || kind == EV_PARAM_GESTURE_END {
         0.0
     } else {
-        say(s, LOG_WARNING, b"faust-webclap: page: a message of a kind this plugin does not know - dropped\0");
+        say(s, LOG_WARNING, b"faustwasm-webclap: page: a message of a kind this plugin does not know - dropped\0");
         return false;
     };
     // a value right after a value of the same param takes its place: a drag of any length is its begin, one value, its

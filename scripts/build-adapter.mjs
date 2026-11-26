@@ -4,7 +4,7 @@
  */
 
 /**
- * The adapter built (Rust, the wasm32-unknown-unknown target) and staged as the package ships it: `dist/faust-webclap.wasm`
+ * The adapter built (Rust, the wasm32-unknown-unknown target) and staged as the package ships it: `dist/faustwasm-webclap.wasm`
  * and `dist/THIRD-PARTY-NOTICES.md` — the crates compiled into it (and so into every plugin made with it), each with its
  * own licence files.
  */
@@ -34,11 +34,11 @@ const stage = (name, data) => {
 const { text, count } = cargoNotices({
   manifest: path.join(crate, 'Cargo.toml'),
   target,
-  self: 'faust-webclap',
+  self: 'faustwasm-webclap',
   title: 'The plugin adapter — third-party notices',
-  intro: ['The part of a plugin that speaks CLAP (faust-webclap) is built from these Rust crates. Each keeps its licence; their own', 'licence files follow below.'],
+  intro: ['The part of a plugin that speaks CLAP (faustwasm-webclap) is built from these Rust crates. Each keeps its licence; their own', 'licence files follow below.'],
 });
 stage('THIRD-PARTY-NOTICES.md', text);
 // the adapter last: it is the mark the IDE dates a build by
-stage('faust-webclap.wasm', readFileSync(path.join(crate, 'target', target, 'release', 'faust_webclap.wasm')));
+stage('faustwasm-webclap.wasm', readFileSync(path.join(crate, 'target', target, 'release', 'faustwasm_webclap.wasm')));
 console.log(`staged ${out}: the adapter and the notices of ${count} crates`);

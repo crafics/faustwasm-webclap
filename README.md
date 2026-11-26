@@ -1,10 +1,10 @@
-# faust-webclap
+# faustwasm-webclap
 
 A [Faust](https://faust.grame.fr) patch as a WebCLAP plugin: one `.wasm` module without
 imports that speaks [CLAP](https://cleveraudio.org), packed as `<Name>.wclap`.
 
 ```
-npx faust-webclap examples/keys.dsp --name "Warm Keys"
+npx faustwasm-webclap examples/keys.dsp --name "Warm Keys"
 → Warm Keys.wclap/          module.wasm, LICENSE, THIRD-PARTY-NOTICES.md
 → Warm Keys.wclap.tar.gz    the same, as a web host takes it
 ```
@@ -70,10 +70,10 @@ Limits: 32 voices, 8 channels, one audio port in and out, 16 soundfiles; as many
 
 ```ts
 import { readFileSync } from 'node:fs';
-import { compilePlugin, pluginPackage, packageFolder, tar } from '@crafics/faust-webclap';
+import { compilePlugin, pluginPackage, packageFolder, tar } from '@crafics/faustwasm-webclap';
 
 // faustwasm and a FaustCompiler of it, loaded as you load them (in Node: src/cli.ts shows how)
-const adapter = new Uint8Array(readFileSync(new URL(import.meta.resolve('@crafics/faust-webclap/adapter.wasm'))));
+const adapter = new Uint8Array(readFileSync(new URL(import.meta.resolve('@crafics/faustwasm-webclap/adapter.wasm'))));
 const { module, info, description, tail } = await compilePlugin(faustwasm, compiler, adapter, source, {
   id: 'com.example.warm-keys', // what is left out the patch's own `declare name / author / version` fill
 });
@@ -83,7 +83,7 @@ const archive = tar(packageFolder(info.name), files); // gzip it: zlib, or a bro
 
 Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
 `ClapHost` is a small CLAP host for the plugins made here — the tests and the tail measurement play through it. On
-its own (`@crafics/faust-webclap/host`, no imports) it plays in an AudioWorklet too, which has no `TextEncoder`.
+its own (`@crafics/faustwasm-webclap/host`, no imports) it plays in an AudioWorklet too, which has no `TextEncoder`.
 
 ## A page for your plugin
 
@@ -92,10 +92,10 @@ beside it what the page needs to reach the plugin:
 
 - `plugin.json` — what the plugin is: its controls (their CLAP id, path, Faust address, groups, label, widget, range, step, unit,
   `[scale:log]`, `[style:…]` and a menu's named values) and its bargraphs (path, label, Faust address, range);
-- `faust-webclap-ui.js` — one small module without dependencies that talks to the plugin.
+- `faustwasm-webclap-ui.js` — one small module without dependencies that talks to the plugin.
 
 ```js
-import { connect } from './faust-webclap-ui.js';
+import { connect } from './faustwasm-webclap-ui.js';
 
 const plugin = await connect();
 plugin.description.params; // every control of the patch

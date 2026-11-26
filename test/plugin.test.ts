@@ -62,7 +62,7 @@ beforeAll(async () => {
   compiler = new fw.FaustCompiler(new fw.LibFaust(await fw.instantiateFaustModuleFromFile(path.join(dir, 'libfaust-wasm/libfaust-wasm.js'))));
   const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
   execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'pipe' });
-  adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faust_webclap.wasm')));
+  adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
 }, 180_000);
 
 /** A patch's two Faust modules as the build makes them: an instrument's voice and effect, or the patch and a pass-through. */
@@ -536,7 +536,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect(host.logs).toEqual([]);
     expect(host.loadState(new Uint8Array([1, 2, 3]))).toBe(false);
     // why, told the host (clap.log, CLAP_LOG_ERROR) — not only a `false`
-    expect(host.logs).toEqual([{ severity: 3, message: 'faust-webclap: state: not a state of this plugin (no FCS1 head) - the settings stay as they are' }]);
+    expect(host.logs).toEqual([{ severity: 3, message: 'faustwasm-webclap: state: not a state of this plugin (no FCS1 head) - the settings stay as they are' }]);
     // a state cut short changes nothing — not even the values before the cut (the host would not hear of them) — said
     host.flush([
       { time: 0, type: 'param', id: bright, value: 700 },
@@ -545,7 +545,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect(host.loadState(saved.slice(0, 8 + 12))).toBe(false);
     expect([host.value(bright), host.value(echo)]).toEqual([700, 0.1]);
     expect(host.rescansAsked).toBe(1);
-    expect(host.logs.at(-1)).toEqual({ severity: 3, message: 'faust-webclap: state: cut short - nothing of it is taken, the settings stay as they are' });
+    expect(host.logs.at(-1)).toEqual({ severity: 3, message: 'faustwasm-webclap: state: cut short - nothing of it is taken, the settings stay as they are' });
     // a control added before them: theirs come back, the new one keeps its own
     // (a control the sound uses — one it did not use, Faust would drop — and named before them: the places move)
     const grown = await pluginOf(
@@ -914,7 +914,7 @@ effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     host.process([{ time: 0, type: 'param', id: fx.id, value: 0.1 }]);
     expect(host.value(fx.id)).toBe(0.75);
     expect(host.fromPage(valueMessage(fx.id, 0.1))).toBe(false);
-    expect(host.logs).toEqual([{ severity: 2, message: 'faust-webclap: page: a read-only param (a bargraph) cannot be set - dropped' }]);
+    expect(host.logs).toEqual([{ severity: 2, message: 'faustwasm-webclap: page: a read-only param (a bargraph) cannot be set - dropped' }]);
   }, 30_000);
 
   it('a host reads the bargraphs without a page too: by get_value, and each change as a value event of the block', async () => {

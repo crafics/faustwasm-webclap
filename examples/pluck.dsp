@@ -1,6 +1,6 @@
 // An instrument: a plucked string (Karplus–Strong), eight voices.
 declare name "Pluck";
-declare author "faust-webclap";
+declare author "faustwasm-webclap";
 declare version "1.0.0";
 declare license "MIT";
 declare description "A plucked string after Karplus and Strong: a burst of noise in a tuned delay that slowly loses its highs.";

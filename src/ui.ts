@@ -6,9 +6,9 @@
 /**
  * The page's side of a plugin: what a page (the plugin's `index.html`, in the host's webview) needs to show the plugin
  * and to play its controls. One module without imports — the command puts it into the bundle as
- * `faust-webclap-ui.js`, beside `plugin.json` (the plugin's description):
+ * `faustwasm-webclap-ui.js`, beside `plugin.json` (the plugin's description):
  *
- *   import { connect } from './faust-webclap-ui.js';
+ *   import { connect } from './faustwasm-webclap-ui.js';
  *   const plugin = await connect();
  *   plugin.host;                           // the host's own name: a page may look at home in it
  *   plugin.onState((state) => …);          // every picture: the params' values (the bargraphs' too), the transport

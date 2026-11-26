@@ -132,7 +132,7 @@ export class ClapHost {
   /** Where this host says the plugin's bundle is (clap_entry.init) — the plugin's page is a `file:` URI under it. */
   static readonly BUNDLE = '/plugin.wclap';
   /** The name this host gives itself (clap_host.name) — a plugin's page may look by it; set before a plugin is loaded. */
-  static NAME = 'faust-webclap host';
+  static NAME = 'faustwasm-webclap host';
   readonly descriptor: { id: string; name: string; vendor: string; version: string; features: string[] };
   readonly params: ClapParam[] = [];
   readonly audioIn: number;

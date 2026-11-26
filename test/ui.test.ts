@@ -39,7 +39,7 @@ beforeAll(async () => {
   const compiler = new fw.FaustCompiler(new fw.LibFaust(await fw.instantiateFaustModuleFromFile(path.join(dir, 'libfaust-wasm/libfaust-wasm.js'))));
   const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
   execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'pipe' });
-  const adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faust_webclap.wasm')));
+  const adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
   const { faust, effect } = await faustParts(fw, compiler, SOURCE, { voices: 2 });
   description = pluginDescription(faust.json, effect.json, INFO);
   host = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));

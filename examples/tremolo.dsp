@@ -1,6 +1,6 @@
 // An effect with an output of its own: the LFO, shown by a bargraph.
 declare name "Tremolo";
-declare author "faust-webclap";
+declare author "faustwasm-webclap";
 declare version "1.0.0";
 declare license "MIT";
 declare description "A tremolo you can watch: a bargraph follows its LFO, and a menu picks the LFO's shape.";

@@ -1,6 +1,6 @@
 // An effect: a stereo echo whose repeats grow darker.
 declare name "Tape Echo";
-declare author "faust-webclap";
+declare author "faustwasm-webclap";
 declare version "1.0.0";
 declare license "MIT";
 declare description "A stereo echo. Each repeat passes a low-pass, so the tail darkens like tape.";

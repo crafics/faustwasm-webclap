@@ -1,6 +1,6 @@
 // A small instrument: four voices, a filter, an echo.
 declare name "Faust Keys";
-declare author "faust-webclap";
+declare author "faustwasm-webclap";
 declare version "1.0.0";
 declare license "MIT";
 declare description "A small polyphonic synth: saw or square through a low-pass, with an echo over all voices.";

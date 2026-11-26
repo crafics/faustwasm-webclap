@@ -9,7 +9,7 @@
  * instrument's voice) and "effect" (an instrument's effect, or a module passing its input through). Both compiled with
  * imported memory and `-double`, as faustwasm's createPolyDSPFactory compiles them.
  *
- * The block's layout is the adapter's (adapter/src/lib.rs, FAUST_WEBCLAP_CONFIG) — the two change together.
+ * The block's layout is the adapter's (adapter/src/lib.rs, FAUSTWASM_WEBCLAP_CONFIG) — the two change together.
  */
 import { mergeWasm } from './merge.js';
 import { samplesBlob, withData, type PluginSample } from './samples.js';

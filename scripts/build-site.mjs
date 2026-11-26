@@ -26,7 +26,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const site = path.join(root, 'site');
 const dist = path.join(root, 'dist');
 const examples = path.join(root, 'examples');
-if (!existsSync(path.join(dist, 'index.js')) || !existsSync(path.join(dist, 'faust-webclap.wasm'))) throw new Error('nothing built yet: npm run build');
+if (!existsSync(path.join(dist, 'index.js')) || !existsSync(path.join(dist, 'faustwasm-webclap.wasm'))) throw new Error('nothing built yet: npm run build');
 
 rmSync(site, { recursive: true, force: true });
 mkdirSync(path.join(site, 'lib'), { recursive: true });
