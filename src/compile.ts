@@ -114,8 +114,6 @@ export async function compilePlugin(
   effect: FaustJson;
   voices: number | undefined;
   tail: number;
-  /** Its memory's declared maximum, in 64 KiB pages (memory.ts). */
-  memoryPages: number;
 }> {
   const { faust, effect, voices, declared } = await faustParts(faustwasm, compiler, source, { voices: info.voices, args: options.args });
   const name = info.name || declared.name || options.name || 'Plugin';
@@ -130,10 +128,9 @@ export async function compilePlugin(
     ...(voices ? { voices } : {}),
     ...(info.ui ? { ui: info.ui } : {}),
   };
-  const { module, tail, memoryPages } = await buildPlugin(adapter, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));
+  const { module, tail } = await buildPlugin(adapter, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));
   return {
     module,
-    memoryPages,
     info: resolved,
     description: pluginDescription(faust.json, effect.json, resolved),
     declared,

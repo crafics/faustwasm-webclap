@@ -16,7 +16,6 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { packageFolder, pluginPackage, tar } from './bundle.js';
 import { compilePlugin } from './compile.js';
-import { INSTANCES } from './memory.js';
 
 const USAGE = `faustwasm-webclap <patch.dsp> [options]
 
@@ -116,4 +115,4 @@ for (const [p, bytes] of files) {
 }
 writeFileSync(path.join(out, `${folder}.tar.gz`), gzipSync(tar(files)));
 const tail = built.tail < 0 ? 'endless' : `${built.tail.toFixed(2)} s`;
-console.log(`${path.join(out, folder)} (+ .tar.gz): "${name}" ${built.info.version} by ${built.info.vendor}, ${built.voices ? `an instrument of ${built.voices} voices` : built.faust.inputs ? 'an effect' : 'an instrument'}, tail ${tail}, memory at most ${((built.memoryPages * 65536) / 1048576).toFixed(0)} MiB (${INSTANCES} of it)${values.ui ? ', with its page' : ''}`);
+console.log(`${path.join(out, folder)} (+ .tar.gz): "${name}" ${built.info.version} by ${built.info.vendor}, ${built.voices ? `an instrument of ${built.voices} voices` : built.faust.inputs ? 'an effect' : 'an instrument'}, tail ${tail}${values.ui ? ', with its page' : ''}`);

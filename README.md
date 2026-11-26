@@ -59,9 +59,9 @@ needed to make a plugin — the built adapter ships with the package.
   one sets it (not the host, the page, a state or a controller); a state carries only the controls. `ClapHost` keeps the
   latest of each: `output(id)`; `plugin.json` lists them among the params (`isOutput`).
 
-**Memory's maximum**: a build measures what one more instance takes (activated at 192 kHz, 8192 frames) and declares
-its memory's maximum for 16 instances (`INSTANCES`) — a web host keeps no 2 GiB for it (wclap-host-js: "declare
-realistic memory limits at build time"). The 17th instance in one module fails to start (no trap).
+**Memory**: the module's own (exported), with no maximum declared — it grows as the instances in it need, as many as
+a host makes (the wclap-bridge keeps one module for every track of a plugin). The advice to declare a realistic
+maximum (wclap-host-js, "Plug-in memory") is for an imported memory, which a host makes.
 
 Limits: 32 voices, 8 channels, one audio port in and out, 16 soundfiles; as many params as the config block holds
 (`MAX_PARAMS`, 401 — controls and bargraphs together).
