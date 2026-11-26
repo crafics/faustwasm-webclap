@@ -12,9 +12,6 @@ let loaded: Promise<{ fw: any; compiler: any; adapter: Uint8Array; adapterSingle
 
 /** faustwasm, its compiler and both adapters (`adapter` the double one), loaded once. */
 export function faustTools() {
-  return load();
-}
-function load() {
   return (loaded ??= (async () => {
     const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
     const fw = await import(pathToFileURL(path.join(dir, 'dist/esm/index.js')).href);
@@ -34,7 +31,7 @@ export type Precision = (typeof PRECISIONS)[number];
 
 /** `source` as a plugin module with the id `id`: an instrument with `voices`, else an effect; in `precision`. */
 export async function moduleOf(source: string, id: string, voices = 0, precision: Precision = 'double'): Promise<Uint8Array<ArrayBuffer>> {
-  const { fw, compiler, adapter, adapterSingle } = await load();
+  const { fw, compiler, adapter, adapterSingle } = await faustTools();
   const parts = await faustParts(fw, compiler, source, { voices, args: precision === 'double' ? '-ftz 2 -double' : '-ftz 2' });
   return pluginModule(precision === 'double' ? adapter : adapterSingle, parts.faust, parts.effect, { id, name: id.split('.').pop()!, vendor: 'Example', version: '1.0.0', ...(voices ? { voices } : {}) }, []);
 }

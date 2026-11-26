@@ -6,14 +6,10 @@
 // A plugin's page and the plugin understand each other: the page's messages (src/ui.ts) given to the built plugin as a
 // host hands them over, the plugin's answer read by the page's own reader — and plugin.json names what the plugin has.
 
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { faustParts } from '../src/compile.js';
 import { ClapHost } from '@crafics/webclap-host';
+import { faustTools } from './faust.js';
 import { pluginDescription, pluginModule, type PluginInfo } from '../src/plugin.js';
 import { askMessage, gestureMessage, hostMessage, readHost, readState, valueMessage, type PluginDescription } from '../src/ui.js';
 
@@ -34,12 +30,7 @@ let host: ClapHost;
 let description: PluginDescription;
 
 beforeAll(async () => {
-  const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
-  const fw = await import(pathToFileURL(path.join(dir, 'dist/esm/index.js')).href);
-  const compiler = new fw.FaustCompiler(new fw.LibFaust(await fw.instantiateFaustModuleFromFile(path.join(dir, 'libfaust-wasm/libfaust-wasm.js'))));
-  const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
-  execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'pipe' });
-  const adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
+  const { fw, compiler, adapter } = await faustTools();
   const { faust, effect } = await faustParts(fw, compiler, SOURCE, { voices: 2, args: '-ftz 2 -double' });
   description = pluginDescription(faust.json, effect.json, INFO);
   host = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));

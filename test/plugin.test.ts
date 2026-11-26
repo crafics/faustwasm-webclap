@@ -11,15 +11,11 @@
 //
 // The adapter is built here (cargo, the wasm32 target; a build that is fresh takes a moment).
 
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compilePlugin, faustParts, voicesOf } from '../src/compile.js';
 import { ClapHost, conformance, type ClapEvent } from '@crafics/webclap-host';
 import { isDouble, paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
+import { faustTools } from './faust.js';
 import { measureTail } from '../src/tail.js';
 import { samplesBlob } from '../src/samples.js';
 import { readState, valueMessage } from '../src/ui.js';
@@ -57,14 +53,7 @@ let adapter: Uint8Array;
 let adapterSingle: Uint8Array;
 
 beforeAll(async () => {
-  const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
-  fw = await import(pathToFileURL(path.join(dir, 'dist/esm/index.js')).href);
-  compiler = new fw.FaustCompiler(new fw.LibFaust(await fw.instantiateFaustModuleFromFile(path.join(dir, 'libfaust-wasm/libfaust-wasm.js'))));
-  const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
-  execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'pipe' });
-  adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
-  execFileSync('cargo', ['build', '--release', '--features', 'single', '--target-dir', path.join('target', 'single')], { cwd: crate, stdio: 'pipe' });
-  adapterSingle = new Uint8Array(readFileSync(path.join(crate, 'target', 'single', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
+  ({ fw, compiler, adapter, adapterSingle } = await faustTools());
 }, 180_000);
 
 /** A patch's two Faust modules as the build makes them: an instrument's voice and effect, or the patch and a pass-through. */

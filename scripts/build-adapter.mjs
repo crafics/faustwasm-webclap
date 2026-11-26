@@ -41,7 +41,7 @@ const { text, count } = cargoNotices({
   intro: ['The part of a plugin that speaks CLAP (faustwasm-webclap) is built from these Rust crates. Each keeps its licence; their own', 'licence files follow below.'],
 });
 stage('THIRD-PARTY-NOTICES.md', text);
-// the adapter last: it is the mark the IDE dates a build by
-stage('faustwasm-webclap.wasm', readFileSync(path.join(crate, 'target', 'single', target, 'release', 'faustwasm_webclap.wasm')));
 stage('faustwasm-webclap-double.wasm', readFileSync(path.join(crate, 'target', target, 'release', 'faustwasm_webclap.wasm')));
+// the (single) adapter last: it is the mark the IDE dates a build by
+stage('faustwasm-webclap.wasm', readFileSync(path.join(crate, 'target', 'single', target, 'release', 'faustwasm_webclap.wasm')));
 console.log(`staged ${out}: the adapter and the notices of ${count} crates`);

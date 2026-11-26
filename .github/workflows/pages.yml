@@ -34,11 +34,14 @@ jobs:
           GH_TOKEN: ${{ secrets.WEBCLAP_HOST_TOKEN }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
-          if git ls-remote --exit-code --heads "https://x-access-token:$GH_TOKEN@github.com/crafics/webclap-host.git" "$BRANCH" > /dev/null; then
-            echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=master" >> "$GITHUB_OUTPUT"
-          fi
+          set +e
+          git ls-remote --exit-code "https://x-access-token:$GH_TOKEN@github.com/crafics/webclap-host.git" "refs/heads/$BRANCH" > /dev/null
+          found=$?
+          set -e
+          # (0: the twin branch is there; 2: it is not - master; anything else, as a refused token: stop and say so)
+          if [ $found -eq 0 ]; then echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"
+          elif [ $found -eq 2 ]; then echo "ref=master" >> "$GITHUB_OUTPUT"
+          else echo "webclap-host not readable (git ls-remote exit $found): WEBCLAP_HOST_TOKEN?"; exit 1; fi
       - uses: actions/checkout@v7
         with:
           repository: crafics/webclap-host

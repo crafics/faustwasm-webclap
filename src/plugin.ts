@@ -11,7 +11,7 @@
  *
  * The block's layout is the adapter's (adapter/src/lib.rs, FAUSTWASM_WEBCLAP_CONFIG) — the two change together.
  */
-import { mergeWasm } from './merge.js';
+import { mergeWasm, exportNames } from './merge.js';
 import { samplesBlob, withData, type PluginSample } from './samples.js';
 import type { PluginDescription } from './ui.js';
 
@@ -54,15 +54,9 @@ export interface FaustPart {
 export function isDouble(part: FaustPart): boolean {
   return /(^|\s)-double(\s|$)/.test(part.json.compile_options ?? '');
 }
-const SINGLE_MARK = new TextEncoder().encode('faustwasm_webclap_single');
-/** Whether an adapter is the single-precision build: its own export says so (its name in the export section, found in
- *  the bytes - no compile). */
+/** Whether an adapter is the single-precision build: its own export says so (its export section read - no compile). */
 export function adapterIsSingle(adapter: Uint8Array): boolean {
-  outer: for (let i = 0; i + SINGLE_MARK.length <= adapter.length; i++) {
-    for (let k = 0; k < SINGLE_MARK.length; k++) if (adapter[i + k] !== SINGLE_MARK[k]) continue outer;
-    return true;
-  }
-  return false;
+  return exportNames(adapter).includes('faustwasm_webclap_single');
 }
 export interface PluginInfo {
   /** Its CLAP id, a reverse domain name: `com.example.warm-keys`. */

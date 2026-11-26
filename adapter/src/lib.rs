@@ -175,8 +175,8 @@ pub extern "C" fn m_copysign(x: f64, y: f64) -> f64 {
 // 1344 params × { 0 target u32 (0 "faust", 1 "effect"), 4 index u32, 8 min f64, 16 max f64, 24 init f64, 32 step f64,
 //                40 name[32], 72 unit[16], 88 flags u32 (1 stepped, PARAM_OUTPUT a bargraph, PARAM_HIDDEN [hidden:1]),
 //                92 clap id u32 (a hash of its Faust path: stable), 96 module[64] (the groups it lies in, `a/b`) }
-//                — the controls, then the bargraphs: CLAP's read-only params (a bargraph's target: 0 "faust", read from
-//                voice 0, 1 "effect" — as faustwasm reads a poly patch's output from its effect, else voice 0)
+//                — the controls, then the bargraphs: no CLAP params, told the page only (a bargraph's target: 0 "faust",
+//                read from voice 0, 1 "effect" — as faustwasm reads a poly patch's output from its effect, else voice 0)
 // the menus' table (config 52, from the block's start): menus × { 0 param u32 (its place above), 8 value f64, 16 label[24] }
 // — a control's named values (`[style:menu{…}]`, `[style:radio{…}]`)
 // (64 KB: about 400 controls)
@@ -2211,7 +2211,7 @@ static NOTE_NAME: clap_plugin_note_name = clap_plugin_note_name { count: note_na
 // remote-controls (ext/remote-controls.h, "clap.remote-controls/2"): pages of 8 for a hardware controller, from Faust's
 // groups — each group with controls a page in the params' order (more than 8: "name 1", "name 2" …), named by its last
 // group, its section the group above it; controls outside any group are the plugin's own page, named as the plugin.
-// Not on a page: a bargraph (read-only) and a [hidden:1] control.
+// Not on a page: a [hidden:1] control (a bargraph is no param at all).
 #[repr(C)]
 pub struct clap_remote_controls_page {
     section_name: [c_char; 256],
@@ -2483,7 +2483,7 @@ unsafe extern "C" fn webview_resource(_p: *const clap_plugin, _path: *const c_ch
 
 /** What the page is told when it asks (a message of kind 0), little endian: 0 kind u8 (1) | 1 playing u8 | 2 params u16 |
  *  4 unused u32 | 8 tempo f64 | 16 the song's beat f64 | 24 for each param — the controls, then the bargraphs (as the
- *  last block left them, tell_outputs) —: its id u32, its value f64. */
+ *  last block left them, read_outputs) —: its id u32, its value f64. */
 const TOLD_HEAD: usize = 24;
 /** What the page is told when it asks where it is (a message of kind 2): 0 kind u8 (2), then the host's own name
  *  (clap_host.name, UTF-8, at most 127 bytes) — a page may look at home in the host it is shown in. */

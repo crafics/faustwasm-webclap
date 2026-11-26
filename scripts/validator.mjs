@@ -51,7 +51,8 @@ export function validateNative({ bundle, id, validator = process.env.CLAP_VALIDA
     for (let k = 0; k < runs; k++) {
       // (a validator or bridge that hangs is stopped: the run then counts as crashed, no result)
       const r = spawnSync(validator, ['validate', bridge, '-p', `wclap:${id}`, '--json'], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: TIMEOUT_MS });
-      const json = (r.stdout ?? '').indexOf('{');
+      // (the report is the JSON from the line that starts with '{' - a line logged before it may hold a brace too)
+      const json = (r.stdout ?? '').search(/^\{/m);
       let results = null;
       try {
         results = json >= 0 ? JSON.parse(r.stdout.slice(json)).results : null;

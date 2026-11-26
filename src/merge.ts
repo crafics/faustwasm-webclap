@@ -113,6 +113,10 @@ function constExpr(r: Reader, out: Out, map: Pick<IndexMap, 'func' | 'global'>):
 }
 const same = { func: (i: number) => i, global: (i: number) => i };
 
+/** A module's export names (its export section read). */
+export function exportNames(bytes: Uint8Array): string[] {
+  return parse(bytes).exports.map((e) => e.name);
+}
 function parse(bytes: Uint8Array): Module {
   if (bytes[0] !== 0 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) throw new Error('not a wasm module');
   const r = new Reader(bytes, 8);

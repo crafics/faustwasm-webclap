@@ -17,7 +17,7 @@ import { gzipSync } from 'node:zlib';
 import { packageFolder, pluginPackage, tar } from './bundle.js';
 import { compilePlugin } from './compile.js';
 
-const USAGE = `faustwasm-webclap <patch.dsp> [options]
+const USAGE = `faustwasm-webclap <patch.dsp> --id <id> [options]
 
   --ui <dir>          the plugin's page: a folder with an index.html (examples/ui is one for any patch); the
                       bundle gets plugin.json and faustwasm-webclap-ui.js beside it. Given again, a folder lies
@@ -51,6 +51,10 @@ const { values, positionals } = parseArgs({
 if (values.help || positionals.length !== 1) {
   console.log(USAGE);
   process.exit(values.help ? 0 : 1);
+}
+if (!values.id) {
+  console.error('--id: a plugin needs its id, a reverse URI of its maker (com.example.warm-keys), as CLAP asks');
+  process.exit(1);
 }
 
 const file = path.resolve(positionals[0]);
