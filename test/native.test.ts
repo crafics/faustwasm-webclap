@@ -18,15 +18,9 @@ const PATCHES = [
   { name: 'an effect with a control and a bargraph', id: 'com.example.native.metered', voices: 0, source: 'import("stdfaust.lib");\ndepth = hslider("depth", 0.5, 0, 1, 0.01);\nprocess = par(i, 2, *(1 - depth * (os.osc(5) + 1) / 2)) : (_ <: attach(_, an.amp_follower(0.1) : hbargraph("level", 0, 1))), _;\n' },
 ];
 
-/**
- * KNOWN RED, measured 26.11. (P1): a bargraph is a read-only param whose value follows the sound, and the validator
- * compares every param — natively and carried over alike. (This patch fails one of the three Tremolo fails: whether
- * the two param-set tests see the bargraph move depends on what it follows.) Pinned, so a fix shows; P2 decides how a
- * meter is told.
- */
-const KNOWN: Record<string, string[]> = {
-  'an effect with a control and a bargraph': ['param-set-wrong-namespace'],
-};
+/** What the validator fails, by patch — none. (Measured 26.11., P1: the patch with a bargraph failed
+ *  param-set-wrong-namespace while a bargraph was a read-only param; since E2 it is no param.) */
+const KNOWN: Record<string, string[]> = {};
 
 const ready = !!(process.env.CLAP_VALIDATOR && process.env.WCLAP_BRIDGE && wclapFolder());
 const tmp = ready ? mkdtempSync(path.join(os.tmpdir(), 'faustwasm-webclap-native-')) : '';

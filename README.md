@@ -53,11 +53,10 @@ needed to make a plugin — the built adapter ships with the package.
 - **State** (`clap.state`), **latency** (none), **tail** (`clap.tail`, measured on the built plugin).
 - **A page of its own** (`--ui <dir>`): any `index.html` is the plugin's interface, through `clap.gui` with the webview
   API and `clap.webview/3` — see below.
-- **Bargraphs as read-only params**: each bargraph — Faust's output beside the sound — is a param after the controls
-  with `CLAP_PARAM_IS_READONLY` (Faust's `[hidden:1]`: also `CLAP_PARAM_IS_HIDDEN`), as CLAP has a plugin's outputs:
-  its value by `get_value`, and each change told the host as a `CLAP_EVENT_PARAM_VALUE` on the block's last sample. No
-  one sets it (not the host, the page, a state or a controller); a state carries only the controls. `ClapHost` keeps the
-  latest of each: `output(id)`; `plugin.json` lists them among the params (`isOutput`).
+- **Bargraphs told the page**: each bargraph — Faust's output beside the sound — is told the plugin's page, with the
+  controls' values, as the last block left it (`state.bargraphs`; `plugin.json` lists them as `bargraphs`). They are no
+  CLAP params: in CLAP the host is the controller of the params (`ext/params.h`), and CLAP has no meters — as
+  read-only params they failed the clap-validator's param tests. A host does not see them; a state carries the controls.
 
 **Memory**: the module's own (exported), with no maximum declared — it grows as the instances in it need, as many as
 a host makes (the wclap-bridge keeps one module for every track of a plugin). The advice to declare a realistic

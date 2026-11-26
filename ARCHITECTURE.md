@@ -68,13 +68,11 @@ description, gestures. It speaks the page messages the adapter defines.
 | T5 | (webclap-host's) WCLAPs of other toolchains through the host |
 | T6 | the same patch, sample for sample, as faustwasm plays it |
 
-## Open decisions (P2)
+## Decisions (P2, taken 26.11.)
 
-1. **Precision** (`-double` today, always): float is Faust's default; double doubles the memory; measured, float is not
-   slower except where Rust's `libm` `expf` meets underflowing arguments, and sounds different where long smoothers
-   and growing phases need double.
-2. **Bargraphs**: today read-only params whose value follows the sound — outside the model of `params.h` (a host is
-   the controller of params), failing three validator tests and the page in another host.
-3. **The default plugin id** `faust.<name>`: not a reverse URI of its author (`plugin.h`); two "Reverb"s collide.
-4. **The memory's maximum** (16 instances): the bridge holds one instance of a module for every track — the 17th fails.
-5. **The bundle's archive**: a folder on top today; WebCLAP's own bundles have none, and a host failed on ours.
+1. **Precision**: float by default, as Faust's; `-double` a compiler argument as in Faust (E1 — in work).
+2. **Bargraphs**: told the page over `clap.webview` only, no CLAP params (E2 — done: the native validator passes
+   every example, the page works in WebCLAP's browser-test-host).
+3. **The plugin id**: required, a reverse URI of its maker (E3 — done).
+4. **The memory**: no maximum declared for the module's own memory (E4 — done).
+5. **The archive**: the bundle's files at its top (E5 — done).

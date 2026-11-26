@@ -187,10 +187,12 @@ unsafe fn param_id(i: usize) -> u32 {
     cfg_u32(param(i) + 92)
 }
 /** The param with this CLAP id — its place in the config; usize::MAX when there is none. */
+/** A control by its CLAP id — a bargraph is none: it is no param (CLAP's params are the host's to control, params.h),
+ *  only the page is told its value. */
 unsafe fn index_of(id: u32) -> usize {
     let mut i = 0;
     while i < params() {
-        if param_id(i) == id {
+        if param_id(i) == id && !is_output(i) {
             return i;
         }
         i += 1;
@@ -1569,7 +1571,7 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
         }
         b.constant_mask = constant;
     }
-    tell_outputs(s, pr.out_events, frames);
+    read_outputs(s);
     s.samples += frames as f64;
     // quiet: no input and (an instrument) no voice sounding; quiet for longer than the tail, it may sleep
     let mut quiet = silent_in;
@@ -1597,31 +1599,16 @@ unsafe fn may_sleep(s: &mut Inst) -> bool {
     cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && named_key(0).is_none()
 }
 
-/** The bargraphs as they stand after the block, each that changed told the host as a read-only param's value
- *  (CLAP_EVENT_PARAM_VALUE on the block's last sample — params.h: a plugin tells its read-only params' changes so). */
-unsafe fn tell_outputs(s: &mut Inst, out: *const clap_output_events, frames: usize) {
+/** The bargraphs as they stand after the block — what the page is told (tell_page); no event to the host: a bargraph
+ *  is no CLAP param (params.h: the host is the controller of the params; CLAP has no meters). */
+unsafe fn read_outputs(s: &mut Inst) {
     let mut i = 0;
     while i < params() {
         if is_output(i) {
             let at = param(i);
             let index = cfg_u32(at + 4) as i32;
             let v = if cfg_u32(at) == 1 { effect_get(s.effect, index) } else { voice_get(s.voices[0].dsp, index) };
-            if v.to_bits() != s.values[i].to_bits() {
-                s.values[i] = v;
-                if !out.is_null() {
-                    let e = clap_event_param_value {
-                        header: clap_event_header { size: 48, time: frames.saturating_sub(1) as u32, space_id: 0, type_: EV_PARAM_VALUE, flags: 0 },
-                        param_id: param_id(i),
-                        cookie: ptr::null_mut(),
-                        note_id: -1,
-                        port_index: -1,
-                        channel: -1,
-                        key: -1,
-                        value: v,
-                    };
-                    ((*out).try_push)(out, ptr::addr_of!(e).cast());
-                }
-            }
+            s.values[i] = v;
         }
         i += 1;
     }
@@ -1672,7 +1659,7 @@ unsafe extern "C" fn notes_get(_p: *const clap_plugin, index: u32, is_input: boo
 static NOTE_PORTS: clap_plugin_note_ports = clap_plugin_note_ports { count: notes_count, get: notes_get };
 
 const PARAM_NAMED: u32 = 1 << 5;
-/** A bargraph: an output of the patch, CLAP_PARAM_IS_READONLY — the plugin tells its value, no one sets it. */
+/** A bargraph: an output of the patch — told the page, no CLAP param. */
 const PARAM_OUTPUT: u32 = 1 << 7;
 /** Faust's `[hidden:1]`: CLAP_PARAM_IS_HIDDEN, a host shows it to no one. */
 const PARAM_HIDDEN: u32 = 1 << 26;
@@ -1713,24 +1700,28 @@ unsafe fn text_is(text: *const c_char, name: *const u8, cap: usize) -> bool {
     false
 }
 
+/** The controls (the config's params before its bargraphs — a bargraph is no CLAP param). */
+unsafe fn controls() -> usize {
+    let mut n = 0;
+    while n < params() && !is_output(n) {
+        n += 1;
+    }
+    n
+}
 unsafe extern "C" fn params_count(_p: *const clap_plugin) -> u32 {
-    params() as u32
+    controls() as u32
 }
 unsafe extern "C" fn params_info(_p: *const clap_plugin, index: u32, info: *mut clap_param_info) -> bool {
-    if index as usize >= params() {
+    if index as usize >= controls() {
         return false;
     }
     let at = param(index as usize);
     (*info).id = param_id(index as usize);
     // CLAP_PARAM_IS_AUTOMATABLE, and CLAP_PARAM_IS_STEPPED for a whole-number one (a button, a checkbox, a step of 1);
-    // a bargraph CLAP_PARAM_IS_READONLY; [hidden:1] CLAP_PARAM_IS_HIDDEN
+    // [hidden:1] CLAP_PARAM_IS_HIDDEN
     let flags = cfg_u32(at + 88);
     let hidden = if flags & PARAM_HIDDEN != 0 { 1 << 2 } else { 0 };
-    (*info).flags = if flags & PARAM_OUTPUT != 0 {
-        1 << 3 | hidden
-    } else {
-        1 << 5 | (flags & 1) | hidden | if flags & PARAM_NAMED != 0 { 1 << 16 } else { 0 } // …, CLAP_PARAM_IS_ENUM
-    };
+    (*info).flags = 1 << 5 | (flags & 1) | hidden | if flags & PARAM_NAMED != 0 { 1 << 16 } else { 0 }; // …, CLAP_PARAM_IS_ENUM
     (*info).cookie = ptr::null_mut();
     copy_text((*info).name.as_mut_ptr(), 256, cfg(at + 40), 32);
     copy_text((*info).module.as_mut_ptr(), 1024, cfg(at + 96), 64);

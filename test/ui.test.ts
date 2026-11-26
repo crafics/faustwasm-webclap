@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { faustParts } from '../src/compile.js';
 import { ClapHost } from '@crafics/webclap-host';
 import { pluginDescription, pluginModule, type PluginInfo } from '../src/plugin.js';
-import { askMessage, gestureMessage, hostMessage, isOutput, readHost, readState, valueMessage, type PluginDescription } from '../src/ui.js';
+import { askMessage, gestureMessage, hostMessage, readHost, readState, valueMessage, type PluginDescription } from '../src/ui.js';
 
 const SOURCE = `declare options "[nvoices:2]";
 import("stdfaust.lib");
@@ -49,22 +49,23 @@ beforeAll(async () => {
 /** The page asks; what the plugin sent it, read as the page reads it. */
 const ask = () => {
   expect(host.fromPage(askMessage())).toBe(true);
-  return readState(host.toPage.at(-1)!)!;
+  return readState(host.toPage.at(-1)!, description)!;
 };
 
 describe("a plugin's page", () => {
-  it('plugin.json names what the plugin has: its controls with the ids the host knows, then its bargraphs (read-only)', () => {
+  it('plugin.json names what the plugin has: its controls with the ids the host knows, and its bargraphs (no params)', () => {
     expect(description).toMatchObject({ id: 'com.example.ui', name: 'Ui', vendor: 'Example', version: '1.0.0', instrument: true, voices: 2 });
     expect(description.params.map((p) => [p.path, p.group, p.label, p.type, p.min, p.max, p.init, p.step, p.unit, p.scale, p.style])).toEqual([
       ['filter/cut', 'filter', 'cut', 'hslider', 200, 9000, 2400, 1, 'Hz', 'log', ''],
       ['hard', '', 'hard', 'checkbox', 0, 1, 0, 1, '', 'linear', ''],
       ['osc/wave', 'osc', 'wave', 'nentry', 0, 1, 0, 1, '', 'linear', 'menu'],
-      // the effect's bargraph, then the voice's
-      ['level', '', 'level', 'vbargraph', 0, 1, 0, 0, '', 'linear', ''],
-      ['lfo', '', 'lfo', 'hbargraph', -1, 1, 0, 0, '', 'linear', ''],
     ]);
-    expect(description.params.map((p) => p.values)).toEqual([[], [], [{ label: 'Saw', value: 0 }, { label: 'Soft saw', value: 1 }], [], []]);
-    expect(description.params.map((p) => [isOutput(p), p.hidden])).toEqual([[false, false], [false, false], [false, false], [true, false], [true, false]]);
+    expect(description.params.map((p) => p.values)).toEqual([[], [], [{ label: 'Saw', value: 0 }, { label: 'Soft saw', value: 1 }]]);
+    // the effect's bargraph, then the voice's: told the page, no CLAP params (params.h: the host controls its params)
+    expect(description.bargraphs.map((b) => [b.path, b.group, b.label, b.type, b.min, b.max, b.unit, b.hidden])).toEqual([
+      ['level', '', 'level', 'vbargraph', 0, 1, '', false],
+      ['lfo', '', 'lfo', 'hbargraph', -1, 1, '', false],
+    ]);
     // the same ids, in the same order, as the plugin offers a host
     expect(description.params.map(({ id, min, max }) => ({ id, min, max }))).toEqual(host.params.map(({ id, min, max }) => ({ id, min, max })));
     // a host is told the same: the groups as the param's module, the named values as its text
@@ -72,8 +73,6 @@ describe("a plugin's page", () => {
       ['cut', 'filter', false, true, false],
       ['hard', '', false, true, false],
       ['wave', 'osc', true, true, false],
-      ['level', '', false, false, true],
-      ['lfo', '', false, false, true],
     ]);
     const wave = description.params[2].id;
     expect([host.valueToText(wave, 0), host.valueToText(wave, 1), host.valueToText(wave, 0.8)]).toEqual(['Saw', 'Soft saw', 'Soft saw']);
@@ -87,18 +86,17 @@ describe("a plugin's page", () => {
     expect(readState(host.toPage.at(-1)!)).toBeNull();
   });
 
-  it('is told how things stand: the transport, every value by its id, the bargraphs among them', () => {
+  it('is told how things stand: the transport, every control by its id, the bargraphs', () => {
     host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }]);
     const state = ask();
     expect([state.playing, state.tempo]).toEqual([false, 96]);
-    const [level, lfo] = description.params.filter(isOutput);
-    expect([...state.values].slice(0, 3)).toEqual(description.params.slice(0, 3).map((p) => [p.id, p.init]));
-    expect(state.values.get(level.id)).toBe(0.75);
+    expect([...state.values]).toEqual(description.params.map((p) => [p.id, p.init]));
+    expect(state.bargraphs[0]).toBe(0.75);
     host.play(true);
     for (let k = 0; k < 20; k++) host.process();
     const later = ask();
     expect(later.playing).toBe(true);
-    expect(later.values.get(lfo.id)).not.toBe(state.values.get(lfo.id));
+    expect(later.bargraphs[1]).not.toBe(state.bargraphs[1]);
     // (what is no answer of the plugin is not read as one)
     expect(readState(new Uint8Array([1, 0, 0]))).toBeNull();
     expect(readState(valueMessage(1, 2))).toBeNull();

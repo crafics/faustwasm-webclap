@@ -13,5 +13,5 @@ export { configure, soundfilesOf, pluginModule, pluginDescription, paramId, midi
 // a control's Faust metadata as this package reads it — a host's UI reads it alike (one meaning, Faust's)
 export { menuOf, isHidden, midiBits, midiCcOf, scaleOf, SYNC_BITS, type FaustControlMeta } from './plugin.js';
 export { positionOf, valueAt, type ControlScale } from './scale.js';
-export { PluginUi, askMessage, connect, gestureMessage, hostMessage, readHost, readState, valueMessage, isOutput, type ParamDescription, type ParamRef, type PluginDescription, type PluginState } from './ui.js';
+export { PluginUi, askMessage, connect, gestureMessage, hostMessage, readHost, readState, valueMessage, type BargraphDescription, type ParamDescription, type ParamRef, type PluginDescription, type PluginState } from './ui.js';
 export { compilePlugin, declaredOf, faustParts, voicesOf, type Compiler, type Declared, type Faustwasm, type Sounds } from './compile.js';

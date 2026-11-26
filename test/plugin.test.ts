@@ -22,7 +22,7 @@ import { ClapHost, conformance, type ClapEvent } from '@crafics/webclap-host';
 import { paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
 import { measureTail } from '../src/tail.js';
 import { samplesBlob } from '../src/samples.js';
-import { isOutput, readState, valueMessage } from '../src/ui.js';
+import { readState, valueMessage } from '../src/ui.js';
 
 const SR = 48000;
 const BLOCK = 128;
@@ -885,20 +885,17 @@ process = os.osc(freq) * gain * gate * (1 + lfo * 0.001) <: _, _;
 effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     const { faust, effect } = await partsOf(source, 2);
     const described = pluginDescription(faust.json, effect.json, { id: 'a.b', name: 'P', vendor: 'V', version: '1', voices: 2 });
-    // the bargraphs are params after the controls — read-only (CLAP_PARAM_IS_READONLY)
-    const outputs = described.params.filter(isOutput);
-    expect(outputs.map((b) => b.label)).toEqual(['fxout', 'lfo']);
-    expect(described.params.slice(-2)).toEqual(outputs);
-    expect(described.params.every((p) => p.address.startsWith('/') && p.address.endsWith('/' + p.label))).toBe(true);
+    // the bargraphs: no CLAP params (params.h: the host is the controller of the params; CLAP has no meters) - the
+    // page is told them; the effect's, then the voice's
+    expect(described.bargraphs.map((b) => b.label)).toEqual(['fxout', 'lfo']);
+    expect([...described.params, ...described.bargraphs].every((p) => p.address.startsWith('/') && p.address.endsWith('/' + p.label))).toBe(true);
     const host = await pluginOf(source, 2, { ui: { width: 640, height: 360 } });
-    const [fx, lfo] = outputs.map((o) => host.params.find((p) => p.id === o.id)!);
-    expect([fx.readonly, lfo.readonly, fx.automatable, fx.hidden]).toEqual([true, true, false, false]);
-    expect(host.params.filter((p) => p.readonly)).toHaveLength(2);
+    expect(host.params.map((p) => p.id)).toEqual(described.params.map((p) => p.id));
+    expect(host.params.some((p) => p.readonly)).toBe(false);
+    const [fx, lfo] = described.bargraphs;
     const tell = () => {
       host.fromPage(new Uint8Array([0]));
-      const b = host.toPage.at(-1)!;
-      const state = readState(b)!;
-      return [state.values.get(fx.id)!, state.values.get(lfo.id)!];
+      return readState(host.toPage.at(-1)!, described)!.bargraphs;
     };
     host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }]);
     const [fx1, lfo1] = tell();
@@ -908,36 +905,24 @@ effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     // the voice's LFO moves while its note sounds
     expect(lfo2).not.toBe(lfo1);
     expect(Math.abs(lfo2)).toBeLessThanOrEqual(1);
-    // a host reads the same, by its params (get_value)
-    expect([host.value(fx.id), host.value(lfo.id)]).toEqual(tell());
-    // no one sets an output: not the host, not the page
+    // a bargraph is no param: a host and the page set none, and the host is told no value of it
+    host.told();
     host.process([{ time: 0, type: 'param', id: fx.id, value: 0.1 }]);
-    expect(host.value(fx.id)).toBe(0.75);
-    expect(host.fromPage(valueMessage(fx.id, 0.1))).toBe(false);
-    expect(host.logs).toEqual([{ severity: 2, message: 'faustwasm-webclap: page: a read-only param (a bargraph) cannot be set - dropped' }]);
+    expect(tell()[0]).toBe(0.75);
+    expect(host.fromPage(valueMessage(lfo.id, 0.1))).toBe(false);
+    expect(host.told().some((e) => e.id === fx.id || e.id === lfo.id)).toBe(false);
   }, 30_000);
 
-  it('a host reads the bargraphs without a page too: by get_value, and each change as a value event of the block', async () => {
+  it('a bargraph without a page: the host is told nothing of it - no param, no value event; a state carries the controls', async () => {
     const host = await pluginOf(`import("stdfaust.lib");
 process = os.osc(2) : hbargraph("lfo", -1, 1);`);
     expect(host.page).toBe(false);
-    const lfo = host.params.find((p) => p.readonly)!;
-    expect(lfo.name).toBe('lfo');
-    const seen = new Set<number>();
-    for (let k = 0; k < 100; k++) {
-      const [out] = host.process();
-      // the bargraph holds the block's last sample of what it measures
-      expect(Math.abs(host.value(lfo.id) - out[out.length - 1])).toBeLessThan(1e-6);
-      // and the host was told so, as CLAP tells a read-only param's change
-      expect(host.output(lfo.id)).toBe(host.value(lfo.id));
-      expect(host.pushed().at(-1)).toEqual({ time: 127, type: 5, space: 0 });
-      seen.add(host.value(lfo.id));
+    expect(host.params).toEqual([]);
+    for (let k = 0; k < 10; k++) {
+      host.process();
+      expect(host.pushed()).toEqual([]);
     }
-    expect(seen.size).toBeGreaterThan(50);
-    // a state carries the controls, not the outputs
     expect(host.saveState()!.length).toBe(8);
-    const plain = await pluginOf(SYNTH, 2);
-    expect(plain.params.some((p) => p.readonly)).toBe(false);
   }, 30_000);
 
   it("a hand's long drag while the host does not process: its begin, its last value and its end reach the host, a flush asked", async () => {
@@ -1100,11 +1085,9 @@ describe("clap-validator's tests, carried over (src/conformance.ts): each patch 
     it(kind, async () => {
       const results = await conformance(await bytesOf(source, voices));
       const failed = results.filter((x) => x.status === 'failed').map((x) => x.test);
-      // KNOWN RED (docs/AUDIO-WEBCLAP-REFACTOR-FAKTEN-ZIEL.md, P0): a bargraph is a read-only param whose value follows the
-      // sound, and the validator compares every param before and after process() — the native one fails as this does
-      // (this patch has no control, so param-set-events / -no-cookies skip; with one, as Tremolo, they fail too). Pinned,
-      // so a fix (or one more failure) shows here; P2 decides how a meter is told.
-      expect(failed).toEqual(kind === 'an effect with a bargraph' ? ['param-set-wrong-namespace'] : []);
+      // (the patch with a bargraph failed param-set-wrong-namespace while a bargraph was a read-only param - P0; since
+      // E2 a bargraph is no param, told the page only)
+      expect(failed).toEqual([]);
       expect(results.filter((x) => x.status === 'passed').length).toBeGreaterThan(25);
     }, 300_000);
   }

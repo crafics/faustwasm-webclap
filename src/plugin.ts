@@ -73,7 +73,7 @@ export const MAX_PARAMS = Math.floor((CFG_LEN - CFG_PARAMS) / CFG_PARAM);
  *  2026-11-20, R1): refused here, at the build. */
 export const MAX_CHANNELS = 8;
 export const MAX_VOICES = 32;
-/** A param's flags (config 88): a bargraph — CLAP_PARAM_IS_READONLY —, and Faust's `[hidden:1]` — CLAP_PARAM_IS_HIDDEN. */
+/** A param's flags (config 88): a bargraph (no CLAP param: told the page only), and Faust's `[hidden:1]` — CLAP_PARAM_IS_HIDDEN. */
 const PARAM_OUTPUT = 1 << 7;
 const PARAM_HIDDEN = 1 << 26;
 const NONE = 0xffffffff;
@@ -132,7 +132,7 @@ export function soundfilesOf(json: FaustJson): { label: string; index: number; n
   return out;
 }
 
-/** A patch's bargraphs (its outputs beside the sound), the plugin's read-only params: the effect's, then the voice's
+/** A patch's bargraphs (its outputs beside the sound), told the plugin's page: the effect's, then the voice's
  *  that the effect does not have (faustwasm reads a poly patch's output from its effect when it is there, else voice 0). */
 function bargraphsOf(faust: FaustJson, effect: FaustJson): { target: 0 | 1; it: FaustUiItem }[] {
   const fx = itemsOf(effect, BARGRAPHS);
@@ -169,7 +169,7 @@ function controlsOf(faust: FaustJson, effect: FaustJson, instrument: boolean) {
       }
     : { freq: NONE, gain: NONE, gate: NONE, key: NONE, vel: NONE };
   const played = new Set<number>(Object.values(roles));
-  // the controls, then the bargraphs (CLAP's read-only params — the patch's outputs beside its sound)
+  // the controls, then the bargraphs (the patch's outputs beside its sound: no CLAP params, told the page only)
   const params = [
     ...own.filter((it) => !played.has(it.index!)).map((it) => ({ target: 0, it })),
     ...inputsOf(effect).map((it) => ({ target: 1, it })),
@@ -267,8 +267,8 @@ export function midiChannelOf(json: FaustJson): number {
   return channel >= 0 && channel <= 16 ? channel : 0;
 }
 
-/** What a plugin's page needs to know of it — `plugin.json` beside the page: its params in the config block's order
- *  (their ids the host's) — the controls, then the bargraphs (read-only). */
+/** What a plugin's page needs to know of it — `plugin.json` beside the page: its controls (its CLAP params, their ids
+ *  the host's) and its bargraphs (told the page only), each in the config block's order. */
 export function pluginDescription(faust: FaustJson, effect: FaustJson, info: PluginInfo): PluginDescription {
   const { params, ids } = controlsOf(faust, effect, info.voices !== undefined);
   return {
@@ -278,7 +278,7 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
     version: info.version,
     instrument: info.voices !== undefined || faust.inputs === 0,
     ...(info.voices !== undefined ? { voices: info.voices } : {}),
-    params: params.map(({ it }, i) => ({
+    params: params.flatMap(({ it }, i) => (isOutput(it) ? [] : [{
       id: ids[i],
       path: pathOf(it),
       group: groupOf(it),
@@ -294,7 +294,19 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
       style: metaOf(it, 'style').replace(/[{].*$/, '').trim(),
       values: menuOf(it),
       hidden: isHidden(it),
-    })),
+    }])),
+    bargraphs: params.flatMap(({ it }, i) => (isOutput(it) ? [{
+      id: ids[i],
+      path: pathOf(it),
+      group: groupOf(it),
+      label: it.label ?? '',
+      address: it.address ?? '',
+      type: it.type,
+      min: it.min ?? 0,
+      max: it.max ?? 1,
+      unit: metaOf(it, 'unit'),
+      hidden: isHidden(it),
+    }] : [])),
   };
 }
 
