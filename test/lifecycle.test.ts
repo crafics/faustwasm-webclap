@@ -1,16 +1,10 @@
 // T1 (docs/AUDIO-WEBCLAP-REFACTOR-FAKTEN-ZIEL.md): does this package's host keep CLAP's plugin lifecycle — by the rules
 // of free-audio/clap-helpers (test/lifecycle.ts)? Each way the package plays a plugin, watched.
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { faustParts } from '../src/compile.js';
 import { conformance } from '../src/conformance.js';
 import { ClapHost } from '../src/host.js';
-import { pluginModule } from '../src/plugin.js';
 import { measureTail } from '../src/tail.js';
+import { moduleOf } from './faust.js';
 import { watchLifecycle } from './lifecycle.js';
 
 const EFFECT = `import("stdfaust.lib");
@@ -22,14 +16,7 @@ let effect: Uint8Array<ArrayBuffer>;
 let watch: ReturnType<typeof watchLifecycle> | null = null;
 
 beforeAll(async () => {
-  const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
-  const fw = await import(pathToFileURL(path.join(dir, 'dist/esm/index.js')).href);
-  const compiler = new fw.FaustCompiler(new fw.LibFaust(await fw.instantiateFaustModuleFromFile(path.join(dir, 'libfaust-wasm/libfaust-wasm.js'))));
-  const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
-  execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'pipe' });
-  const adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
-  const parts = await faustParts(fw, compiler, EFFECT, { voices: 0, args: '-ftz 2 -double' });
-  effect = pluginModule(adapter, parts.faust, parts.effect, { id: 'com.example.test.lifecycle', name: 'Lifecycle', vendor: 'Example', version: '1.0.0' }, []);
+  effect = await moduleOf(EFFECT, 'com.example.test.lifecycle');
 }, 180_000);
 
 afterEach(() => {
