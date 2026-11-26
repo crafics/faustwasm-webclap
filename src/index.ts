@@ -4,7 +4,7 @@
  */
 
 export { mergeWasm } from './merge.js';
-export { packageFolder, pluginPackage, tar, untar, type PackageFiles } from './bundle.js';
+export { packageFolder, pluginPackage, tar, type PackageFiles } from './bundle.js';
 export { measureTail } from './tail.js';
 // parts to a plugin: the one way (the CLI's compilePlugin and a host that compiles its own parts)
 export { buildPlugin, samplesFor } from './build.js';

@@ -12,7 +12,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { packageFolder, pluginPackage, tar, untar } from '../src/bundle.js';
+import { untar } from '@crafics/webclap-host';
+import { packageFolder, pluginPackage, tar } from '../src/bundle.js';
 
 const module = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
 

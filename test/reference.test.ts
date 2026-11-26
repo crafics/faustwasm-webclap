@@ -9,7 +9,7 @@ import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ClapHost, type ClapEvent } from '@crafics/webclap-host';
-import { untar } from '../src/bundle.js';
+import { untar } from '@crafics/webclap-host';
 import { compilePlugin } from '../src/compile.js';
 import { faustTools } from './faust.js';
 

@@ -13,7 +13,6 @@
  */
 
 const enc = new TextEncoder();
-const dec = new TextDecoder();
 
 /** The package's files, by their path inside `<Name>.wclap/`. */
 export type PackageFiles = Map<string, Uint8Array>;
@@ -87,24 +86,4 @@ export function tar(files: PackageFiles): Uint8Array {
   let at = 0;
   for (const p of parts) (out.set(p, at), (at += p.length));
   return out;
-}
-
-/** The files of a tar, by their path — a single top folder (`<Name>.wclap/`, as some packers put one) taken off. */
-export function untar(bytes: Uint8Array): PackageFiles {
-  const raw = new Map<string, Uint8Array>();
-  const str = (at: number, len: number) => dec.decode(bytes.subarray(at, at + len)).replace(/\0.*$/s, '');
-  for (let at = 0; at + BLOCK <= bytes.length;) {
-    if (bytes.subarray(at, at + BLOCK).every((b) => b === 0)) break;
-    const prefix = str(at + 345, 155);
-    const path = (prefix ? `${prefix}/` : '') + str(at, 100);
-    const size = parseInt(str(at + 124, 12).trim() || '0', 8);
-    const type = bytes[at + 156];
-    at += BLOCK;
-    if (type === 0x30 || type === 0) raw.set(path, new Uint8Array(bytes.subarray(at, at + size)));
-    at += Math.ceil(size / BLOCK) * BLOCK;
-  }
-  const tops = new Set([...raw.keys()].map((p) => p.split('/')[0]));
-  if (tops.size !== 1 || [...raw.keys()].some((p) => !p.includes('/'))) return raw;
-  const [top] = tops;
-  return new Map([...raw].map(([p, b]) => [p.slice(top.length + 1), b]));
 }
