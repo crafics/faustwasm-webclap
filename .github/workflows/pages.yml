@@ -30,6 +30,8 @@ jobs:
         with:
           repository: crafics/webclap-host
           path: webclap-host
+          # the same branch as this package's (both move together: refactor/standard, then master)
+          ref: ${{ github.head_ref || github.ref_name }}
           token: ${{ secrets.WEBCLAP_HOST_TOKEN }}
       - uses: actions/setup-node@v4
         with:
