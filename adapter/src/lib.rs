@@ -659,6 +659,7 @@ struct Pending {
     value: f64,
 }
 const MAX_PENDING: usize = 64;
+const MOVED_WORDS: usize = (MAX_PARAMS + 63) / 64;
 /** The MIDI clock the host's transport gives the patch: whether a control listens to it, the samples until its next tick,
  *  and what the last tick left the controls at. */
 /** An instrument's "effect" module runs once over the block, after the voices: what changes its controls while the
@@ -694,6 +695,8 @@ struct Inst {
     sample_rate: f64,
     /** What the page did, for the host to hear at the next process or flush. */
     pending: [Pending; MAX_PENDING],
+    /** The controls MIDI moved in this block (a ctrl, the pitch wheel, a key): told the host at its end (moved_told). */
+    moved: [u64; MOVED_WORDS],
     pending_n: usize,
     /** The MIDI clock the host's transport gives the patch: whether a control listens to it, the samples until its next
      *  tick, and what the last tick left the controls at. */
@@ -1052,6 +1055,7 @@ unsafe extern "C" fn plugin_reset(p: *const clap_plugin) {
     s.pos_beat = 0.0;
     s.pos_known = false;
     s.next_tick = 0.0;
+    s.moved = [0; MOVED_WORDS];
 }
 
 // ---- notes: faustwasm's poly-dsp ---------------------------------------------------------------------------------------
@@ -1196,8 +1200,8 @@ unsafe fn key_controls(s: &mut Inst, chan: i32, key: i32, on: bool, velocity: f6
             let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
             let to = lo + velocity * (hi - lo);
             match (which, on) {
-                (KEY, true) | (KEY_ON, true) | (KEY_OFF, false) => apply(s, i, to),
-                (KEY, false) => apply(s, i, 0.0),
+                (KEY, true) | (KEY_ON, true) | (KEY_OFF, false) => apply_moved(s, i, to),
+                (KEY, false) => apply_moved(s, i, 0.0),
                 _ => {}
             }
         }
@@ -1224,7 +1228,7 @@ unsafe fn control_change(s: &mut Inst, chan: i32, ctrl: u32, value: f64) {
         let (c, ch) = ((flags >> 8) & 0xFF, (flags >> 16) & 0xFF);
         if (flags >> 24) & 3 == CTRL && c == ctrl + 1 && (ch == 0 || ch as i32 == chan + 1) {
             let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
-            apply(s, i, lo + value / 127.0 * (hi - lo));
+            apply_moved(s, i, lo + value / 127.0 * (hi - lo));
         }
         i += 1;
     }
@@ -1239,7 +1243,7 @@ unsafe fn pitch_wheel(s: &mut Inst, chan: i32, wheel: f64) {
         let ch = (flags >> 16) & 0xFF;
         if flags & PITCHWHEEL != 0 && (ch == 0 || ch as i32 == chan + 1) {
             let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
-            apply(s, i, lo + wheel / 16383.0 * (hi - lo));
+            apply_moved(s, i, lo + wheel / 16383.0 * (hi - lo));
         }
         i += 1;
     }
@@ -1611,6 +1615,8 @@ unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *const clap_
     s.in_voices = false;
     // what the page did, applied and told to the host
     push_pending(s, pr.out_events);
+    // what MIDI moved, told the host — at the block's last sample, after what the page told at its first
+    moved_told(s, pr.out_events, frames.saturating_sub(1) as u32);
     // the "effect" module over the block, cut where one of its controls changed while the voices played
     let mut from = 0usize;
     let mut k = 0usize;
@@ -1994,6 +2000,42 @@ unsafe extern "C" fn params_flush(p: *const clap_plugin, events: *const clap_inp
 }
 
 /** What the page did: each value applied, and each value and gesture told to the host (it records automation). */
+/** A control MIDI moved: applied, and marked to be told the host (clap params.h: a value the plugin changes itself —
+ *  here by a MIDI ctrl, the pitch wheel, a key it listens to — it tells the host with CLAP_EVENT_PARAM_VALUE, or the host
+ *  and its automation lane show a value the plugin no longer has). */
+unsafe fn apply_moved(s: &mut Inst, i: usize, value: f64) {
+    let before = s.values[i];
+    apply(s, i, value);
+    // (one it leaves where it was is no change to tell)
+    if s.values[i] != before {
+        s.moved[i / 64] |= 1 << (i % 64);
+    }
+}
+/** The controls MIDI moved in the block, each told the host once with the value it was left at. */
+unsafe fn moved_told(s: &mut Inst, out: *const clap_output_events, time: u32) {
+    let mut w = 0;
+    while w < MOVED_WORDS {
+        let mut bits = s.moved[w];
+        s.moved[w] = 0;
+        while bits != 0 && !out.is_null() {
+            let b = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let i = w * 64 + b;
+            let e = clap_event_param_value {
+                header: clap_event_header { size: 48, time, space_id: 0, type_: EV_PARAM_VALUE, flags: 0 },
+                param_id: param_id(i),
+                cookie: ptr::null_mut(),
+                note_id: -1,
+                port_index: -1,
+                channel: -1,
+                key: -1,
+                value: s.values[i],
+            };
+            ((*out).try_push)(out, ptr::addr_of!(e).cast());
+        }
+        w += 1;
+    }
+}
 unsafe fn push_pending(s: &mut Inst, out: *const clap_output_events) {
     let mut k = 0;
     while k < s.pending_n {
@@ -2724,6 +2766,7 @@ unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, host: *const
         playing: false,
         sample_rate: 48000.0,
         pending: [Pending { kind: 0, index: 0, value: 0.0 }; MAX_PENDING],
+        moved: [0; MOVED_WORDS],
         pending_n: 0,
         has_clock: false,
         clock_wait: 0.0,

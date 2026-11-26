@@ -765,6 +765,18 @@ process = os.osc(freq * (1 + (bend + bend2 + alias) * 0.01)) * gain * gate * (cu
     expect(loud(host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }]))).toBe(true);
     host.process([midi(0xb0, 123, 0)]);
     expect(loud(host.process())).toBe(false);
+    // what MIDI moved, the plugin tells the host (clap params.h): one value a control and block, the one it was left at —
+    // the host's automation lane and its knob show it
+    host.told();
+    host.process([midi(0xb0, 74, 20), midi(0xb0, 74, 127), midi(0xe1, 0, 0x40)]);
+    // (the wheel on channel 2 moves all three it reaches back from 2: bend and alias hear every channel)
+    const wheel = -2 + (8192 / 16383) * 4;
+    const toldNow = host.told().filter((e) => e.type === 'value');
+    expect(new Map(toldNow.map((e) => [e.id, (e as { value: number }).value]))).toEqual(new Map([[id('cut'), 1], [id('bend'), wheel], [id('bend2'), wheel], [id('alias'), wheel]]));
+    expect(toldNow).toHaveLength(4);
+    // nothing moved, nothing told
+    host.process();
+    expect(host.told()).toEqual([]);
     // an effect that listens to MIDI has a note input, one that does not has none
     expect((await pluginOf('process = _ * hslider("vol[midi:ctrl 1]", 1, 0, 1, 0.01);')).notes).toBe(true);
     expect((await pluginOf('process = _ * hslider("vol", 1, 0, 1, 0.01);')).notes).toBe(false);
