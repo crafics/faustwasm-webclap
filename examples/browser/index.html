@@ -131,9 +131,12 @@ plugin.set('filter/bright', 1200);</code></pre>
 
     <footer>faustwasm-webclap is built on <a href="https://faust.grame.fr">Faust</a> and faustwasm, and speaks <a href="https://cleveraudio.org">CLAP</a>.</footer>
 
+    <!-- the host this package plays its plugins through, a package of its own (webclap-host) -->
+    <script type="importmap">{ "imports": { "@crafics/webclap-host": "./webclap-host/index.js" } }</script>
     <script type="module">
       import * as faustwasm from './faustwasm/dist/esm/index.js';
-      import { ClapHost, compilePlugin, packageFolder, pluginPackage, tar } from './lib/index.js';
+      import { ClapHost } from '@crafics/webclap-host';
+      import { compilePlugin, packageFolder, pluginPackage, tar } from './lib/index.js';
 
       const SR = 48000;
       const BLOCK = 128;

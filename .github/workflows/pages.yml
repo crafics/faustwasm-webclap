@@ -3,7 +3,7 @@ name: build, test, site
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
@@ -17,24 +17,38 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # this package beside webclap-host (its dependency, file:../webclap-host, not published yet): a private
+    # repository, read with WEBCLAP_HOST_TOKEN
+    defaults:
+      run:
+        working-directory: faustwasm-webclap
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: faustwasm-webclap
+      - uses: actions/checkout@v4
+        with:
+          repository: crafics/webclap-host
+          path: webclap-host
+          token: ${{ secrets.WEBCLAP_HOST_TOKEN }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: faustwasm-webclap/package-lock.json
       - run: rustup target add wasm32-unknown-unknown
+      - run: npm install --prefix ../webclap-host --no-audit --no-fund
       - run: npm ci
       - run: npm run build
       - run: npm test
       - run: npm run site
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: faustwasm-webclap/site
 
   # (a private repository has no site: the examples go up with the first push after it is public)
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !github.event.repository.private
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && !github.event.repository.private
     needs: build
     runs-on: ubuntu-latest
     permissions:

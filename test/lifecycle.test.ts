@@ -1,11 +1,11 @@
 // T1 (docs/AUDIO-WEBCLAP-REFACTOR-FAKTEN-ZIEL.md): does this package's host keep CLAP's plugin lifecycle — by the rules
 // of free-audio/clap-helpers (test/lifecycle.ts)? Each way the package plays a plugin, watched.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { conformance } from '../src/conformance.js';
-import { ClapHost } from '../src/host.js';
+import { ClapHost, conformance } from '@crafics/webclap-host';
 import { measureTail } from '../src/tail.js';
 import { moduleOf } from './faust.js';
-import { watchLifecycle } from './lifecycle.js';
+// (the strict mode of webclap-host's tests, by path until it is the host's own: P3)
+import { watchLifecycle } from '../../webclap-host/test/lifecycle.js';
 
 const EFFECT = `import("stdfaust.lib");
 cut = hslider("cut[unit:Hz]", 800, 50, 5000, 1);
@@ -24,7 +24,7 @@ afterEach(() => {
   watch = null;
 });
 
-const watching = () => (watch = watchLifecycle());
+const watching = () => (watch = watchLifecycle(ClapHost));
 
 describe('T1: the plugin lifecycle (clap-helpers, plugin.hxx)', () => {
   it('the checker reports a host that skips start_processing, and is quiet for one that keeps the order', async () => {

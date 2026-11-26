@@ -61,7 +61,7 @@ export function validateNative({ bundle, id, validator = process.env.CLAP_VALIDA
 
 /** The plugin id of a bundle's module: its descriptor's, read from the clap_plugin_descriptor the factory gives. */
 export async function bundleId(bundle) {
-  const { ClapHost } = await import('../dist/host.js');
+  const { ClapHost } = await import('@crafics/webclap-host');
   const host = await ClapHost.load(new Uint8Array(readFileSync(path.join(bundle, 'module.wasm'))));
   const id = host.descriptor.id;
   host.destroy();

@@ -37,8 +37,9 @@
       <pre id="status">Loading …</pre>
     </main>
 
+    <script type="importmap">{ "imports": { "@crafics/webclap-host": "../webclap-host/index.js" } }</script>
     <script type="module">
-      import { ClapHost } from '../lib/index.js';
+      import { ClapHost } from '@crafics/webclap-host';
 
       const BLOCK = 128;
       const $ = (id) => document.getElementById(id);

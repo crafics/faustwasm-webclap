@@ -13,7 +13,7 @@
  * host asks (192 kHz, 8192 frames a block) — and the maximum is the module's own part and INSTANCES of them, in whole
  * pages, and one page more.
  */
-import { ClapHost } from './host.js';
+import { ClapHost } from '@crafics/webclap-host';
 import { Reader, uleb } from './leb.js';
 
 /** How many instances of one plugin the memory holds (Mani 2026-11-20: 16 tracks of one instrument). */

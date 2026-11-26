@@ -18,10 +18,6 @@
       "types": "./dist/ui.d.ts",
       "default": "./dist/ui.js"
     },
-    "./host": {
-      "types": "./dist/host.d.ts",
-      "default": "./dist/host.js"
-    },
     "./adapter.wasm": "./dist/faustwasm-webclap.wasm"
   },
   "bin": {
@@ -42,7 +38,7 @@
   },
   "scripts": {
     "build:adapter": "node scripts/build-adapter.mjs",
-    "build:ts": "tsc -p tsconfig.json",
+    "build:ts": "npm --prefix ../webclap-host run build && tsc -p tsconfig.json",
     "build": "npm run build:adapter && npm run build:ts",
     "test": "vitest run",
     "site": "node scripts/build-site.mjs",
@@ -62,5 +58,8 @@
     "@types/node": "^24.0.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "@crafics/webclap-host": "file:../webclap-host"
   }
 }

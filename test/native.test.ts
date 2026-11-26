@@ -1,13 +1,13 @@
 // T2 + T3 (docs/AUDIO-WEBCLAP-REFACTOR-FAKTEN-ZIEL.md): each kind of patch through the NATIVE clap-validator (through the
-// wclap-bridge, scripts/validator.mjs) — and the carried-over tests (src/conformance.ts) must say the same: the same
+// wclap-bridge, scripts/validator.mjs) — and the carried-over tests (webclap-host's conformance) must say the same: the same
 // tests, the same failures. Runs where CLAP_VALIDATOR and WCLAP_BRIDGE name the validator and the bridge (see
-// scripts/validator.mjs), skipped elsewhere. The validator to use is the one src/conformance.ts follows (built from its
+// scripts/validator.mjs), skipped elsewhere. The validator to use is the one webclap-host's conformance follows (built from its
 // commit, 5bc2ef3727).
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { conformance } from '../src/conformance.js';
+import { conformance } from '@crafics/webclap-host';
 // @ts-expect-error - a script of this package, plain JavaScript
 import { validateNative, wclapFolder } from '../scripts/validator.mjs';
 import { moduleOf } from './faust.js';

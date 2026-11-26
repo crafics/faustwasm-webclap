@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { faustParts } from '../src/compile.js';
-import { ClapHost } from '../src/host.js';
+import { ClapHost } from '@crafics/webclap-host';
 import { pluginDescription, pluginModule, type PluginInfo } from '../src/plugin.js';
 import { askMessage, gestureMessage, hostMessage, isOutput, readHost, readState, valueMessage, type PluginDescription } from '../src/ui.js';
 

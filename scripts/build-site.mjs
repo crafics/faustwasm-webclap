@@ -37,6 +37,10 @@ cpSync(path.join(examples, 'host'), path.join(site, 'host'), { recursive: true }
 cpSync(path.join(examples, 'ui'), path.join(site, 'ui'), { recursive: true });
 // the library: its modules, the adapter and the adapter's notices (no types, no command)
 for (const f of readdirSync(dist)) if ((f.endsWith('.js') && f !== 'cli.js') || f.endsWith('.wasm') || f === 'THIRD-PARTY-NOTICES.md') cpSync(path.join(dist, f), path.join(site, 'lib', f));
+// the host the pages play through (webclap-host, its built modules; the pages map its name to them)
+const host = path.join(path.dirname(createRequire(import.meta.url).resolve('@crafics/webclap-host/package.json')), 'dist');
+mkdirSync(path.join(site, 'webclap-host'), { recursive: true });
+for (const f of readdirSync(host)) if (f.endsWith('.js')) cpSync(path.join(host, f), path.join(site, 'webclap-host', f));
 // faustwasm: its module and the compiler it loads
 const faustwasm = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
 cpSync(path.join(faustwasm, 'dist', 'esm', 'index.js'), path.join(site, 'faustwasm', 'dist', 'esm', 'index.js'));
