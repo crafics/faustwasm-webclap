@@ -10,6 +10,10 @@ import { pluginModule } from '../src/plugin.js';
 
 let loaded: Promise<{ fw: any; compiler: any; adapter: Uint8Array }> | null = null;
 
+/** faustwasm, its compiler and the double adapter, loaded once. */
+export function faustTools() {
+  return load();
+}
 function load() {
   return (loaded ??= (async () => {
     const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
