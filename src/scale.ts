@@ -34,3 +34,26 @@ export function positionOf(value: number, min: number, max: number, scale: Contr
   }
   return (value - min) / (max - min) || 0;
 }
+
+/** A value moved from `base` by `by` — a fraction of the knob's travel (-1..1) — along the knob: how a modulation, a
+ *  controller or any hand that is not the knob itself turns a control, so a [scale:log] cutoff moves for them as it does
+ *  under the knob (equal parts of the travel, equal ratios of the value). Linear: `base + by × (max − min)`, held in range. */
+export function valueMovedBy(base: number, by: number, min: number, max: number, scale: ControlScale): number {
+  const pos = positionOf(base, min, max, scale) + by;
+  return valueAt(pos < 0 ? 0 : pos > 1 ? 1 : pos, min, max, scale);
+}
+
+/** The value a part (0..1) of the way from `lo` to `hi` — a sub-range of the control's `min..max` — along its knob: a
+ *  controller's CC/127, a Performer's knob, a value track's step onto the range they name. Linear: `lo + part × (hi − lo)`. */
+export function valueBetween(part: number, lo: number, hi: number, min: number, max: number, scale: ControlScale): number {
+  const a = positionOf(lo, min, max, scale);
+  const b = positionOf(hi, min, max, scale);
+  return valueAt(a + part * (b - a), min, max, scale);
+}
+
+/** The inverse of valueBetween: which part of the way from `lo` to `hi` a value lies (what a controller's LED shows). */
+export function partBetween(value: number, lo: number, hi: number, min: number, max: number, scale: ControlScale): number {
+  const a = positionOf(lo, min, max, scale);
+  const b = positionOf(hi, min, max, scale);
+  return b === a ? 0 : (positionOf(value, min, max, scale) - a) / (b - a);
+}
