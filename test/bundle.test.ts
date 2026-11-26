@@ -7,7 +7,7 @@
 // the system's own tar reads it.
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -29,20 +29,21 @@ describe('a plugin package', () => {
     expect(packageFolder('...')).toBe('plugin.wclap');
   });
 
-  it('round-trips through its own tar — one top folder, taken off when read; long paths through the prefix', () => {
+  it('round-trips through its own tar — the files at its top; long paths through the prefix', () => {
     const long = `gui/${'assets/'.repeat(14)}stage-worker.js`;
     const files = pluginPackage(module, 'L', new Map([[long, new Uint8Array(1000).fill(7)]]));
-    const back = untar(gunzipSync(gzipSync(tar('Keys.wclap', files))));
+    const back = untar(gunzipSync(gzipSync(tar(files))));
     expect([...back.keys()].sort()).toEqual([...files.keys()].sort());
     for (const [p, b] of files) expect(back.get(p)).toEqual(b);
   });
 
-  it("the system's tar reads it as the folder <Name>.wclap", () => {
+  it("the system's tar expands it into the bundle directory: module.wasm at its top (WebCLAP README)", () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'faustwasm-webclap-'));
     try {
       const file = path.join(dir, 'Keys.wclap.tar.gz');
-      writeFileSync(file, gzipSync(tar('Keys.wclap', pluginPackage(module, 'LICENCE TEXT'))));
-      execFileSync('tar', ['-xzf', 'Keys.wclap.tar.gz'], { cwd: dir });
+      writeFileSync(file, gzipSync(tar(pluginPackage(module, 'LICENCE TEXT'))));
+      mkdirSync(path.join(dir, 'Keys.wclap'));
+      execFileSync('tar', ['-xzf', '../Keys.wclap.tar.gz'], { cwd: path.join(dir, 'Keys.wclap') });
       expect(readdirSync(path.join(dir, 'Keys.wclap')).sort()).toEqual(['LICENSE', 'module.wasm']);
       expect(readFileSync(path.join(dir, 'Keys.wclap', 'LICENSE'), 'utf8')).toBe('LICENCE TEXT');
       expect(new Uint8Array(readFileSync(path.join(dir, 'Keys.wclap', 'module.wasm')))).toEqual(module);

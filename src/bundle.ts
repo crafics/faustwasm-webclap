@@ -6,8 +6,9 @@
 /**
  * A plugin as a WCLAP package: the folder `<Name>.wclap/` with `module.wasm` (the
  * plugin), `LICENSE` and — when it has one — its page (`index.html` and what it loads). As a folder for a CLAP DAW (the
- * wclap-bridge finds `*.wclap` folders, unpacks no archive); as `<Name>.wclap.tar.gz` for a host on the web (one top
- * folder). The tar here is plain ustar — gzip is the caller's (Node's zlib, a browser's
+ * wclap-bridge finds `*.wclap` folders, unpacks no archive); as `<Name>.wclap.tar.gz` for a host on the web — the
+ * folder's contents at the archive's top (WebCLAP README: a `.tar.gz` "which expands into the bundle directory", with
+ * `module.wasm` at the bundle's top; WebCLAP's own bundles are packed so, and a host read none other, measured 26.11.). The tar here is plain ustar — gzip is the caller's (Node's zlib, a browser's
  * CompressionStream): no dependencies.
  */
 
@@ -69,17 +70,17 @@ function header(path: string, size: number, dir: boolean): Uint8Array {
   return h;
 }
 
-/** A tar of the files under the folder `top` (its own entry first, then each file's folders and the file). */
-export function tar(top: string, files: PackageFiles): Uint8Array {
-  const parts: Uint8Array[] = [header(`${top}/`, 0, true)];
+/** A tar of the bundle's files at its top (each file's folders before it, then the file). */
+export function tar(files: PackageFiles): Uint8Array {
+  const parts: Uint8Array[] = [];
   const dirs = new Set<string>();
   for (const [path, bytes] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
     const segments = path.split('/');
     for (let i = 1; i < segments.length; i++) {
-      const dir = `${top}/${segments.slice(0, i).join('/')}/`;
+      const dir = `${segments.slice(0, i).join('/')}/`;
       if (!dirs.has(dir)) (dirs.add(dir), parts.push(header(dir, 0, true)));
     }
-    parts.push(header(`${top}/${path}`, bytes.length, false), bytes, new Uint8Array((BLOCK - (bytes.length % BLOCK)) % BLOCK));
+    parts.push(header(path, bytes.length, false), bytes, new Uint8Array((BLOCK - (bytes.length % BLOCK)) % BLOCK));
   }
   parts.push(new Uint8Array(2 * BLOCK));
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -88,7 +89,7 @@ export function tar(top: string, files: PackageFiles): Uint8Array {
   return out;
 }
 
-/** The files of a tar, by their path — a single top folder (`<Name>.wclap/`) taken off. */
+/** The files of a tar, by their path — a single top folder (`<Name>.wclap/`, as some packers put one) taken off. */
 export function untar(bytes: Uint8Array): PackageFiles {
   const raw = new Map<string, Uint8Array>();
   const str = (at: number, len: number) => dec.decode(bytes.subarray(at, at + len)).replace(/\0.*$/s, '');

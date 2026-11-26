@@ -78,7 +78,7 @@ const { module, info, description, tail } = await compilePlugin(faustwasm, compi
   id: 'com.example.warm-keys', // what is left out the patch's own `declare name / author / version` fill
 });
 const files = pluginPackage(module, licenseText);
-const archive = tar(packageFolder(info.name), files); // gzip it: zlib, or a browser's CompressionStream
+const archive = tar(files); // gzip it: zlib, or a browser's CompressionStream
 ```
 
 Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.

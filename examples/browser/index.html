@@ -300,7 +300,7 @@ plugin.set('filter/bright', 1200);</code></pre>
           const folder = packageFolder(info.name);
           const page = new Map([...pageFiles, ['plugin.json', new TextEncoder().encode(JSON.stringify(description, null, 2))]]);
           const files = pluginPackage(built.module, `${info.name}\n`, page);
-          const archive = tar(folder, files);
+          const archive = tar(files);
           await showPage(files);
           const gz = await new Response(new Blob([archive]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
           const link = $('download');
