@@ -142,7 +142,7 @@ in a small host of its own — the page the plugin brings along, in the look of 
 plays two seconds of it and gives the package as a download; below it the example patches (`examples/*.dsp`: a synth,
 a plucked string, an echo, a tremolo with a bargraph, a gate on the host's clock), each to load, to open with its
 page, to download. Tried in Chrome. `npm run example` lays the examples
-out as a small site (`site/`) and serves it on this machine; the same site is the repository's GitHub Pages.
+out as a small site (`site/`) and serves it on this machine.
 
 ## Building
 

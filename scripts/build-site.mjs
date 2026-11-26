@@ -4,7 +4,7 @@
  */
 
 /**
- * The examples as one small site, in `site/` — what `npm run example` serves and what GitHub Pages shows:
+ * The examples as one small site, in `site/` — what `npm run example` serves on this machine:
  *
  *   index.html      the front page: a patch made a plugin on the page (examples/browser)
  *   host/           a plugin and its page without a DAW (examples/host)
@@ -57,7 +57,7 @@ const slugs = readdirSync(examples)
 const list = slugs.map((slug) => {
   const file = `${slug}.dsp`;
   cpSync(path.join(examples, file), path.join(site, 'examples', file));
-  // (their id: this package's site, crafics.github.io/faustwasm-webclap, reversed)
+  // (their id: the maker's GitHub address, crafics.github.io, reversed, and this package's name)
   execFileSync(process.execPath, [path.join(dist, 'cli.js'), path.join(examples, file), '--id', `io.github.crafics.faustwasm-webclap.${slug}`, '--ui', path.join(examples, 'ui'), '--out', path.join(site, 'plugins')], { stdio: ['ignore', 'ignore', 'ignore'] });
   const source = readFileSync(path.join(examples, file), 'utf8');
   const declared = (key) => new RegExp(`^declare ${key} +"(.*)";`, 'm').exec(source)?.[1] ?? '';
