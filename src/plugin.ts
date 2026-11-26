@@ -7,7 +7,7 @@
  * A Faust patch as one WebCLAP plugin module: the adapter (adapter/, Rust) with
  * the patch's facts written into its config block, merged with the patch's two Faust modules — "faust" (the patch, or an
  * instrument's voice) and "effect" (an instrument's effect, or a module passing its input through). Both compiled with
- * imported memory and `-double`, as faustwasm's createPolyDSPFactory compiles them.
+ * imported memory, in single precision or with `-double`, as faustwasm's createPolyDSPFactory compiles them.
  *
  * The block's layout is the adapter's (adapter/src/lib.rs, FAUSTWASM_WEBCLAP_CONFIG) — the two change together.
  */
@@ -25,6 +25,8 @@ export interface FaustJson {
   ui: FaustUiItem[];
   /** libfaust's meta of the module (its options, a midichannel). */
   meta?: Record<string, string>[];
+  /** The arguments libfaust compiled it with, as it writes them (`… -single -ftz 2`, `… -double …`). */
+  compile_options?: string;
 }
 interface FaustUiItem {
   type: string;
@@ -45,13 +47,22 @@ interface FaustUiItem {
 export interface FaustPart {
   code: Uint8Array;
   json: FaustJson;
-  /** Compiled with `-double` (else single precision, Faust's default) - the adapter must be its precision's. */
-  double?: boolean;
 }
 
-/** Whether an adapter is the single-precision build (its own export says so). */
+/** Whether a Faust module is compiled in double precision — as Faust's own JSON says (compile_options: libfaust writes
+ *  `-double` or `-single` there, whichever argument chose it). */
+export function isDouble(part: FaustPart): boolean {
+  return /(^|\s)-double(\s|$)/.test(part.json.compile_options ?? '');
+}
+const SINGLE_MARK = new TextEncoder().encode('faustwasm_webclap_single');
+/** Whether an adapter is the single-precision build: its own export says so (its name in the export section, found in
+ *  the bytes - no compile). */
 export function adapterIsSingle(adapter: Uint8Array): boolean {
-  return WebAssembly.Module.exports(new WebAssembly.Module(adapter as Uint8Array<ArrayBuffer>)).some((e) => e.name === 'faustwasm_webclap_single');
+  outer: for (let i = 0; i + SINGLE_MARK.length <= adapter.length; i++) {
+    for (let k = 0; k < SINGLE_MARK.length; k++) if (adapter[i + k] !== SINGLE_MARK[k]) continue outer;
+    return true;
+  }
+  return false;
 }
 export interface PluginInfo {
   /** Its CLAP id, a reverse domain name: `com.example.warm-keys`. */
@@ -412,7 +423,10 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
 /** The plugin: the configured adapter merged with the patch's two Faust modules — one module, no imports; `samples`, the
  *  "faust" module's soundfiles decoded, carried in it (samples.ts). */
 export function pluginModule(adapter: Uint8Array, faust: FaustPart, effect: FaustPart, info: PluginInfo, samples: PluginSample[] = []): Uint8Array<ArrayBuffer> {
-  if (adapterIsSingle(adapter) === !!faust.double) throw new Error(`the patch is compiled in ${faust.double ? 'double' : 'single'} precision, the adapter is the ${faust.double ? 'single' : 'double'} one (faustwasm-webclap${faust.double ? '-double' : ''}.wasm takes it)`);
+  // (the two Faust modules and the adapter of one precision: their imports and exports are typed by it)
+  const double = isDouble(faust);
+  if (isDouble(effect) !== double) throw new Error('the patch and its effect are compiled in different precisions');
+  if (adapterIsSingle(adapter) === double) throw new Error(`the patch is compiled in ${double ? 'double' : 'single'} precision, the adapter is the ${double ? 'single' : 'double'} one (faustwasm-webclap${double ? '-double' : ''}.wasm takes it)`);
   const merged = mergeWasm([
     ['env', configure(adapter, faust.json, effect.json, info)],
     // (libfaust's JSON, a data segment at address 0, stays behind: the config block says what the adapter needs of it)

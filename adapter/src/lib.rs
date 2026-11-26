@@ -3,7 +3,8 @@
 
 //! The WebCLAP adapter: a Faust patch as one CLAP plugin module.
 //!
-//! Two Faust modules are merged into it (the wasm backend, external memory, `-double`): "faust" — the patch itself (an
+//! Two Faust modules are merged into it (the wasm backend, external memory; single precision, or `-double` in the
+//! double build — the cargo feature "single" chooses): "faust" — the patch itself (an
 //! effect) or its voice (an instrument) — and "effect" — an instrument's effect over the voices' sum, or a module that
 //! passes its input through. Their memory and their maths are ours. What it must know of a patch lies in
 //! FAUSTWASM_WEBCLAP_CONFIG, filled before the merge.
@@ -242,9 +243,8 @@ unsafe fn param(i: usize) -> usize {
 unsafe fn param_id(i: usize) -> u32 {
     cfg_u32(param(i) + 92)
 }
-/** The param with this CLAP id — its place in the config; usize::MAX when there is none. */
-/** A control by its CLAP id — a bargraph is none: it is no param (CLAP's params are the host's to control, params.h),
- *  only the page is told its value. */
+/** A control by its CLAP id — its place in the config; usize::MAX when there is none — a bargraph is none: it is no param (CLAP's params are the host's to control, params.h),
+ *  only the page is told its value). */
 unsafe fn index_of(id: u32) -> usize {
     let mut i = 0;
     while i < params() {
@@ -1674,13 +1674,14 @@ unsafe fn read_outputs(s: &mut Inst) {
     }
 }
 
-/** A sample for the host: as f32, and 0 where f32 would make it subnormal — the patch computes in f64 (where -ftz 2
- *  keeps it normal) and a value such as 1e-38 is subnormal only as f32; a host computing on with it may slow down
- *  many times over (clap-validator's process checks). Far below anything heard (about -760 dBFS). */
-/** A host's sample as the patch's: subnormals 0 (see to_host). */
+/** A host's sample as the patch's: a subnormal one 0 — WebAssembly has no flush-to-zero mode, and a patch computing
+ *  on one is many times slower (clap-validator's process-audio-denormals). Far below anything heard. */
 fn from_host(x: f32) -> S {
     if x != 0.0 && x.abs() < f32::MIN_POSITIVE { 0.0 } else { x as S }
 }
+/** A sample for the host: as f32, and 0 where f32 would make it subnormal — a value such as 1e-38 is subnormal only as
+ *  f32 (the double build computes in f64, where -ftz 2 keeps it normal); a host computing on with it may slow down many
+ *  times over (clap-validator's process checks). Far below anything heard (about -760 dBFS). */
 fn to_host(x: f64) -> f32 {
     let y = x as f32;
     if y != 0.0 && y.abs() < f32::MIN_POSITIVE { 0.0 } else { y }
@@ -1767,20 +1768,38 @@ unsafe fn text_is(text: *const c_char, name: *const u8, cap: usize) -> bool {
 /** The controls (the config's params before its bargraphs — a bargraph is no CLAP param). */
 unsafe fn controls() -> usize {
     let mut n = 0;
-    while n < params() && !is_output(n) {
-        n += 1;
+    let mut i = 0;
+    while i < params() {
+        n += !is_output(i) as usize;
+        i += 1;
     }
     n
+}
+/** The config's place of the `k`th control (CLAP's param index `k`), whatever order the bargraphs lie in. */
+unsafe fn control_at(k: usize) -> usize {
+    let mut seen = 0;
+    let mut i = 0;
+    while i < params() {
+        if !is_output(i) {
+            if seen == k {
+                return i;
+            }
+            seen += 1;
+        }
+        i += 1;
+    }
+    usize::MAX
 }
 unsafe extern "C" fn params_count(_p: *const clap_plugin) -> u32 {
     controls() as u32
 }
 unsafe extern "C" fn params_info(_p: *const clap_plugin, index: u32, info: *mut clap_param_info) -> bool {
-    if index as usize >= controls() {
+    let i = control_at(index as usize);
+    if i == usize::MAX {
         return false;
     }
-    let at = param(index as usize);
-    (*info).id = param_id(index as usize);
+    let at = param(i);
+    (*info).id = param_id(i);
     // CLAP_PARAM_IS_AUTOMATABLE, and CLAP_PARAM_IS_STEPPED for a whole-number one (a button, a checkbox, a step of 1);
     // [hidden:1] CLAP_PARAM_IS_HIDDEN
     let flags = cfg_u32(at + 88);
@@ -1998,14 +2017,7 @@ static PARAMS: clap_plugin_params = clap_plugin_params {
 unsafe extern "C" fn state_save(p: *const clap_plugin, stream: *const clap_ostream) -> bool {
     let s = inst(p);
     // (the controls: a bargraph is the patch's to tell, not a setting)
-    let mut n = 0;
-    let mut i = 0;
-    while i < params() {
-        if !is_output(i) {
-            n += 1;
-        }
-        i += 1;
-    }
+    let n = controls();
     let mut head = [0u8; 8];
     head[..4].copy_from_slice(b"FCS1");
     head[4..].copy_from_slice(&(n as u32).to_le_bytes());
@@ -2546,10 +2558,6 @@ unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *const c_voi
     let index = index_of(id);
     if index == usize::MAX {
         say(s, LOG_WARNING, b"faustwasm-webclap: page: a param id this plugin does not have - dropped\0");
-        return false;
-    }
-    if is_output(index) {
-        say(s, LOG_WARNING, b"faustwasm-webclap: page: a read-only param (a bargraph) cannot be set - dropped\0");
         return false;
     }
     let value = if kind == EV_PARAM_VALUE {

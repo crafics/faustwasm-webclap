@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { conformance } from '@crafics/webclap-host';
 // @ts-expect-error - a script of this package, plain JavaScript
 import { validateNative, wclapFolder } from '../scripts/validator.mjs';
-import { moduleOf } from './faust.js';
+import { moduleOf, PRECISIONS } from './faust.js';
 
 const PATCHES = [
   { name: 'an effect', id: 'com.example.native.effect', voices: 0, source: 'import("stdfaust.lib");\ncut = hslider("cut[unit:Hz]", 800, 50, 5000, 1);\nprocess = par(i, 2, fi.highpass(1, cut) : ef.cubicnl(0.3, 0));\n' },
@@ -27,10 +27,10 @@ const tmp = ready ? mkdtempSync(path.join(os.tmpdir(), 'faustwasm-webclap-native
 afterAll(() => tmp && rmSync(tmp, { recursive: true, force: true }));
 
 describe.skipIf(!ready)('T2 + T3: the native clap-validator, and the carried-over tests saying the same', () => {
-  for (const p of PATCHES) {
-    it(p.name, async () => {
-      const module = await moduleOf(p.source, p.id, p.voices);
-      const bundle = path.join(tmp, `${p.id}.wclap`);
+  for (const precision of PRECISIONS) for (const p of PATCHES) {
+    it(`${p.name}, ${precision} precision`, async () => {
+      const module = await moduleOf(p.source, p.id, p.voices, precision);
+      const bundle = path.join(tmp, `${p.id}.${precision}.wclap`);
       mkdirSync(bundle, { recursive: true });
       writeFileSync(path.join(bundle, 'module.wasm'), module);
       const [native] = validateNative({ bundle, id: p.id });

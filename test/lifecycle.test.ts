@@ -3,7 +3,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ClapHost, conformance } from '@crafics/webclap-host';
 import { measureTail } from '../src/tail.js';
-import { moduleOf } from './faust.js';
+import { moduleOf, PRECISIONS } from './faust.js';
 // (the strict mode of webclap-host's tests, by path until it is the host's own: P3)
 import { watchLifecycle } from '../../webclap-host/test/lifecycle.js';
 
@@ -12,12 +12,7 @@ cut = hslider("cut[unit:Hz]", 800, 50, 5000, 1);
 process = par(i, 2, fi.highpass(1, cut) : ef.cubicnl(0.3, 0));
 `;
 
-let effect: Uint8Array<ArrayBuffer>;
 let watch: ReturnType<typeof watchLifecycle> | null = null;
-
-beforeAll(async () => {
-  effect = await moduleOf(EFFECT, 'com.example.test.lifecycle');
-}, 180_000);
 
 afterEach(() => {
   watch?.stop();
@@ -26,7 +21,12 @@ afterEach(() => {
 
 const watching = () => (watch = watchLifecycle(ClapHost));
 
-describe('T1: the plugin lifecycle (clap-helpers, plugin.hxx)', () => {
+for (const precision of PRECISIONS) describe(`T1: the plugin lifecycle (clap-helpers, plugin.hxx), ${precision} precision`, () => {
+  let effect: Uint8Array<ArrayBuffer>;
+  beforeAll(async () => {
+    effect = await moduleOf(EFFECT, 'com.example.test.lifecycle', 0, precision);
+  }, 180_000);
+
   it('a caller that skips steps (no start, activated twice, destroyed while active): the host keeps the order', async () => {
     const w = watching();
     const host = await ClapHost.load(effect);

@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compilePlugin, faustParts, voicesOf } from '../src/compile.js';
 import { ClapHost, conformance, type ClapEvent } from '@crafics/webclap-host';
-import { paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
+import { isDouble, paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
 import { measureTail } from '../src/tail.js';
 import { samplesBlob } from '../src/samples.js';
 import { readState, valueMessage } from '../src/ui.js';
@@ -160,7 +160,7 @@ describe("single precision (Faust's default, no -double): the plugin sounds as f
   }, 30_000);
   it("the adapter and the patch of one precision only: a patch merged with the other's adapter is refused", async () => {
     const { faust, effect } = await faustParts(fw, compiler, EFFECT, { voices: 0, args: SINGLE });
-    expect(faust.double).toBe(false);
+    expect(isDouble(faust)).toBe(false);
     expect(() => pluginModule(adapter, faust, effect, { id: 'a.b', name: 'S', vendor: 'E', version: '1' }, [])).toThrow('the patch is compiled in single precision');
   }, 30_000);
 });

@@ -5,12 +5,13 @@
 
 /**
  * From a patch's source to its plugin, through faustwasm: the two Faust modules compiled as the adapter takes them
- * (imported memory, `-double`), the plugin made of them, its tail measured and written in.
+ * (imported memory; single precision, or `-double` as the arguments say), the plugin made of them, its tail measured and
+ * written in.
  *
  * faustwasm is the caller's — its module and a compiler of it are handed in, so this package loads none (it runs in a
  * browser as in Node).
  */
-import { pluginDescription, type FaustJson, type FaustPart, type PluginInfo } from './plugin.js';
+import { pluginDescription, type FaustJson, type FaustPart, type PluginInfo, isDouble } from './plugin.js';
 import { buildPlugin, samplesFor, type Sounds } from './build.js';
 import type { PluginDescription } from './ui.js';
 
@@ -59,8 +60,6 @@ export function declaredOf(json: FaustJson): Declared {
   return out;
 }
 
-/** A patch compiled with -double (Faust's argument); else single precision, Faust's default. */
-const isDouble = (args: string) => /(^|\s)-double(\s|$)/.test(args);
 
 /**
  * A patch's two Faust modules: an instrument's voice and its effect (as faustwasm adapts them to each other), or the
@@ -74,10 +73,9 @@ export async function faustParts(
   options: { voices?: number; args?: string } = {},
 ): Promise<{ faust: FaustPart; effect: FaustPart; voices: number | undefined; declared: Declared }> {
   const args = options.args ?? '-ftz 2';
-  const double = isDouble(args);
   const partOf = (f: Factory | null): FaustPart => {
     if (!f) throw new Error(compiler.getErrorMessage() || 'the patch did not compile');
-    return { code: new Uint8Array(f.code), json: JSON.parse(f.json) as FaustJson, double };
+    return { code: new Uint8Array(f.code), json: JSON.parse(f.json) as FaustJson };
   };
   const through = async (n: number) => partOf(await compiler.createPolyDSPFactory('through', `process = ${Array(n).fill('_').join(',')};`, args));
   const patch = partOf(await compiler.createPolyDSPFactory('patch', source, args));
@@ -97,7 +95,7 @@ export type { Sounds };
  * The plugin of a patch: compiled, merged with `adapter` (this package's `faustwasm-webclap.wasm` for single precision,
  * Faust's default, `faustwasm-webclap-double.wasm` for `-double`; or both, the patch's taken), its samples carried in it,
  * its tail measured. What `info` leaves open the patch's own declarations fill: its name (`declare name`, else
- * `options.name` — a file's —, else "Plugin"), its vendor (`declare author`), its version, an id made of its name;
+ * `options.name` — a file's —, else "Plugin"), its vendor (`declare author`), its version (the id is the caller's: `info.id`, required);
  * `info.voices` as `faustParts` takes it. Returns the plugin, what it was built as (`info`), its description for a page
  * (`plugin.json`), its tail in seconds.
  */
@@ -132,7 +130,7 @@ export async function compilePlugin(
     ...(info.ui ? { ui: info.ui } : {}),
   };
   // (one adapter: it must be the patch's precision's; both: the one it takes)
-  const own = adapter instanceof Uint8Array ? adapter : faust.double ? adapter.double : adapter.single;
+  const own = adapter instanceof Uint8Array ? adapter : isDouble(faust) ? adapter.double : adapter.single;
   const { module, tail } = await buildPlugin(own, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));
   return {
     module,

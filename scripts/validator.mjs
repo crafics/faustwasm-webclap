@@ -20,6 +20,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+/** How long one validate run may take (ms) before it is stopped. */
+const TIMEOUT_MS = 10 * 60 * 1000;
+
 /** The folder the bridge reads, or null when this system has none known (WCLAP_DIR names it). */
 export function wclapFolder() {
   if (process.env.WCLAP_DIR) return process.env.WCLAP_DIR;
@@ -36,14 +39,19 @@ export function validateNative({ bundle, id, validator = process.env.CLAP_VALIDA
   const dir = wclapFolder();
   if (!validator || !bridge || !dir) throw new Error('CLAP_VALIDATOR, WCLAP_BRIDGE (and on this system WCLAP_DIR) name the validator, the bridge and its folder');
   const at = path.join(dir, path.basename(bundle));
-  const kept = existsSync(at) ? `${at}.validator-kept` : null;
-  if (kept) renameSync(at, kept);
-  cpSync(bundle, at, { recursive: true });
+  // (a bundle of the same name already there is kept aside and put back after; one kept by a run that was killed is
+  // not overwritten - the run stops and says where it is)
+  const kept = `${at}.validator-kept`;
+  if (existsSync(kept)) throw new Error(`${kept} is left from an earlier run: put it back as ${path.basename(at)} (or remove it) first`);
+  const had = existsSync(at);
+  if (had) renameSync(at, kept);
   try {
+    cpSync(bundle, at, { recursive: true });
     const out = [];
     for (let k = 0; k < runs; k++) {
-      const r = spawnSync(validator, ['validate', bridge, '-p', `wclap:${id}`, '--json'], { encoding: 'utf8', maxBuffer: 64 << 20 });
-      const json = r.stdout.indexOf('{');
+      // (a validator or bridge that hangs is stopped: the run then counts as crashed, no result)
+      const r = spawnSync(validator, ['validate', bridge, '-p', `wclap:${id}`, '--json'], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: TIMEOUT_MS });
+      const json = (r.stdout ?? '').indexOf('{');
       let results = null;
       try {
         results = json >= 0 ? JSON.parse(r.stdout.slice(json)).results : null;
@@ -55,7 +63,7 @@ export function validateNative({ bundle, id, validator = process.env.CLAP_VALIDA
     return out;
   } finally {
     rmSync(at, { recursive: true, force: true });
-    if (kept) renameSync(kept, at);
+    if (had) renameSync(kept, at);
   }
 }
 

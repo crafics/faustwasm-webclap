@@ -8,9 +8,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { faustParts } from '../src/compile.js';
 import { pluginModule } from '../src/plugin.js';
 
-let loaded: Promise<{ fw: any; compiler: any; adapter: Uint8Array }> | null = null;
+let loaded: Promise<{ fw: any; compiler: any; adapter: Uint8Array; adapterSingle: Uint8Array }> | null = null;
 
-/** faustwasm, its compiler and the double adapter, loaded once. */
+/** faustwasm, its compiler and both adapters (`adapter` the double one), loaded once. */
 export function faustTools() {
   return load();
 }
@@ -22,13 +22,19 @@ function load() {
     const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
     execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'pipe' });
     const adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
-    return { fw, compiler, adapter };
+    execFileSync('cargo', ['build', '--release', '--features', 'single', '--target-dir', path.join('target', 'single')], { cwd: crate, stdio: 'pipe' });
+    const adapterSingle = new Uint8Array(readFileSync(path.join(crate, 'target', 'single', 'wasm32-unknown-unknown', 'release', 'faustwasm_webclap.wasm')));
+    return { fw, compiler, adapter, adapterSingle };
   })());
 }
 
-/** `source` as a plugin module with the id `id`: an instrument with `voices`, else an effect. */
-export async function moduleOf(source: string, id: string, voices = 0): Promise<Uint8Array<ArrayBuffer>> {
-  const { fw, compiler, adapter } = await load();
-  const parts = await faustParts(fw, compiler, source, { voices, args: '-ftz 2 -double' });
-  return pluginModule(adapter, parts.faust, parts.effect, { id, name: id.split('.').pop()!, vendor: 'Example', version: '1.0.0', ...(voices ? { voices } : {}) }, []);
+/** The precisions a plugin is built in: single (Faust's default) and double (-double). */
+export const PRECISIONS = ['single', 'double'] as const;
+export type Precision = (typeof PRECISIONS)[number];
+
+/** `source` as a plugin module with the id `id`: an instrument with `voices`, else an effect; in `precision`. */
+export async function moduleOf(source: string, id: string, voices = 0, precision: Precision = 'double'): Promise<Uint8Array<ArrayBuffer>> {
+  const { fw, compiler, adapter, adapterSingle } = await load();
+  const parts = await faustParts(fw, compiler, source, { voices, args: precision === 'double' ? '-ftz 2 -double' : '-ftz 2' });
+  return pluginModule(precision === 'double' ? adapter : adapterSingle, parts.faust, parts.effect, { id, name: id.split('.').pop()!, vendor: 'Example', version: '1.0.0', ...(voices ? { voices } : {}) }, []);
 }
