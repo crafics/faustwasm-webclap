@@ -1028,10 +1028,14 @@ unsafe extern "C" fn plugin_true(_p: *const clap_plugin) -> bool {
  *  counter where it was (26.11.). */
 unsafe extern "C" fn plugin_reset(p: *const clap_plugin) {
     let s = inst(p);
-    // (the controls the transport plays are this adapter's, not the host's: back where a new instance has them)
+    // (the controls the transport plays are this adapter's, not the host's: back where a new instance has them — and a
+    // `[midi:key N]` held: in a patch without voices that control is the voice, and a reset kills the voices; no
+    // note-off follows a reset to let it go. `[midi:keyon]`/`[midi:keyoff]` hold a velocity, not a sounding key.)
     let mut i = 0;
     while i < params() {
-        if cfg_u32(param(i) + 88) & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) != 0 {
+        let flags = cfg_u32(param(i) + 88);
+        let held_key = (flags >> 24) & 3 == KEY && (flags >> 8) & 0xFF != 0;
+        if flags & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) != 0 || held_key {
             s.values[i] = cfg_f64(param(i) + 24);
         }
         i += 1;

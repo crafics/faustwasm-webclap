@@ -1046,6 +1046,27 @@ process = (+(1) : *(1 - started)) ~ _, (+(1) ~ _), os.osc(440) * level;`;
     expect(kept.value(level(kept))).toBeCloseTo(0.8, 6);
     expect(playFor(kept, 20)).toEqual(expected);
   }, 30_000);
+
+  it('stands after a reset as a new one stands: the transport\'s controls and a held [midi:key] at their start', async () => {
+    const SOURCE = `play = checkbox("play[midi:start][midi:stop]");
+gate = button("gate[midi:key 60]");
+process = play, gate;`;
+    const standing = (host: ClapHost) => {
+      const out = host.process();
+      return [out[0][BLOCK - 1], out[1][BLOCK - 1]];
+    };
+    const fresh = await pluginOf(SOURCE);
+    expect(standing(fresh)).toEqual([0, 0]);
+    const kept = await pluginOf(SOURCE);
+    kept.setTransport(true, BPM, 0);
+    // key 60 held as the transport plays; then the host stops calling process and resets — no note-off follows
+    const playing = kept.process([{ time: 0, type: 'on', key: 60, velocity: 1 }]);
+    expect([playing[0][BLOCK - 1], playing[1][BLOCK - 1]]).toEqual([1, 1]);
+    kept.stopProcessing();
+    kept.reset();
+    kept.setTransport(false, BPM, 0);
+    expect(standing(kept)).toEqual([0, 0]);
+  }, 30_000);
 });
 
 describe('two plugins of one module instance (a host with two tracks of it)', () => {
