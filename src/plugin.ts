@@ -7,11 +7,11 @@
  * A Faust patch as one WebCLAP plugin module: the adapter (adapter/, Rust) with
  * the patch's facts written into its config block, merged with the patch's two Faust modules — "faust" (the patch, or an
  * instrument's voice) and "effect" (an instrument's effect, or a module passing its input through). Both compiled with
- * imported memory and `-double`, as faustwasm's createPolyDSPFactory compiles them.
+ * imported memory, in single precision or with `-double`, as faustwasm's createPolyDSPFactory compiles them.
  *
- * The block's layout is the adapter's (adapter/src/lib.rs, FAUST_WEBCLAP_CONFIG) — the two change together.
+ * The block's layout is the adapter's (adapter/src/lib.rs, FAUSTWASM_WEBCLAP_CONFIG) — the two change together.
  */
-import { mergeWasm } from './merge.js';
+import { mergeWasm, exportNames } from './merge.js';
 import { samplesBlob, withData, type PluginSample } from './samples.js';
 import type { PluginDescription } from './ui.js';
 
@@ -25,6 +25,8 @@ export interface FaustJson {
   ui: FaustUiItem[];
   /** libfaust's meta of the module (its options, a midichannel). */
   meta?: Record<string, string>[];
+  /** The arguments libfaust compiled it with, as it writes them (`… -single -ftz 2`, `… -double …`). */
+  compile_options?: string;
 }
 interface FaustUiItem {
   type: string;
@@ -45,6 +47,16 @@ interface FaustUiItem {
 export interface FaustPart {
   code: Uint8Array;
   json: FaustJson;
+}
+
+/** Whether a Faust module is compiled in double precision — as Faust's own JSON says (compile_options: libfaust writes
+ *  `-double` or `-single` there, whichever argument chose it). */
+export function isDouble(part: FaustPart): boolean {
+  return /(^|\s)-double(\s|$)/.test(part.json.compile_options ?? '');
+}
+/** Whether an adapter is the single-precision build: its own export says so (its export section read - no compile). */
+export function adapterIsSingle(adapter: Uint8Array): boolean {
+  return exportNames(adapter).includes('faustwasm_webclap_single');
 }
 export interface PluginInfo {
   /** Its CLAP id, a reverse domain name: `com.example.warm-keys`. */
@@ -73,7 +85,7 @@ export const MAX_PARAMS = Math.floor((CFG_LEN - CFG_PARAMS) / CFG_PARAM);
  *  2026-11-20, R1): refused here, at the build. */
 export const MAX_CHANNELS = 8;
 export const MAX_VOICES = 32;
-/** A param's flags (config 88): a bargraph — CLAP_PARAM_IS_READONLY —, and Faust's `[hidden:1]` — CLAP_PARAM_IS_HIDDEN. */
+/** A param's flags (config 88): a bargraph (no CLAP param: told the page only), and Faust's `[hidden:1]` — CLAP_PARAM_IS_HIDDEN. */
 const PARAM_OUTPUT = 1 << 7;
 const PARAM_HIDDEN = 1 << 26;
 const NONE = 0xffffffff;
@@ -132,7 +144,7 @@ export function soundfilesOf(json: FaustJson): { label: string; index: number; n
   return out;
 }
 
-/** A patch's bargraphs (its outputs beside the sound), the plugin's read-only params: the effect's, then the voice's
+/** A patch's bargraphs (its outputs beside the sound), told the plugin's page: the effect's, then the voice's
  *  that the effect does not have (faustwasm reads a poly patch's output from its effect when it is there, else voice 0). */
 function bargraphsOf(faust: FaustJson, effect: FaustJson): { target: 0 | 1; it: FaustUiItem }[] {
   const fx = itemsOf(effect, BARGRAPHS);
@@ -169,7 +181,7 @@ function controlsOf(faust: FaustJson, effect: FaustJson, instrument: boolean) {
       }
     : { freq: NONE, gain: NONE, gate: NONE, key: NONE, vel: NONE };
   const played = new Set<number>(Object.values(roles));
-  // the controls, then the bargraphs (CLAP's read-only params — the patch's outputs beside its sound)
+  // the controls, then the bargraphs (the patch's outputs beside its sound: no CLAP params, told the page only)
   const params = [
     ...own.filter((it) => !played.has(it.index!)).map((it) => ({ target: 0, it })),
     ...inputsOf(effect).map((it) => ({ target: 1, it })),
@@ -267,8 +279,8 @@ export function midiChannelOf(json: FaustJson): number {
   return channel >= 0 && channel <= 16 ? channel : 0;
 }
 
-/** What a plugin's page needs to know of it — `plugin.json` beside the page: its params in the config block's order
- *  (their ids the host's) — the controls, then the bargraphs (read-only). */
+/** What a plugin's page needs to know of it — `plugin.json` beside the page: its controls (its CLAP params, their ids
+ *  the host's) and its bargraphs (told the page only), each in the config block's order. */
 export function pluginDescription(faust: FaustJson, effect: FaustJson, info: PluginInfo): PluginDescription {
   const { params, ids } = controlsOf(faust, effect, info.voices !== undefined);
   return {
@@ -278,7 +290,7 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
     version: info.version,
     instrument: info.voices !== undefined || faust.inputs === 0,
     ...(info.voices !== undefined ? { voices: info.voices } : {}),
-    params: params.map(({ it }, i) => ({
+    params: params.flatMap(({ it }, i) => (isOutput(it) ? [] : [{
       id: ids[i],
       path: pathOf(it),
       group: groupOf(it),
@@ -294,7 +306,19 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
       style: metaOf(it, 'style').replace(/[{].*$/, '').trim(),
       values: menuOf(it),
       hidden: isHidden(it),
-    })),
+    }])),
+    bargraphs: params.flatMap(({ it }, i) => (isOutput(it) ? [{
+      id: ids[i],
+      path: pathOf(it),
+      group: groupOf(it),
+      label: it.label ?? '',
+      address: it.address ?? '',
+      type: it.type,
+      min: it.min ?? 0,
+      max: it.max ?? 1,
+      unit: metaOf(it, 'unit'),
+      hidden: isHidden(it),
+    }] : [])),
   };
 }
 
@@ -393,6 +417,10 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
 /** The plugin: the configured adapter merged with the patch's two Faust modules — one module, no imports; `samples`, the
  *  "faust" module's soundfiles decoded, carried in it (samples.ts). */
 export function pluginModule(adapter: Uint8Array, faust: FaustPart, effect: FaustPart, info: PluginInfo, samples: PluginSample[] = []): Uint8Array<ArrayBuffer> {
+  // (the two Faust modules and the adapter of one precision: their imports and exports are typed by it)
+  const double = isDouble(faust);
+  if (isDouble(effect) !== double) throw new Error('the patch and its effect are compiled in different precisions');
+  if (adapterIsSingle(adapter) === double) throw new Error(`the patch is compiled in ${double ? 'double' : 'single'} precision, the adapter is the ${double ? 'single' : 'double'} one (faustwasm-webclap${double ? '-double' : ''}.wasm takes it)`);
   const merged = mergeWasm([
     ['env', configure(adapter, faust.json, effect.json, info)],
     // (libfaust's JSON, a data segment at address 0, stays behind: the config block says what the adapter needs of it)

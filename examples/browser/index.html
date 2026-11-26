@@ -3,7 +3,7 @@
   Copyright (c) 2026 Mani Weber
   SPDX-License-Identifier: MIT
 
-  faust-webclap, shown by doing it: the patch in the editor is compiled by faustwasm and made a WebCLAP plugin on this
+  faustwasm-webclap, shown by doing it: the patch in the editor is compiled by faustwasm and made a WebCLAP plugin on this
   page — no server-side step. The examples' site's front page: `npm run example` (scripts/build-site.mjs lays the site
   out — this page at its root, the library in lib/, faustwasm in faustwasm/, the examples built in plugins/).
 -->
@@ -11,13 +11,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>faust-webclap — a Faust patch as a WebCLAP plugin</title>
+    <title>faustwasm-webclap — a Faust patch as a WebCLAP plugin</title>
     <meta name="description" content="Write a Faust patch, get a WebCLAP plugin: one .wasm that speaks CLAP. Built in your browser." />
     <link rel="stylesheet" href="site.css" />
   </head>
   <body>
     <header>
-      <strong>faust-webclap</strong>
+      <strong>faustwasm-webclap</strong>
       <span>Faust in, WebCLAP out</span>
     </header>
 
@@ -108,8 +108,8 @@
           <div>
             <h3>From a patch to a plugin</h3>
             <p>The command writes the plugin as a folder and as the archive a web host takes.</p>
-            <pre><code>faust-webclap keys.dsp
-faust-webclap keys.dsp --ui my-page/</code></pre>
+            <pre><code>faustwasm-webclap keys.dsp
+faustwasm-webclap keys.dsp --ui my-page/</code></pre>
             <p>
               What the patch declares of itself — its name, author, version, its voices — is the plugin's. Groups become the
               host's param groups, a menu's values keep their names.
@@ -118,7 +118,7 @@ faust-webclap keys.dsp --ui my-page/</code></pre>
           <div>
             <h3>A page of your own</h3>
             <p>Any web page can be the plugin's interface. It reaches the plugin through one small module.</p>
-            <pre><code>import { connect } from './faust-webclap-ui.js';
+            <pre><code>import { connect } from './faustwasm-webclap-ui.js';
 
 const plugin = await connect();
 plugin.onState((state) => draw(state));
@@ -129,11 +129,14 @@ plugin.set('filter/bright', 1200);</code></pre>
       </section>
     </main>
 
-    <footer>faust-webclap is built on <a href="https://faust.grame.fr">Faust</a> and faustwasm, and speaks <a href="https://cleveraudio.org">CLAP</a>.</footer>
+    <footer>faustwasm-webclap is built on <a href="https://faust.grame.fr">Faust</a> and faustwasm, and speaks <a href="https://cleveraudio.org">CLAP</a>.</footer>
 
+    <!-- the host this package plays its plugins through, a package of its own (webclap-host) -->
+    <script type="importmap">{ "imports": { "@crafics/webclap-host": "./webclap-host/index.js" } }</script>
     <script type="module">
       import * as faustwasm from './faustwasm/dist/esm/index.js';
-      import { ClapHost, compilePlugin, packageFolder, pluginPackage, tar } from './lib/index.js';
+      import { ClapHost } from '@crafics/webclap-host';
+      import { compilePlugin, packageFolder, pluginPackage, tar } from './lib/index.js';
 
       const SR = 48000;
       const BLOCK = 128;
@@ -185,7 +188,7 @@ plugin.set('filter/bright', 1200);</code></pre>
 
       // ---- the compiler and the adapter
       const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile(new URL('faustwasm/libfaust-wasm/libfaust-wasm.js', document.baseURI).href)));
-      const adapter = new Uint8Array(await (await fetch(new URL('lib/faust-webclap.wasm', document.baseURI))).arrayBuffer());
+      const adapter = new Uint8Array(await (await fetch(new URL('lib/faustwasm-webclap.wasm', document.baseURI))).arrayBuffer());
       $('size-adapter').textContent = `speaks CLAP — ${kb(adapter.length)}`;
       // the page every plugin made here brings along (examples/ui), and the module it talks to its plugin through
       const PAGE = { width: 640, height: 400 };
@@ -194,7 +197,7 @@ plugin.set('filter/bright', 1200);</code></pre>
         ['index.html', await bytesOf('ui/index.html')],
         ['theme.css', await bytesOf('ui/theme.css')],
         ...(await Promise.all(['opendaw', 'bitwig', 'ableton'].map(async (look) => [`themes/${look}.css`, await bytesOf(`ui/themes/${look}.css`)]))),
-        ['faust-webclap-ui.js', await bytesOf('lib/ui.js')],
+        ['faustwasm-webclap-ui.js', await bytesOf('lib/ui.js')],
         // (the notices of what the adapter is built from go with every plugin)
         ['THIRD-PARTY-NOTICES.md', await bytesOf('lib/THIRD-PARTY-NOTICES.md')],
       ];
@@ -253,8 +256,8 @@ plugin.set('filter/bright', 1200);</code></pre>
       async function showPage(files) {
         try {
           await worker;
-          await caches.delete('faust-webclap-live');
-          const cache = await caches.open('faust-webclap-live');
+          await caches.delete('faustwasm-webclap-live');
+          const cache = await caches.open('faustwasm-webclap-live');
           for (const [path, bytes] of files) {
             const type = types[path.split('.').pop()] ?? 'text/plain; charset=utf-8';
             await cache.put(new URL(`live/${path}`, document.baseURI).href, new Response(bytes, { headers: { 'Content-Type': type } }));
@@ -271,7 +274,9 @@ plugin.set('filter/bright', 1200);</code></pre>
         $('build').disabled = true;
         say('Building …');
         try {
-          const built = await compilePlugin(faustwasm, compiler, adapter, $('source').value, { ui: PAGE }, { name: loaded.replace(/[.]dsp$/, '') || 'patch' });
+          // (an id under example.com, the domain kept for examples (RFC 2606): a plugin of your own takes your own)
+          const slug = (loaded.replace(/[.]dsp$/, '') || 'patch').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          const built = await compilePlugin(faustwasm, compiler, adapter, $('source').value, { id: `com.example.${slug}`, ui: PAGE }, { name: loaded.replace(/[.]dsp$/, '') || 'patch' });
           const { host, out } = await render(built.module);
           preview = out;
           draw(out[0]);
@@ -297,7 +302,7 @@ plugin.set('filter/bright', 1200);</code></pre>
           const folder = packageFolder(info.name);
           const page = new Map([...pageFiles, ['plugin.json', new TextEncoder().encode(JSON.stringify(description, null, 2))]]);
           const files = pluginPackage(built.module, `${info.name}\n`, page);
-          const archive = tar(folder, files);
+          const archive = tar(files);
           await showPage(files);
           const gz = await new Response(new Blob([archive]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
           const link = $('download');

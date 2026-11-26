@@ -5,7 +5,7 @@
  */
 
 /**
- * `faust-webclap <patch.dsp>` — the patch as a WebCLAP plugin: the folder `<Name>.wclap/` (for a CLAP DAW through the
+ * `faustwasm-webclap <patch.dsp>` — the patch as a WebCLAP plugin: the folder `<Name>.wclap/` (for a CLAP DAW through the
  * wclap-bridge) and `<Name>.wclap.tar.gz` (for a web host), beside the patch or in `--out`.
  */
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -16,20 +16,19 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { packageFolder, pluginPackage, tar } from './bundle.js';
 import { compilePlugin } from './compile.js';
-import { INSTANCES } from './memory.js';
 
-const USAGE = `faust-webclap <patch.dsp> [options]
+const USAGE = `faustwasm-webclap <patch.dsp> --id <id> [options]
 
   --ui <dir>          the plugin's page: a folder with an index.html (examples/ui is one for any patch); the
-                      bundle gets plugin.json and faust-webclap-ui.js beside it. Given again, a folder lies
+                      bundle gets plugin.json and faustwasm-webclap-ui.js beside it. Given again, a folder lies
                       over the ones before it: --ui examples/ui --ui my-look/ (that page, another theme.css)
   --ui-size <WxH>     the page's size (default: 640x400)
   --name <name>       the plugin's name (default: the patch's \`declare name\`, else the file's)
-  --id <id>           its CLAP id, a reverse domain name (default: faust.<name>)
+  --id <id>           its CLAP id, a reverse URI of its maker (com.example.warm-keys) — required
   --vendor <vendor>   (default: the patch's \`declare author\`, else Faust)
   --version <x.y.z>   (default: the patch's \`declare version\`, else 1.0.0)
   --nvoices <n>       a polyphonic instrument of n voices (default: as the patch declares; 0: none)
-  --args <args>       Faust compiler arguments (default: "-ftz 2"; -double is always added)
+  --args <args>       Faust compiler arguments (default: "-ftz 2", single precision; "-ftz 2 -double" for double)
   --license <file>    the LICENSE the package carries (default: the patch's name, author and \`declare license\`)
   --out <dir>         where the package goes (default: beside the patch)`;
 
@@ -53,6 +52,10 @@ if (values.help || positionals.length !== 1) {
   console.log(USAGE);
   process.exit(values.help ? 0 : 1);
 }
+if (!values.id) {
+  console.error('--id: a plugin needs its id, a reverse URI of its maker (com.example.warm-keys), as CLAP asks');
+  process.exit(1);
+}
 
 const file = path.resolve(positionals[0]);
 const source = readFileSync(file, 'utf8');
@@ -64,7 +67,7 @@ const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwas
 const faustwasm = await import(pathToFileURL(path.join(dir, 'dist/esm/index.js')).href);
 const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile(path.join(dir, 'libfaust-wasm/libfaust-wasm.js'))));
 const here = path.dirname(fileURLToPath(import.meta.url));
-const adapter = new Uint8Array(readFileSync(path.join(here, 'faust-webclap.wasm')));
+const adapter = { single: new Uint8Array(readFileSync(path.join(here, 'faustwasm-webclap.wasm'))), double: new Uint8Array(readFileSync(path.join(here, 'faustwasm-webclap-double.wasm'))) };
 
 // the page: its folders' files, by their path in them — a later folder's over an earlier one's
 const page = new Map<string, Uint8Array>();
@@ -104,7 +107,7 @@ const notices = readFileSync(path.join(here, 'THIRD-PARTY-NOTICES.md'));
 if (values.ui) {
   // what the page needs beside its own files: the plugin's description and the module that talks to the plugin
   page.set('plugin.json', new TextEncoder().encode(JSON.stringify(built.description, null, 2)));
-  if (!page.has('faust-webclap-ui.js')) page.set('faust-webclap-ui.js', new Uint8Array(readFileSync(path.join(here, 'ui.js'))));
+  if (!page.has('faustwasm-webclap-ui.js')) page.set('faustwasm-webclap-ui.js', new Uint8Array(readFileSync(path.join(here, 'ui.js'))));
 }
 const files = pluginPackage(built.module, license, new Map([['THIRD-PARTY-NOTICES.md', new Uint8Array(notices)], ...page]));
 const folder = packageFolder(name);
@@ -114,6 +117,6 @@ for (const [p, bytes] of files) {
   mkdirSync(path.dirname(to), { recursive: true });
   writeFileSync(to, bytes);
 }
-writeFileSync(path.join(out, `${folder}.tar.gz`), gzipSync(tar(folder, files)));
+writeFileSync(path.join(out, `${folder}.tar.gz`), gzipSync(tar(files)));
 const tail = built.tail < 0 ? 'endless' : `${built.tail.toFixed(2)} s`;
-console.log(`${path.join(out, folder)} (+ .tar.gz): "${name}" ${built.info.version} by ${built.info.vendor}, ${built.voices ? `an instrument of ${built.voices} voices` : built.faust.inputs ? 'an effect' : 'an instrument'}, tail ${tail}, memory at most ${((built.memoryPages * 65536) / 1048576).toFixed(0)} MiB (${INSTANCES} of it)${values.ui ? ', with its page' : ''}`);
+console.log(`${path.join(out, folder)} (+ .tar.gz): "${name}" ${built.info.version} by ${built.info.vendor}, ${built.voices ? `an instrument of ${built.voices} voices` : built.faust.inputs ? 'an effect' : 'an instrument'}, tail ${tail}${values.ui ? ', with its page' : ''}`);

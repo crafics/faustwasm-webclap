@@ -4,7 +4,7 @@
  */
 
 /**
- * The examples as one small site, in `site/` — what `npm run example` serves and what GitHub Pages shows:
+ * The examples as one small site, in `site/` — what `npm run example` serves on this machine:
  *
  *   index.html      the front page: a patch made a plugin on the page (examples/browser)
  *   host/           a plugin and its page without a DAW (examples/host)
@@ -26,7 +26,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const site = path.join(root, 'site');
 const dist = path.join(root, 'dist');
 const examples = path.join(root, 'examples');
-if (!existsSync(path.join(dist, 'index.js')) || !existsSync(path.join(dist, 'faust-webclap.wasm'))) throw new Error('nothing built yet: npm run build');
+if (!existsSync(path.join(dist, 'index.js')) || !existsSync(path.join(dist, 'faustwasm-webclap.wasm'))) throw new Error('nothing built yet: npm run build');
 
 rmSync(site, { recursive: true, force: true });
 mkdirSync(path.join(site, 'lib'), { recursive: true });
@@ -37,6 +37,10 @@ cpSync(path.join(examples, 'host'), path.join(site, 'host'), { recursive: true }
 cpSync(path.join(examples, 'ui'), path.join(site, 'ui'), { recursive: true });
 // the library: its modules, the adapter and the adapter's notices (no types, no command)
 for (const f of readdirSync(dist)) if ((f.endsWith('.js') && f !== 'cli.js') || f.endsWith('.wasm') || f === 'THIRD-PARTY-NOTICES.md') cpSync(path.join(dist, f), path.join(site, 'lib', f));
+// the host the pages play through (webclap-host, its built modules; the pages map its name to them)
+const host = path.join(path.dirname(createRequire(import.meta.url).resolve('@crafics/webclap-host/package.json')), 'dist');
+mkdirSync(path.join(site, 'webclap-host'), { recursive: true });
+for (const f of readdirSync(host)) if (f.endsWith('.js')) cpSync(path.join(host, f), path.join(site, 'webclap-host', f));
 // faustwasm: its module and the compiler it loads
 const faustwasm = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
 cpSync(path.join(faustwasm, 'dist', 'esm', 'index.js'), path.join(site, 'faustwasm', 'dist', 'esm', 'index.js'));
@@ -53,7 +57,8 @@ const slugs = readdirSync(examples)
 const list = slugs.map((slug) => {
   const file = `${slug}.dsp`;
   cpSync(path.join(examples, file), path.join(site, 'examples', file));
-  execFileSync(process.execPath, [path.join(dist, 'cli.js'), path.join(examples, file), '--ui', path.join(examples, 'ui'), '--out', path.join(site, 'plugins')], { stdio: ['ignore', 'ignore', 'ignore'] });
+  // (their id: the maker's GitHub address, crafics.github.io, reversed, and this package's name)
+  execFileSync(process.execPath, [path.join(dist, 'cli.js'), path.join(examples, file), '--id', `io.github.crafics.faustwasm-webclap.${slug}`, '--ui', path.join(examples, 'ui'), '--out', path.join(site, 'plugins')], { stdio: ['ignore', 'ignore', 'ignore'] });
   const source = readFileSync(path.join(examples, file), 'utf8');
   const declared = (key) => new RegExp(`^declare ${key} +"(.*)";`, 'm').exec(source)?.[1] ?? '';
   // (the bundle is named after the plugin: what the patch declares, else its file)

@@ -1,9 +1,10 @@
-# Built and tested on every push; the examples shown as the repository's site (GitHub Pages) once it is public.
+# Built and tested on every push; the example site built too, as a check - not published (Mani 26.11.: no GitHub
+# Pages; the deploy job is gone, so a push never publishes, public or not).
 name: build, test, site
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
@@ -17,32 +18,44 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # this package beside webclap-host (its dependency, file:../webclap-host, not published yet): a private
+    # repository, read with WEBCLAP_HOST_TOKEN
+    defaults:
+      run:
+        working-directory: faustwasm-webclap
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          path: faustwasm-webclap
+      # webclap-host on the branch of the same name when it has one (both move together), else its master
+      - id: host
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ secrets.WEBCLAP_HOST_TOKEN }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set +e
+          git ls-remote --exit-code "https://x-access-token:$GH_TOKEN@github.com/crafics/webclap-host.git" "refs/heads/$BRANCH" > /dev/null
+          found=$?
+          set -e
+          # (0: the twin branch is there; 2: it is not - master; anything else, as a refused token: stop and say so)
+          if [ $found -eq 0 ]; then echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"
+          elif [ $found -eq 2 ]; then echo "ref=master" >> "$GITHUB_OUTPUT"
+          else echo "webclap-host not readable (git ls-remote exit $found): WEBCLAP_HOST_TOKEN?"; exit 1; fi
+      - uses: actions/checkout@v7
+        with:
+          repository: crafics/webclap-host
+          path: webclap-host
+          ref: ${{ steps.host.outputs.ref }}
+          token: ${{ secrets.WEBCLAP_HOST_TOKEN }}
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: faustwasm-webclap/package-lock.json
       - run: rustup target add wasm32-unknown-unknown
+      - run: npm install --prefix ../webclap-host --no-audit --no-fund
       - run: npm ci
       - run: npm run build
       - run: npm test
       - run: npm run site
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-  # (a private repository has no site: the examples go up with the first push after it is public)
-  deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !github.event.repository.private
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4

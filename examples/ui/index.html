@@ -3,10 +3,10 @@
   Copyright (c) 2026 Mani Weber
   SPDX-License-Identifier: MIT
 
-  A page for any plugin made with faust-webclap: every control of the patch, every bargraph, the host's transport.
+  A page for any plugin made with faustwasm-webclap: every control of the patch, every bargraph, the host's transport.
   It is also the pattern for a page of your own — all it knows of the plugin comes through `connect()`:
 
-    faust-webclap patch.dsp --ui examples/ui
+    faustwasm-webclap patch.dsp --ui examples/ui
 
   How it looks is theme.css beside it: the colours, the type, the corners. Over it lies the look of the host the plugin
   is shown in, when themes/ has one for it — the plugin tells the page the host's own name. A look of your own: a
@@ -53,7 +53,7 @@
     <div class="rows" id="bargraphs" hidden></div>
 
     <script type="module">
-      import { connect } from './faust-webclap-ui.js';
+      import { connect } from './faustwasm-webclap-ui.js';
 
       const plugin = await connect();
       const { description } = plugin;

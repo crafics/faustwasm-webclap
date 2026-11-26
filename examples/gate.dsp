@@ -1,6 +1,6 @@
 // An effect in time with the host: Faust's MIDI sync controls, played by the host's transport.
 declare name "Clock Gate";
-declare author "faust-webclap";
+declare author "faustwasm-webclap";
 declare version "1.0.0";
 declare license "MIT";
 declare description "A rhythmic gate in time with the host. It counts the ticks of Faust's MIDI clock, which the host's transport plays.";

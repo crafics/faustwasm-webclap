@@ -11,7 +11,7 @@
  * scales the sound, not how long it rings. Still sounding after LIMIT seconds: endless (a feedback it keeps up). Silent at
  * its defaults (a level at zero): nothing to measure — endless too, said as such (`silent`).
  */
-import { ClapHost } from './host.js';
+import { ClapHost } from '@crafics/webclap-host';
 
 const SR = 48000;
 const BLOCK = 128;

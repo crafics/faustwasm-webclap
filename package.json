@@ -1,5 +1,5 @@
 {
-  "name": "@crafics/faust-webclap",
+  "name": "@crafics/faustwasm-webclap",
   "version": "0.1.0",
   "private": true,
   "description": "A Faust patch as a WebCLAP plugin: an adapter (Rust → wasm) merged with the patch's Faust modules into one module without imports.",
@@ -18,14 +18,11 @@
       "types": "./dist/ui.d.ts",
       "default": "./dist/ui.js"
     },
-    "./host": {
-      "types": "./dist/host.d.ts",
-      "default": "./dist/host.js"
-    },
-    "./adapter.wasm": "./dist/faust-webclap.wasm"
+    "./adapter.wasm": "./dist/faustwasm-webclap.wasm",
+    "./adapter-double.wasm": "./dist/faustwasm-webclap-double.wasm"
   },
   "bin": {
-    "faust-webclap": "dist/cli.js"
+    "faustwasm-webclap": "dist/cli.js"
   },
   "files": [
     "dist",
@@ -42,11 +39,12 @@
   },
   "scripts": {
     "build:adapter": "node scripts/build-adapter.mjs",
-    "build:ts": "tsc -p tsconfig.json",
+    "build:ts": "npm --prefix ../webclap-host run build && tsc -p tsconfig.json",
     "build": "npm run build:adapter && npm run build:ts",
     "test": "vitest run",
     "site": "node scripts/build-site.mjs",
-    "example": "node scripts/build-site.mjs && node scripts/serve.mjs"
+    "example": "node scripts/build-site.mjs && node scripts/serve.mjs",
+    "validate": "node scripts/validator.mjs"
   },
   "peerDependencies": {
     "@grame/faustwasm": ">=0.21.1"
@@ -61,5 +59,8 @@
     "@types/node": "^24.0.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "@crafics/webclap-host": "file:../webclap-host"
   }
 }

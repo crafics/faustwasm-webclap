@@ -1,10 +1,10 @@
-# faust-webclap
+# faustwasm-webclap
 
 A [Faust](https://faust.grame.fr) patch as a WebCLAP plugin: one `.wasm` module without
 imports that speaks [CLAP](https://cleveraudio.org), packed as `<Name>.wclap`.
 
 ```
-npx faust-webclap examples/keys.dsp --name "Warm Keys"
+npx faustwasm-webclap examples/keys.dsp --id com.example.warm-keys --name "Warm Keys"
 → Warm Keys.wclap/          module.wasm, LICENSE, THIRD-PARTY-NOTICES.md
 → Warm Keys.wclap.tar.gz    the same, as a web host takes it
 ```
@@ -26,7 +26,9 @@ Three wasm modules become one:
 | `faust` | the patch compiled by libfaust — an effect, or an instrument's voice |
 | `effect` | an instrument's `effect = …` over the voices' sum, or a module passing its input through |
 
-The Faust modules are compiled with imported memory and `-double` (faustwasm's `createPolyDSPFactory`). What the adapter
+The Faust modules are compiled with imported memory (faustwasm's `createPolyDSPFactory`), in single precision as Faust
+compiles by default, or in double with Faust's own `-double` (`--args "-ftz 2 -double"`); the adapter is built once for
+each (`adapter.wasm`, `adapter-double.wasm`), and a patch is merged only with its precision's. What the adapter
 must know of a patch — its controls, their ranges, which of them the notes play — is written into a config block in
 the adapter's data before the merge (`src/plugin.ts`, `configure`). The merge (`src/merge.ts`) is a small wasm linker
 of its own, in place of binaryen's `wasm-merge`: no dependencies, and it runs in a browser as in Node. No Rust is
@@ -53,15 +55,14 @@ needed to make a plugin — the built adapter ships with the package.
 - **State** (`clap.state`), **latency** (none), **tail** (`clap.tail`, measured on the built plugin).
 - **A page of its own** (`--ui <dir>`): any `index.html` is the plugin's interface, through `clap.gui` with the webview
   API and `clap.webview/3` — see below.
-- **Bargraphs as read-only params**: each bargraph — Faust's output beside the sound — is a param after the controls
-  with `CLAP_PARAM_IS_READONLY` (Faust's `[hidden:1]`: also `CLAP_PARAM_IS_HIDDEN`), as CLAP has a plugin's outputs:
-  its value by `get_value`, and each change told the host as a `CLAP_EVENT_PARAM_VALUE` on the block's last sample. No
-  one sets it (not the host, the page, a state or a controller); a state carries only the controls. `ClapHost` keeps the
-  latest of each: `output(id)`; `plugin.json` lists them among the params (`isOutput`).
+- **Bargraphs told the page**: each bargraph — Faust's output beside the sound — is told the plugin's page, with the
+  controls' values, as the last block left it (`state.bargraphs`; `plugin.json` lists them as `bargraphs`). They are no
+  CLAP params: in CLAP the host is the controller of the params (`ext/params.h`), and CLAP has no meters — as
+  read-only params they failed the clap-validator's param tests. A host does not see them; a state carries the controls.
 
-**Memory's maximum**: a build measures what one more instance takes (activated at 192 kHz, 8192 frames) and declares
-its memory's maximum for 16 instances (`INSTANCES`) — a web host keeps no 2 GiB for it (wclap-host-js: "declare
-realistic memory limits at build time"). The 17th instance in one module fails to start (no trap).
+**Memory**: the module's own (exported), with no maximum declared — it grows as the instances in it need, as many as
+a host makes (the wclap-bridge keeps one module for every track of a plugin). The advice to declare a realistic
+maximum (wclap-host-js, "Plug-in memory") is for an imported memory, which a host makes.
 
 Limits: 32 voices, 8 channels, one audio port in and out, 16 soundfiles; as many params as the config block holds
 (`MAX_PARAMS`, 401 — controls and bargraphs together).
@@ -70,20 +71,21 @@ Limits: 32 voices, 8 channels, one audio port in and out, 16 soundfiles; as many
 
 ```ts
 import { readFileSync } from 'node:fs';
-import { compilePlugin, pluginPackage, packageFolder, tar } from '@crafics/faust-webclap';
+import { compilePlugin, pluginPackage, packageFolder, tar } from '@crafics/faustwasm-webclap';
 
 // faustwasm and a FaustCompiler of it, loaded as you load them (in Node: src/cli.ts shows how)
-const adapter = new Uint8Array(readFileSync(new URL(import.meta.resolve('@crafics/faust-webclap/adapter.wasm'))));
+const adapter = new Uint8Array(readFileSync(new URL(import.meta.resolve('@crafics/faustwasm-webclap/adapter.wasm'))));
 const { module, info, description, tail } = await compilePlugin(faustwasm, compiler, adapter, source, {
   id: 'com.example.warm-keys', // what is left out the patch's own `declare name / author / version` fill
 });
 const files = pluginPackage(module, licenseText);
-const archive = tar(packageFolder(info.name), files); // gzip it: zlib, or a browser's CompressionStream
+const archive = tar(files); // gzip it: zlib, or a browser's CompressionStream
 ```
 
 Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
-`ClapHost` is a small CLAP host for the plugins made here — the tests and the tail measurement play through it. On
-its own (`@crafics/faust-webclap/host`, no imports) it plays in an AudioWorklet too, which has no `TextEncoder`.
+Playing a plugin — the tail measurement, the tests, the example pages — goes through
+[webclap-host](https://github.com/crafics/webclap-host), a host for any WCLAP and a package of its own (this one
+depends on it, never the other way).
 
 ## A page for your plugin
 
@@ -92,10 +94,10 @@ beside it what the page needs to reach the plugin:
 
 - `plugin.json` — what the plugin is: its controls (their CLAP id, path, Faust address, groups, label, widget, range, step, unit,
   `[scale:log]`, `[style:…]` and a menu's named values) and its bargraphs (path, label, Faust address, range);
-- `faust-webclap-ui.js` — one small module without dependencies that talks to the plugin.
+- `faustwasm-webclap-ui.js` — one small module without dependencies that talks to the plugin.
 
 ```js
-import { connect } from './faust-webclap-ui.js';
+import { connect } from './faustwasm-webclap-ui.js';
 
 const plugin = await connect();
 plugin.description.params; // every control of the patch
@@ -140,7 +142,7 @@ in a small host of its own — the page the plugin brings along, in the look of 
 plays two seconds of it and gives the package as a download; below it the example patches (`examples/*.dsp`: a synth,
 a plucked string, an echo, a tremolo with a bargraph, a gate on the host's clock), each to load, to open with its
 page, to download. Tried in Chrome. `npm run example` lays the examples
-out as a small site (`site/`) and serves it on this machine; the same site is the repository's GitHub Pages.
+out as a small site (`site/`) and serves it on this machine.
 
 ## Building
 

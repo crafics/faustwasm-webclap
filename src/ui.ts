@@ -6,9 +6,9 @@
 /**
  * The page's side of a plugin: what a page (the plugin's `index.html`, in the host's webview) needs to show the plugin
  * and to play its controls. One module without imports — the command puts it into the bundle as
- * `faust-webclap-ui.js`, beside `plugin.json` (the plugin's description):
+ * `faustwasm-webclap-ui.js`, beside `plugin.json` (the plugin's description):
  *
- *   import { connect } from './faust-webclap-ui.js';
+ *   import { connect } from './faustwasm-webclap-ui.js';
  *   const plugin = await connect();
  *   plugin.host;                           // the host's own name: a page may look at home in it
  *   plugin.onState((state) => …);          // every picture: the params' values (the bargraphs' too), the transport
@@ -18,8 +18,7 @@
  * them — to the plugin by `window.parent.postMessage`, from it as a `message` event, each an ArrayBuffer.
  */
 
-/** A param of the plugin, as its page shows it: a control, or a bargraph — an output of the patch beside its sound,
- *  read-only (CLAP_PARAM_IS_READONLY: the plugin tells its value, no one sets it). */
+/** A control of the plugin — a CLAP param — as its page shows it. */
 export interface ParamDescription {
   /** Its CLAP id — the same in the host's automation. */
   id: number;
@@ -30,7 +29,7 @@ export interface ParamDescription {
   /** Its Faust address (`/Patch/filter/cutoff`, an effect's in the effect's own) — a host that knows the patch's JSON
    *  finds it there. */
   address: string;
-  /** Faust's widget: hslider, vslider, nentry, button, checkbox — or hbargraph, vbargraph (read-only). */
+  /** Faust's widget: hslider, vslider, nentry, button, checkbox. */
   type: string;
   min: number;
   max: number;
@@ -47,9 +46,23 @@ export interface ParamDescription {
   /** Faust's `[hidden:1]` — CLAP_PARAM_IS_HIDDEN: a host shows it to no one. */
   hidden: boolean;
 }
-/** Whether a param is a bargraph: an output, read-only. */
-export const isOutput = (p: ParamDescription): boolean => p.type === 'hbargraph' || p.type === 'vbargraph';
-/** `plugin.json`: what the plugin is and its params (its controls, then its bargraphs). */
+/** A bargraph: an output of the patch beside its sound. No CLAP param (the host is the controller of the params,
+ *  params.h; CLAP has no meters): only the page is told its value, by its id in the plugin's answer. */
+export interface BargraphDescription {
+  id: number;
+  path: string;
+  group: string;
+  label: string;
+  address: string;
+  /** hbargraph or vbargraph. */
+  type: string;
+  min: number;
+  max: number;
+  unit: string;
+  /** Faust's `[hidden:1]`. */
+  hidden: boolean;
+}
+/** `plugin.json`: what the plugin is, its params (its controls) and its bargraphs. */
 export interface PluginDescription {
   id: string;
   name: string;
@@ -60,6 +73,7 @@ export interface PluginDescription {
   /** A polyphonic instrument's voices. */
   voices?: number;
   params: ParamDescription[];
+  bargraphs: BargraphDescription[];
 }
 /** How things stand in the plugin. */
 export interface PluginState {
@@ -67,8 +81,10 @@ export interface PluginState {
   playing: boolean;
   tempo: number;
   beat: number;
-  /** Each param's value, by its id — a bargraph's as the last block left it. */
+  /** Each control's value, by its id. */
   values: Map<number, number>;
+  /** Each bargraph's value as the last block left it, in the description's order (none without a description). */
+  bargraphs: number[];
 }
 
 const VALUE = 5;
@@ -105,19 +121,22 @@ export function readHost(bytes: ArrayBuffer | ArrayBufferView): string | null {
   const b = ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes);
   return b.length >= 1 && b[0] === 2 ? new TextDecoder().decode(b.subarray(1)) : null;
 }
-/** The plugin's answer read; null when the bytes are no such answer. */
-export function readState(bytes: ArrayBuffer | ArrayBufferView): PluginState | null {
+/** The plugin's answer read — the bargraphs by the description's; null when the bytes are no such answer. */
+export function readState(bytes: ArrayBuffer | ArrayBufferView, description?: Pick<PluginDescription, 'bargraphs'>): PluginState | null {
   const d = ArrayBuffer.isView(bytes) ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new DataView(bytes);
   if (d.byteLength < 24 || d.getUint8(0) !== 1) return null;
   const params = d.getUint16(2, true);
   if (d.byteLength < 24 + params * 12) return null;
   const values = new Map<number, number>();
   for (let i = 0; i < params; i++) values.set(d.getUint32(24 + i * 12, true), d.getFloat64(28 + i * 12, true));
+  const bargraphs = (description?.bargraphs ?? []).map((b) => values.get(b.id) ?? b.min);
+  for (const b of description?.bargraphs ?? []) values.delete(b.id);
   return {
     playing: d.getUint8(1) === 1,
     tempo: d.getFloat64(8, true),
     beat: d.getFloat64(16, true),
     values,
+    bargraphs,
   };
 }
 
@@ -143,7 +162,7 @@ export class PluginUi {
       this.toldHost?.();
       return;
     }
-    const state = readState(data);
+    const state = readState(data, this.description);
     if (!state) return;
     this.state = state;
     for (const fn of this.listeners) fn(state);

@@ -4,7 +4,7 @@
  */
 
 /**
- * The adapter built (Rust, the wasm32-unknown-unknown target) and staged as the package ships it: `dist/faust-webclap.wasm`
+ * The adapter built (Rust, the wasm32-unknown-unknown target) and staged as the package ships it: `dist/faustwasm-webclap.wasm`
  * and `dist/THIRD-PARTY-NOTICES.md` — the crates compiled into it (and so into every plugin made with it), each with its
  * own licence files.
  */
@@ -20,6 +20,8 @@ const target = 'wasm32-unknown-unknown';
 const out = path.join(root, 'dist');
 
 execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'inherit' });
+// the single-precision build (Faust's default; the cargo feature "single"), beside the double one
+execFileSync('cargo', ['build', '--release', '--features', 'single', '--target-dir', path.join('target', 'single')], { cwd: crate, stdio: 'inherit' });
 mkdirSync(out, { recursive: true });
 
 /** A file staged whole, at once: written beside and renamed over — a host reading it meanwhile (an IDE starting) reads the
@@ -34,11 +36,12 @@ const stage = (name, data) => {
 const { text, count } = cargoNotices({
   manifest: path.join(crate, 'Cargo.toml'),
   target,
-  self: 'faust-webclap',
+  self: 'faustwasm-webclap',
   title: 'The plugin adapter — third-party notices',
-  intro: ['The part of a plugin that speaks CLAP (faust-webclap) is built from these Rust crates. Each keeps its licence; their own', 'licence files follow below.'],
+  intro: ['The part of a plugin that speaks CLAP (faustwasm-webclap) is built from these Rust crates. Each keeps its licence; their own', 'licence files follow below.'],
 });
 stage('THIRD-PARTY-NOTICES.md', text);
-// the adapter last: it is the mark the IDE dates a build by
-stage('faust-webclap.wasm', readFileSync(path.join(crate, 'target', target, 'release', 'faust_webclap.wasm')));
+stage('faustwasm-webclap-double.wasm', readFileSync(path.join(crate, 'target', target, 'release', 'faustwasm_webclap.wasm')));
+// the (single) adapter last: it is the mark the IDE dates a build by
+stage('faustwasm-webclap.wasm', readFileSync(path.join(crate, 'target', 'single', target, 'release', 'faustwasm_webclap.wasm')));
 console.log(`staged ${out}: the adapter and the notices of ${count} crates`);

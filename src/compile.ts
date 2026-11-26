@@ -5,12 +5,13 @@
 
 /**
  * From a patch's source to its plugin, through faustwasm: the two Faust modules compiled as the adapter takes them
- * (imported memory, `-double`), the plugin made of them, its tail measured and written in.
+ * (imported memory; single precision, or `-double` as the arguments say), the plugin made of them, its tail measured and
+ * written in.
  *
  * faustwasm is the caller's — its module and a compiler of it are handed in, so this package loads none (it runs in a
  * browser as in Node).
  */
-import { pluginDescription, type FaustJson, type FaustPart, type PluginInfo } from './plugin.js';
+import { pluginDescription, type FaustJson, type FaustPart, type PluginInfo, isDouble } from './plugin.js';
 import { buildPlugin, samplesFor, type Sounds } from './build.js';
 import type { PluginDescription } from './ui.js';
 
@@ -59,7 +60,6 @@ export function declaredOf(json: FaustJson): Declared {
   return out;
 }
 
-const withDouble =(args: string) => (/(^|\s)-double(\s|$)/.test(args) ? args : `${args} -double`.trim());
 
 /**
  * A patch's two Faust modules: an instrument's voice and its effect (as faustwasm adapts them to each other), or the
@@ -72,7 +72,7 @@ export async function faustParts(
   source: string,
   options: { voices?: number; args?: string } = {},
 ): Promise<{ faust: FaustPart; effect: FaustPart; voices: number | undefined; declared: Declared }> {
-  const args = withDouble(options.args ?? '-ftz 2');
+  const args = options.args ?? '-ftz 2';
   const partOf = (f: Factory | null): FaustPart => {
     if (!f) throw new Error(compiler.getErrorMessage() || 'the patch did not compile');
     return { code: new Uint8Array(f.code), json: JSON.parse(f.json) as FaustJson };
@@ -92,16 +92,17 @@ export async function faustParts(
 export type { Sounds };
 
 /**
- * The plugin of a patch: compiled, merged with `adapter` (this package's `faust-webclap.wasm`), its samples carried in it,
+ * The plugin of a patch: compiled, merged with `adapter` (this package's `faustwasm-webclap.wasm` for single precision,
+ * Faust's default, `faustwasm-webclap-double.wasm` for `-double`; or both, the patch's taken), its samples carried in it,
  * its tail measured. What `info` leaves open the patch's own declarations fill: its name (`declare name`, else
- * `options.name` — a file's —, else "Plugin"), its vendor (`declare author`), its version, an id made of its name;
+ * `options.name` — a file's —, else "Plugin"), its vendor (`declare author`), its version (the id is the caller's: `info.id`, required);
  * `info.voices` as `faustParts` takes it. Returns the plugin, what it was built as (`info`), its description for a page
  * (`plugin.json`), its tail in seconds.
  */
 export async function compilePlugin(
   faustwasm: Faustwasm,
   compiler: Compiler,
-  adapter: Uint8Array,
+  adapter: Uint8Array | { single: Uint8Array; double: Uint8Array },
   source: string,
   info: Partial<PluginInfo> = {},
   options: { args?: string; sounds?: Sounds; name?: string } = {},
@@ -114,23 +115,25 @@ export async function compilePlugin(
   effect: FaustJson;
   voices: number | undefined;
   tail: number;
-  /** Its memory's declared maximum, in 64 KiB pages (memory.ts). */
-  memoryPages: number;
 }> {
   const { faust, effect, voices, declared } = await faustParts(faustwasm, compiler, source, { voices: info.voices, args: options.args });
   const name = info.name || declared.name || options.name || 'Plugin';
+  // the id is its maker's to give: a reverse URI (CLAP plugin.h: "eg: com.u-he.diva") — Faust declares none, and one
+  // made of the name collides with another maker's plugin of that name
+  if (!info.id) throw new Error('a plugin needs its id: a reverse URI of its maker, as CLAP asks ("com.u-he.diva") — give it (--id, info.id)');
   const resolved: PluginInfo = {
-    id: info.id || `faust.${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'plugin'}`,
+    id: info.id,
     name,
     vendor: info.vendor || declared.author || 'Faust',
     version: info.version || declared.version || '1.0.0',
     ...(voices ? { voices } : {}),
     ...(info.ui ? { ui: info.ui } : {}),
   };
-  const { module, tail, memoryPages } = await buildPlugin(adapter, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));
+  // (one adapter: it must be the patch's precision's; both: the one it takes)
+  const own = adapter instanceof Uint8Array ? adapter : isDouble(faust) ? adapter.double : adapter.single;
+  const { module, tail } = await buildPlugin(own, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));
   return {
     module,
-    memoryPages,
     info: resolved,
     description: pluginDescription(faust.json, effect.json, resolved),
     declared,

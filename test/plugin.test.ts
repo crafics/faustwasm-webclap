@@ -11,20 +11,14 @@
 //
 // The adapter is built here (cargo, the wasm32 target; a build that is fresh takes a moment).
 
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compilePlugin, faustParts, voicesOf } from '../src/compile.js';
-import { ClapHost, type ClapEvent } from '../src/host.js';
-import { conformance } from '../src/conformance';
-import { paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
+import { ClapHost, conformance, type ClapEvent } from '@crafics/webclap-host';
+import { isDouble, paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
+import { faustTools } from './faust.js';
 import { measureTail } from '../src/tail.js';
 import { samplesBlob } from '../src/samples.js';
-import { INSTANCES, maximumPages, measureMemory, withMeasuredMemory, withMemoryMaximum } from '../src/memory.js';
-import { isOutput, readState, valueMessage } from '../src/ui.js';
+import { readState, valueMessage } from '../src/ui.js';
 
 const SR = 48000;
 const BLOCK = 128;
@@ -55,14 +49,11 @@ process = par(i, 2, fi.highpass(1, cut) : ef.cubicnl(0.3, 0));
 let fw: any;
 let compiler: any;
 let adapter: Uint8Array;
+/** The single-precision adapter (Faust's default) — `adapter` is the double one, as ARGS compiles. */
+let adapterSingle: Uint8Array;
 
 beforeAll(async () => {
-  const dir = path.dirname(createRequire(import.meta.url).resolve('@grame/faustwasm/package.json'));
-  fw = await import(pathToFileURL(path.join(dir, 'dist/esm/index.js')).href);
-  compiler = new fw.FaustCompiler(new fw.LibFaust(await fw.instantiateFaustModuleFromFile(path.join(dir, 'libfaust-wasm/libfaust-wasm.js'))));
-  const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'adapter');
-  execFileSync('cargo', ['build', '--release'], { cwd: crate, stdio: 'pipe' });
-  adapter = new Uint8Array(readFileSync(path.join(crate, 'target', 'wasm32-unknown-unknown', 'release', 'faust_webclap.wasm')));
+  ({ fw, compiler, adapter, adapterSingle } = await faustTools());
 }, 180_000);
 
 /** A patch's two Faust modules as the build makes them: an instrument's voice and effect, or the patch and a pass-through. */
@@ -105,9 +96,9 @@ interface Note {
 const input = (c: number, i: number) => (i % 9000 === 0 ? 0.9 : 0) + 0.2 * Math.sin((2 * Math.PI * (110 + 55 * c) * i) / SR);
 
 /** The largest difference between the plugin and faustwasm over `blocks`, and the reference's peak. */
-async function compare(host: ClapHost, source: string, blocks: number, voices?: number, notes: Note[] = [], sounds: Sounds = {}) {
+async function compare(host: ClapHost, source: string, blocks: number, voices?: number, notes: Note[] = [], sounds: Sounds = {}, args = ARGS) {
   const g = voices ? new fw.FaustPolyDspGenerator() : new fw.FaustMonoDspGenerator();
-  await g.compile(compiler, 'reference', source, ARGS);
+  await g.compile(compiler, 'reference', source, args);
   if (Object.keys(sounds).length) g.addSoundfiles(sounds);
   const ref = voices ? await g.createOfflineProcessor(SR, BLOCK, voices) : await g.createOfflineProcessor(SR, BLOCK);
   let worst = 0;
@@ -130,6 +121,38 @@ async function compare(host: ClapHost, source: string, blocks: number, voices?: 
   }
   return { worst, peak };
 }
+
+describe("single precision (Faust's default, no -double): the plugin sounds as faustwasm's float build", () => {
+  const SINGLE = '-ftz 2';
+  const single = async (source: string, voices?: number) => {
+    const { faust, effect } = await faustParts(fw, compiler, source, { voices: voices ?? 0, args: SINGLE });
+    const host = await ClapHost.load(pluginModule(adapterSingle, faust, effect, { id: 'com.example.single', name: 'S', vendor: 'E', version: '1', ...(voices ? { voices } : {}) }, []));
+    host.activate(SR, BLOCK, BPM);
+    return host;
+  };
+  it('an instrument with its effect: the chord, the stolen voices', async () => {
+    const notes: Note[] = [
+      { block: 0, key: 48, on: true },
+      { block: 0, key: 55, on: true },
+      { block: 60, key: 60, on: true, steals: true },
+      { block: 150, key: 55, on: false },
+      { block: 150, key: 60, on: false },
+    ];
+    const { worst, peak } = await compare(await single(SYNTH, 2), SYNTH, 300, 2, notes, {}, SINGLE);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 30_000);
+  it('an effect: its input through it', async () => {
+    const { worst, peak } = await compare(await single(EFFECT), EFFECT, 200, undefined, [], {}, SINGLE);
+    expect(peak).toBeGreaterThan(0.05);
+    expect(worst).toBe(0);
+  }, 30_000);
+  it("the adapter and the patch of one precision only: a patch merged with the other's adapter is refused", async () => {
+    const { faust, effect } = await faustParts(fw, compiler, EFFECT, { voices: 0, args: SINGLE });
+    expect(isDouble(faust)).toBe(false);
+    expect(() => pluginModule(adapter, faust, effect, { id: 'a.b', name: 'S', vendor: 'E', version: '1' }, [])).toThrow('the patch is compiled in single precision');
+  }, 30_000);
+});
 
 describe('a patch as a WebCLAP plugin sounds as in faustwasm', () => {
   it('an instrument with its effect — a chord on two voices: a playing voice stolen, then a released one', async () => {
@@ -425,7 +448,7 @@ effect = _ * 0 + counter + 1000000 * clk;`;
 
 describe('from a source to its plugin in one step', () => {
   it('the voices as the patch declares them, the tail measured and written in; without [nvoices] an effect', async () => {
-    const built = await compilePlugin(fw, compiler, adapter, SYNTH, { id: 'com.example.synth', name: 'Synth', vendor: 'Example', version: '1.0.0' }, { args: ARGS });
+    const built = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, SYNTH, { id: 'com.example.synth', name: 'Synth', vendor: 'Example', version: '1.0.0' }, { args: ARGS });
     expect(built.voices).toBe(2);
     expect(built.tail).toBeGreaterThan(0.15);
     const host = await ClapHost.load(built.module);
@@ -435,7 +458,7 @@ describe('from a source to its plugin in one step', () => {
     const { worst, peak } = await compare(host, SYNTH, 120, 2, [{ block: 0, key: 57, on: true }, { block: 80, key: 57, on: false }]);
     expect(peak).toBeGreaterThan(0.05);
     expect(worst).toBe(0);
-    const effect = await compilePlugin(fw, compiler, adapter, EFFECT, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0' });
+    const effect = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, EFFECT, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0' });
     expect(effect.voices).toBeUndefined();
     expect([built.description.instrument, effect.description.instrument]).toEqual([true, false]);
     // what the patch declares of itself, where nothing else is said: its name, its author as the vendor, its version
@@ -444,18 +467,20 @@ declare author "Ada";
 declare version "2.1";
 declare license "CC0";
 ${EFFECT}`;
-    const own = await compilePlugin(fw, compiler, adapter, DECLARED, {}, { name: 'file-name' });
-    expect(own.info).toEqual({ id: 'faust.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
+    const own = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, DECLARED, { id: 'com.example.warm-pad' }, { name: 'file-name' });
+    expect(own.info).toEqual({ id: 'com.example.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
     expect(own.declared.license).toBe('CC0');
-    expect((await ClapHost.load(own.module)).descriptor).toMatchObject({ id: 'faust.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
+    expect((await ClapHost.load(own.module)).descriptor).toMatchObject({ id: 'com.example.warm-pad', name: 'Warm Pad', vendor: 'Ada', version: '2.1' });
     // what is given wins; without a declaration the name offered (a file's), then "Plugin"
-    expect((await compilePlugin(fw, compiler, adapter, DECLARED, { name: 'Mine', vendor: 'Me' })).info).toMatchObject({ id: 'faust.mine', name: 'Mine', vendor: 'Me', version: '2.1' });
-    expect((await compilePlugin(fw, compiler, adapter, EFFECT, {}, { name: 'file-name' })).info).toMatchObject({ id: 'faust.file-name', name: 'file-name', vendor: 'Faust', version: '1.0.0' });
-    expect((await compilePlugin(fw, compiler, adapter, EFFECT)).info.name).toBe('Plugin');
+    expect((await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, DECLARED, { id: 'com.example.mine', name: 'Mine', vendor: 'Me' })).info).toMatchObject({ id: 'com.example.mine', name: 'Mine', vendor: 'Me', version: '2.1' });
+    expect((await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, EFFECT, { id: 'com.example.fx' }, { name: 'file-name' })).info).toMatchObject({ id: 'com.example.fx', name: 'file-name', vendor: 'Faust', version: '1.0.0' });
+    expect((await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, EFFECT, { id: 'com.example.fx' })).info.name).toBe('Plugin');
+    // the id is the maker's to give (CLAP plugin.h: a reverse URI): none given, none made up
+    await expect(compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, EFFECT)).rejects.toThrow('a plugin needs its id');
     // the voices declared the faust2xx way
     expect(voicesOf({ size: 0, inputs: 0, outputs: 1, ui: [], meta: [{ nvoices: '8' }] })).toBe(8);
     // a patch that plays a sample it was not given: said, not built silent
-    await expect(compilePlugin(fw, compiler, adapter, `process = 0, 0 : soundfile("s[url:{'x.wav'}]", 1) : !, !, _;`, { id: 'a.b', name: 'S', vendor: 'E', version: '1' })).rejects.toThrow('the patch plays "x.wav"');
+    await expect(compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, `process = 0, 0 : soundfile("s[url:{'x.wav'}]", 1) : !, !, _;`, { id: 'a.b', name: 'S', vendor: 'E', version: '1' })).rejects.toThrow('the patch plays "x.wav"');
   }, 60_000);
 });
 
@@ -536,7 +561,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect(host.logs).toEqual([]);
     expect(host.loadState(new Uint8Array([1, 2, 3]))).toBe(false);
     // why, told the host (clap.log, CLAP_LOG_ERROR) — not only a `false`
-    expect(host.logs).toEqual([{ severity: 3, message: 'faust-webclap: state: not a state of this plugin (no FCS1 head) - the settings stay as they are' }]);
+    expect(host.logs).toEqual([{ severity: 3, message: 'faustwasm-webclap: state: not a state of this plugin (no FCS1 head) - the settings stay as they are' }]);
     // a state cut short changes nothing — not even the values before the cut (the host would not hear of them) — said
     host.flush([
       { time: 0, type: 'param', id: bright, value: 700 },
@@ -545,7 +570,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect(host.loadState(saved.slice(0, 8 + 12))).toBe(false);
     expect([host.value(bright), host.value(echo)]).toEqual([700, 0.1]);
     expect(host.rescansAsked).toBe(1);
-    expect(host.logs.at(-1)).toEqual({ severity: 3, message: 'faust-webclap: state: cut short - nothing of it is taken, the settings stay as they are' });
+    expect(host.logs.at(-1)).toEqual({ severity: 3, message: 'faustwasm-webclap: state: cut short - nothing of it is taken, the settings stay as they are' });
     // a control added before them: theirs come back, the new one keeps its own
     // (a control the sound uses — one it did not use, Faust would drop — and named before them: the places move)
     const grown = await pluginOf(
@@ -885,20 +910,17 @@ process = os.osc(freq) * gain * gate * (1 + lfo * 0.001) <: _, _;
 effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     const { faust, effect } = await partsOf(source, 2);
     const described = pluginDescription(faust.json, effect.json, { id: 'a.b', name: 'P', vendor: 'V', version: '1', voices: 2 });
-    // the bargraphs are params after the controls — read-only (CLAP_PARAM_IS_READONLY)
-    const outputs = described.params.filter(isOutput);
-    expect(outputs.map((b) => b.label)).toEqual(['fxout', 'lfo']);
-    expect(described.params.slice(-2)).toEqual(outputs);
-    expect(described.params.every((p) => p.address.startsWith('/') && p.address.endsWith('/' + p.label))).toBe(true);
+    // the bargraphs: no CLAP params (params.h: the host is the controller of the params; CLAP has no meters) - the
+    // page is told them; the effect's, then the voice's
+    expect(described.bargraphs.map((b) => b.label)).toEqual(['fxout', 'lfo']);
+    expect([...described.params, ...described.bargraphs].every((p) => p.address.startsWith('/') && p.address.endsWith('/' + p.label))).toBe(true);
     const host = await pluginOf(source, 2, { ui: { width: 640, height: 360 } });
-    const [fx, lfo] = outputs.map((o) => host.params.find((p) => p.id === o.id)!);
-    expect([fx.readonly, lfo.readonly, fx.automatable, fx.hidden]).toEqual([true, true, false, false]);
-    expect(host.params.filter((p) => p.readonly)).toHaveLength(2);
+    expect(host.params.map((p) => p.id)).toEqual(described.params.map((p) => p.id));
+    expect(host.params.some((p) => p.readonly)).toBe(false);
+    const [fx, lfo] = described.bargraphs;
     const tell = () => {
       host.fromPage(new Uint8Array([0]));
-      const b = host.toPage.at(-1)!;
-      const state = readState(b)!;
-      return [state.values.get(fx.id)!, state.values.get(lfo.id)!];
+      return readState(host.toPage.at(-1)!, described)!.bargraphs;
     };
     host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }]);
     const [fx1, lfo1] = tell();
@@ -908,36 +930,24 @@ effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     // the voice's LFO moves while its note sounds
     expect(lfo2).not.toBe(lfo1);
     expect(Math.abs(lfo2)).toBeLessThanOrEqual(1);
-    // a host reads the same, by its params (get_value)
-    expect([host.value(fx.id), host.value(lfo.id)]).toEqual(tell());
-    // no one sets an output: not the host, not the page
+    // a bargraph is no param: a host and the page set none, and the host is told no value of it
+    host.told();
     host.process([{ time: 0, type: 'param', id: fx.id, value: 0.1 }]);
-    expect(host.value(fx.id)).toBe(0.75);
-    expect(host.fromPage(valueMessage(fx.id, 0.1))).toBe(false);
-    expect(host.logs).toEqual([{ severity: 2, message: 'faust-webclap: page: a read-only param (a bargraph) cannot be set - dropped' }]);
+    expect(tell()[0]).toBe(0.75);
+    expect(host.fromPage(valueMessage(lfo.id, 0.1))).toBe(false);
+    expect(host.told().some((e) => e.id === fx.id || e.id === lfo.id)).toBe(false);
   }, 30_000);
 
-  it('a host reads the bargraphs without a page too: by get_value, and each change as a value event of the block', async () => {
+  it('a bargraph without a page: the host is told nothing of it - no param, no value event; a state carries the controls', async () => {
     const host = await pluginOf(`import("stdfaust.lib");
 process = os.osc(2) : hbargraph("lfo", -1, 1);`);
     expect(host.page).toBe(false);
-    const lfo = host.params.find((p) => p.readonly)!;
-    expect(lfo.name).toBe('lfo');
-    const seen = new Set<number>();
-    for (let k = 0; k < 100; k++) {
-      const [out] = host.process();
-      // the bargraph holds the block's last sample of what it measures
-      expect(Math.abs(host.value(lfo.id) - out[out.length - 1])).toBeLessThan(1e-6);
-      // and the host was told so, as CLAP tells a read-only param's change
-      expect(host.output(lfo.id)).toBe(host.value(lfo.id));
-      expect(host.pushed().at(-1)).toEqual({ time: 127, type: 5, space: 0 });
-      seen.add(host.value(lfo.id));
+    expect(host.params).toEqual([]);
+    for (let k = 0; k < 10; k++) {
+      host.process();
+      expect(host.pushed()).toEqual([]);
     }
-    expect(seen.size).toBeGreaterThan(50);
-    // a state carries the controls, not the outputs
     expect(host.saveState()!.length).toBe(8);
-    const plain = await pluginOf(SYNTH, 2);
-    expect(plain.params.some((p) => p.readonly)).toBe(false);
   }, 30_000);
 
   it("a hand's long drag while the host does not process: its begin, its last value and its end reach the host, a flush asked", async () => {
@@ -1075,38 +1085,22 @@ describe('two plugins of one module instance (a host with two tracks of it)', ()
   });
 });
 
-describe("the memory's maximum (memory.ts): what INSTANCES of the plugin take, declared", () => {
-  it('measured at the most a host asks: INSTANCES of it fit, more do not, and the memory never grows past it', async () => {
+describe("the memory: a module's own, no maximum declared - it grows as its instances need", () => {
+  it('declares none, and 64 instances of one module (as the wclap-bridge keeps one for every track) start and play', async () => {
     const bytes = await bytesOf(SYNTH, 2);
-    const m = await measureMemory(bytes);
-    expect(m.perInstance).toBeGreaterThan(0);
-    const { module, pages } = await withMeasuredMemory(bytes);
-    expect(pages).toBe(maximumPages(m));
-    // far below the 2 GiB a host gives a plugin that declares none
-    expect(pages).toBeLessThan(32768);
-    const first = await ClapHost.load(module);
+    const mem = (new WebAssembly.Instance(await WebAssembly.compile(bytes), {}).exports as { memory: WebAssembly.Memory }).memory;
+    // (a memory without a maximum grows past where a declared one would stop: 16 instances' worth was 20.11.'s)
+    expect(() => mem.grow(1)).not.toThrow();
+    const first = await ClapHost.load(bytes);
     first.activate(192000, 8192);
-    for (let k = 1; k < INSTANCES; k++) first.another().activate(192000, 8192);
-    expect(first.memoryBytes()).toBeLessThanOrEqual(pages * 65536);
-    // more than it was made for: an instance fails to start (no trap), the memory stays within its maximum
-    expect(() => {
-      for (let k = 0; k < INSTANCES; k++) first.another().activate(192000, 8192);
-    }).toThrow();
-    expect(first.memoryBytes()).toBeLessThanOrEqual(pages * 65536);
-    // and the ones that run still play
-    expect(first.process()[0].every(Number.isFinite)).toBe(true);
-  }, 60_000);
-
-  it('writes the maximum into the memory section, the rest of the module as it was', async () => {
-    const bytes = await bytesOf(EFFECT);
-    const declared = withMemoryMaximum(bytes, 123);
-    const mem = (new WebAssembly.Instance(await WebAssembly.compile(declared), {}).exports as { memory: WebAssembly.Memory }).memory;
-    const have = mem.buffer.byteLength / 65536;
-    expect(() => mem.grow(123 - have + 1)).toThrow();
-    expect(() => mem.grow(123 - have)).not.toThrow();
-    // a maximum below the minimum takes the minimum
-    expect(() => withMemoryMaximum(bytes, 1)).not.toThrow();
-  }, 60_000);
+    const all = [first];
+    for (let k = 1; k < 64; k++) {
+      const h = first.another();
+      h.activate(192000, 8192);
+      all.push(h);
+    }
+    for (const h of all) expect(h.process([{ time: 0, type: 'on', key: 60, velocity: 1 }])[0].every(Number.isFinite)).toBe(true);
+  }, 120_000);
 });
 
 describe("clap-validator's tests, carried over (src/conformance.ts): each patch kind passes them", () => {
@@ -1115,7 +1109,9 @@ describe("clap-validator's tests, carried over (src/conformance.ts): each patch 
   for (const [kind, source, voices] of [['an effect', EFFECT, undefined], ['an instrument with its effect', SYNTH, 2], ['an instrument without', PLAIN, 4], ['an effect with a bargraph', METERED, undefined]] as const) {
     it(kind, async () => {
       const results = await conformance(await bytesOf(source, voices));
-      const failed = results.filter((x) => x.status === 'failed');
+      const failed = results.filter((x) => x.status === 'failed').map((x) => x.test);
+      // (the patch with a bargraph failed param-set-wrong-namespace while a bargraph was a read-only param - P0; since
+      // E2 a bargraph is no param, told the page only)
       expect(failed).toEqual([]);
       expect(results.filter((x) => x.status === 'passed').length).toBeGreaterThan(25);
     }, 300_000);

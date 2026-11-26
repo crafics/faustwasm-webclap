@@ -16,12 +16,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>faust-webclap — a plugin and its page</title>
+    <title>faustwasm-webclap — a plugin and its page</title>
     <link rel="stylesheet" href="../site.css" />
   </head>
   <body class="host">
     <header>
-      <strong><a href="../">faust-webclap</a></strong>
+      <strong><a href="../">faustwasm-webclap</a></strong>
       <span>a plugin and its page, without a DAW</span>
     </header>
     <main>
@@ -37,8 +37,9 @@
       <pre id="status">Loading …</pre>
     </main>
 
+    <script type="importmap">{ "imports": { "@crafics/webclap-host": "../webclap-host/index.js" } }</script>
     <script type="module">
-      import { ClapHost } from '../lib/index.js';
+      import { ClapHost } from '@crafics/webclap-host';
 
       const BLOCK = 128;
       const $ = (id) => document.getElementById(id);
@@ -54,7 +55,7 @@
       const host = await ClapHost.load(new Uint8Array(await (await fetch(new URL('module.wasm', bundle))).arrayBuffer()));
       host.activate(ctx.sampleRate, BLOCK);
       $('title').textContent = host.descriptor.name;
-      document.title = `${host.descriptor.name} — faust-webclap`;
+      document.title = `${host.descriptor.name} — faustwasm-webclap`;
       // an instrument is played a few notes over and over, an effect is given a plucked tone to work on — so there is
       // sound to hear while a hand is on a control of the page
       const sings = host.descriptor.features.includes('instrument');
