@@ -408,11 +408,9 @@ function approx(p: ClapParam, a: number, b: number): boolean {
   return Math.abs((a - p.min) / (p.max - p.min) - (b - p.min) / (p.max - p.min)) <= 1e-4;
 }
 function values(h: ClapHost): Map<number, number> {
-  // (a read-only param's value is the plugin's to change — a bargraph after a block — so values compare without them.
-  // The validator 0.4.1 compares them in param-set-wrong-namespace (param_get_values: every param), though its own
-  // ParamFuzzer leaves them out — a plugin whose output follows the noise it is fed fails there; proven 20.11.: the
-  // same patch with a bargraph that stays 0 passes. Here CLAP's rule; the report to free-audio is prepared.)
-  return new Map(settable(h.params).map((p) => [p.id, h.value(p.id)]));
+  // param_get_values: every param the plugin lists, read-only ones too — as the validator compares them (params.rs at
+  // 152b982, the 0.4.1 release, and at 5bc2ef3727: no filter). Only its ParamFuzzer leaves read-only params out.
+  return new Map(h.params.map((p) => [p.id, h.value(p.id)]));
 }
 /** param_generate_diff: params whose texts (or, without texts, values) differ — the first five, and how many more. */
 function diff(h: ClapHost, a: Map<number, number>, b: Map<number, number>): string | null {
@@ -422,7 +420,7 @@ function diff(h: ClapHost, a: Map<number, number>, b: Map<number, number>): stri
     const t = h.valueToText(p.id, v);
     return t !== null ? `${t} (${v.toFixed(4)})` : v.toFixed(4);
   };
-  for (const p of settable(h.params)) {
+  for (const p of h.params) {
     const [x, y] = [a.get(p.id), b.get(p.id)];
     const tx = x === undefined ? null : h.valueToText(p.id, x);
     const ty = y === undefined ? null : h.valueToText(p.id, y);
