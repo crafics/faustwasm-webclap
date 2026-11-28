@@ -345,6 +345,27 @@ process = clk, play, pos;`;
       expect(edges(r.clk)).toContain(jumpAt);
     });
 
+    it('a patch that reads only the place (no [midi:clock] control — Faust drops an unread one): it moves on too', async () => {
+      // (the ticks are cut only for a clock control; without one the place follows the host's beat at each block's
+      // start — a host gives it every block, as the IDE's engine does. A measurement that gave the beat once and never
+      // moved it saw the place stand, and took it for a fault — L2 of the IDE's PERFORMER-LAUF-FUNDE: none)
+      const ONLY = `pos = hslider("pos[midi:songpos]", 0, 0, 1e9, 0.0001);
+process = pos;`;
+      const host = await pluginOf(ONLY);
+      const pos: number[] = [];
+      let beat = 40;
+      for (let b = 0; b < 40; b++) {
+        host.setTransport(true, BPM, beat);
+        pos.push(...host.process()[0]);
+        beat += beatsPerBlock;
+      }
+      expect(pos[0]).toBe(160);
+      // 40 blocks on: as many sixteenths as the beats played, on the tick grid (a sixth of a sixteenth)
+      const played = 40 * beatsPerBlock * 4;
+      expect(pos.at(-1)!).toBeGreaterThan(160 + played - 1);
+      expect(pos.at(-1)!).toBeLessThanOrEqual(160 + played + 1 / 6);
+    });
+
     it('a jump forward: the new place; a patch without [midi:songpos] keeps its clock as before', async () => {
       const r = play(await pluginOf(SONG), 0, 20, { 10: 8 });
       expect(r.pos[10 * BLOCK]).toBe(32);
