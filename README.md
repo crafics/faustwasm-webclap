@@ -130,7 +130,8 @@ library needs no server: with faustwasm on the page, a patch is compiled, made a
 [faustwave.io/webclap](https://faustwave.io/webclap) does.
 
 `examples/*.dsp` are patches to start from — a synth, a plucked string, an echo, a tremolo with a bargraph, a gate on
-the host's clock; the tests build and play each of them.
+the host's clock, and a wavetable synth (two oscillators through eight wavetables made at start, a morphing filter, an
+LFO, two macros, 29 params); the tests build each, check it as clap-validator does and play it (test/examples.test.ts).
 
 ## Building
 

@@ -14,12 +14,14 @@ import { compilePlugin } from '../src/compile.js';
 import { faustTools } from './faust.js';
 
 const REFERENCE = process.env.FW_T0_REFERENCE ?? path.resolve(import.meta.dirname, '../../../../project-backups/faustwasm-webclap-P0-5de043b');
+// (each with its level since then: Keys and Pluck turned down on 2026-12-01 — a chord clipped, test/examples.test.ts — by
+// a factor in a linear chain, so their sound is the reference's times it)
 const EXAMPLES = [
-  ['Faust Keys', 'keys.dsp'],
-  ['Pluck', 'pluck.dsp'],
-  ['Tape Echo', 'echo.dsp'],
-  ['Tremolo', 'tremolo.dsp'],
-  ['Clock Gate', 'gate.dsp'],
+  ['Faust Keys', 'keys.dsp', 0.4],
+  ['Pluck', 'pluck.dsp', 0.55],
+  ['Tape Echo', 'echo.dsp', 1],
+  ['Tremolo', 'tremolo.dsp', 1],
+  ['Clock Gate', 'gate.dsp', 1],
 ] as const;
 const SR = 48000;
 const BLOCK = 128;
@@ -48,7 +50,7 @@ function render(host: ClapHost): Float32Array[] {
 }
 
 describe.skipIf(!existsSync(REFERENCE))('T0: the examples sound as at the starting point (5de043b), built in double precision', () => {
-  for (const [name, file] of EXAMPLES) {
+  for (const [name, file, level] of EXAMPLES) {
     it(name, async () => {
       const { fw, compiler, adapter } = await faustTools();
       const files = untar(gunzipSync(readFileSync(path.join(REFERENCE, `${name}.wclap.tar.gz`))));
@@ -59,9 +61,13 @@ describe.skipIf(!existsSync(REFERENCE))('T0: the examples sound as at the starti
       expect(now.length).toBe(before.length);
       let worst = 0;
       let peak = 0;
-      now.forEach((ch, c) => ch.forEach((v, i) => ((worst = Math.max(worst, Math.abs(v - before[c][i]))), (peak = Math.max(peak, Math.abs(v))))));
+      now.forEach((ch, c) => ch.forEach((v, i) => ((worst = Math.max(worst, Math.abs(v - before[c][i] * level))), (peak = Math.max(peak, Math.abs(v))))));
       expect(peak).toBeGreaterThan(0.01);
-      expect(worst).toBe(0);
+      // (unchanged: the same samples. Turned down: the same times its level — Keys to the float's last bits; Pluck too until
+      // the keys let go, then its released voices are freed a little earlier, quieter as they are: measured 2026-12-01,
+      // the difference begins at 1.17 s, after the release at 0.8 s, and is at most 1.3e-4, the reference's tail there)
+      if (level === 1) expect(worst).toBe(0);
+      else expect(worst).toBeLessThan(name === 'Pluck' ? 2e-4 : 1e-6);
     }, 120_000);
   }
 });
