@@ -534,6 +534,13 @@ describe("a value's text: valueTextOf as the plugin writes it", () => {
     }
     expect(numberText(2, 0.001)).toBe('2.000');
     expect(numberText(0.71, 0.001)).toBe('0.710');
+    // a negative value that rounds to nothing says no sign: "-0" read back is 0 and says "0" (param-conversions)
+    expect(numberText(-0.24, 1)).toBe('0');
+    expect(numberText(-0.004, 0.01)).toBe('0.00');
+    expect(numberText(-0.6, 1)).toBe('-1');
+    const d = host.params.find((p) => p.name === 'd')!;
+    expect(host.valueToText(d.id, -0.004)).toBe('0.00');
+    expect(host.valueToText(d.id, -0.006)).toBe('-0.01');
   }, 30_000);
 });
 

@@ -29,7 +29,8 @@ export function numberText(value: number, step: number): string {
   const whole = Math.round(Math.abs(value) * scale);
   const int = Math.floor(whole / scale);
   const frac = whole % scale;
-  return `${value < 0 ? '-' : ''}${int}${d > 0 ? `.${String(frac).padStart(d, '0')}` : ''}`;
+  // (the sign only for what is left after rounding: "-0" read back is 0 and says "0" — as the adapter writes it)
+  return `${value < 0 && whole > 0 ? '-' : ''}${int}${d > 0 ? `.${String(frac).padStart(d, '0')}` : ''}`;
 }
 
 /** The value as the plugin says it: the number, and its unit after a space (at most 16 characters of it). */

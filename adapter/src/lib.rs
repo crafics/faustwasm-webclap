@@ -1899,12 +1899,7 @@ unsafe extern "C" fn params_to_text(_p: *const clap_plugin, id: u32, value: f64,
 /** A number written with `decimals` digits after the point; its length. */
 fn format_number(buf: &mut [u8; 64], value: f64, decimals: usize) -> usize {
     let mut n = 0;
-    let mut v = value;
-    if v < 0.0 {
-        buf[n] = b'-';
-        n += 1;
-        v = -v;
-    }
+    let v = if value < 0.0 { -value } else { value };
     let mut scale = 1.0f64;
     let mut d = 0;
     while d < decimals {
@@ -1912,6 +1907,12 @@ fn format_number(buf: &mut [u8; 64], value: f64, decimals: usize) -> usize {
         d += 1;
     }
     let whole = libm::round(v * scale) as u64;
+    // (the sign only for what is left after rounding: -0.24 at whole steps is "0", not "-0" — read back, "-0" is 0 and
+    // says "0", which a host's round trip finds inconsistent: clap-validator's param-conversions)
+    if value < 0.0 && whole > 0 {
+        buf[n] = b'-';
+        n += 1;
+    }
     let int = whole / scale as u64;
     let frac = whole % scale as u64;
     let mut digits = [0u8; 20];
