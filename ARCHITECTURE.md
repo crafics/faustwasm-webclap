@@ -36,10 +36,9 @@ the state's bytes (CLAP leaves them to the plugin), the page's messages (webview
                       adapter's config block; the description a page reads (plugin.json)
       ─► merge.ts     a small static linker (leb.ts): adapter + faust + effect → one module without imports
       ─► samples.ts   soundfiles decoded into the module (a web host has no file system to read them from)
-      ─► memory.ts    the memory's declared maximum
       ─► tail.ts      the tail, measured by playing the built plugin (through the host)
       ─► bundle.ts    the bundle: module.wasm, LICENSE, notices, the page; and its .tar.gz
-         build.ts     all of it in one call; cli.ts the command
+         build.ts     all of it in one call (compile.ts compilePlugin: from the patch's source)
 ```
 
 **The adapter** (`adapter/`, Rust, `no_std`) is the plugin: `clap_entry`, the factory, the extensions, the voices,

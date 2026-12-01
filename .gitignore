@@ -1,6 +1,5 @@
 node_modules/
 dist/
-site/
 adapter/target/
 *.wclap/
 *.wclap.tar.gz
