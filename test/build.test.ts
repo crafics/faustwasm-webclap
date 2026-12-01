@@ -6,7 +6,7 @@
 // A patch's samples found for its soundfiles — the one way from parts to a plugin (build.ts).
 
 import { describe, expect, it } from 'vitest';
-import { samplesFor } from '../src/build.js';
+import { samplesFor, soundOf } from '../src/build.js';
 
 const json = {
   ui: [{ type: 'vgroup', label: 'p', items: [{ type: 'soundfile', label: 'kit', url: "{'kick.wav';'snare.wav'}", address: '/p/kit', index: 4 }] }],
@@ -21,5 +21,13 @@ describe('the samples of a patch', () => {
   });
   it('a name it was not given: said, with the name', () => {
     expect(() => samplesFor(json, { 'kick.wav': sound(44100) })).toThrow('the patch plays "snare.wav" — no such sound was given');
+  });
+  it('a decoded buffer as a sound: its rate and each channel, a copy of it', () => {
+    const data = [Float32Array.of(0.1, 0.2), Float32Array.of(-0.1, -0.2)];
+    const buffer = { sampleRate: 44100, numberOfChannels: 2, getChannelData: (c: number) => data[c] };
+    const s = soundOf(buffer);
+    expect(s).toEqual({ sampleRate: 44100, channels: [Float32Array.of(0.1, 0.2), Float32Array.of(-0.1, -0.2)] });
+    data[0][0] = 9; // (the buffer's own channel changed — or detached — leaves the sound as it was)
+    expect(s.channels[0][0]).toBeCloseTo(0.1);
   });
 });
