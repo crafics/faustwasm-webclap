@@ -3016,7 +3016,8 @@ unsafe extern "C" fn preset_load(p: *const clap_plugin, kind: u32, location: *co
     let at = preset_at(k) + PRESET_NAME;
     let mut i = 0;
     while i < params() {
-        if !is_output(i) {
+        // (what the transport plays — [midi:start], clock … — is the transport's: a preset leaves it as it stands)
+        if !is_output(i) && cfg_u32(param(i) + 88) & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) == 0 {
             apply(s, i, cfg_f64(at + i * 8));
         }
         i += 1;

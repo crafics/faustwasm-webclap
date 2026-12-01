@@ -677,6 +677,13 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
       ['preset-discovery-descriptor-consistency', 'passed', undefined],
       ['preset-discovery-load', 'passed', undefined],
     ]);
+    // what the transport plays ([midi:start]) is left as it stands: the transport's, not a preset's
+    const synced = await pluginOf(EFFECT.replace('process = ', 'run = checkbox("run[midi:start]");\nprocess = *(1 - run * 0.5) <: '), 0, { presets: [{ name: 'P', values: {} }] });
+    const run = synced.params.find((p) => p.name === 'run')!;
+    synced.flush([{ time: 0, type: 'param', id: run.id, value: 1 }]);
+    expect(synced.value(run.id)).toBe(1);
+    expect(synced.loadPreset(synced.presets()!.presets[0])).toBe(true);
+    expect(synced.value(run.id)).toBe(1);
     // a plugin without presets offers no factory: the tests skip
     expect((await conformance(await bytesOf(SYNTH, 2), { only: ['preset-discovery-crawl'] }))[0].status).toBe('skipped');
     expect((await pluginOf(SYNTH, 2)).presets()).toBeNull();

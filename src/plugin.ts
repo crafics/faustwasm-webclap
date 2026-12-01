@@ -14,6 +14,7 @@
 import { mergeWasm, exportNames } from './merge.js';
 import { samplesBlob, withData, type PluginSample } from './samples.js';
 import type { PluginDescription } from './ui.js';
+import { presetValue, type PluginPreset } from './presets.js';
 
 /** What the adapter reads of a Faust module's JSON. */
 export interface FaustJson {
@@ -72,12 +73,6 @@ export interface PluginInfo {
    *  units — a control a preset does not name stands at its start. A host finds them through the preset-discovery factory
    *  and loads one through clap.preset-load. */
   presets?: PluginPreset[];
-}
-
-/** A preset the plugin brings: its name (at most 31 bytes) and values by Faust address (`/Wavetable/filter/cutoff`). */
-export interface PluginPreset {
-  name: string;
-  values: Record<string, number>;
 }
 
 /** A preset's name: up to its room in the config (31 bytes, a character's start). */
@@ -439,12 +434,10 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   presets.forEach((p, k) => {
     const o = presetsAt + k * presetSize;
     text(p.name, o, PRESET_NAME);
-    // each param's value: the preset's, kept in the control's range, else where it starts
+    // each param's value: what the preset sets it to (presets.ts — the one rule)
     params.forEach(({ it }, i) => {
-      const toggle = isToggle(it);
-      const [min, max] = toggle ? [0, 1] : [it.min ?? 0, it.max ?? 1];
-      const given = p.values[it.address ?? ''];
-      d.setFloat64(o + PRESET_NAME + i * 8, given === undefined ? (it.init ?? 0) : Math.min(max, Math.max(min, given)), true);
+      const [min, max] = isToggle(it) ? [0, 1] : [it.min ?? 0, it.max ?? 1];
+      d.setFloat64(o + PRESET_NAME + i * 8, presetValue(p, it.address ?? '', { min, max, init: it.init ?? 0 }), true);
     });
   });
   const out = adapter.slice();
