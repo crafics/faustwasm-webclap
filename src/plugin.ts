@@ -68,7 +68,20 @@ export interface PluginInfo {
   voices?: number;
   /** The package carries a page (its `index.html`): the plugin offers clap.gui (webview) and clap.webview/3, this size. */
   ui?: { width: number; height: number };
+  /** Its own presets (factory content): each a name and its controls' values by their Faust address, in the control's
+   *  units — a control a preset does not name stands at its start. A host finds them through the preset-discovery factory
+   *  and loads one through clap.preset-load. */
+  presets?: PluginPreset[];
 }
+
+/** A preset the plugin brings: its name (at most 31 bytes) and values by Faust address (`/Wavetable/filter/cutoff`). */
+export interface PluginPreset {
+  name: string;
+  values: Record<string, number>;
+}
+
+/** A preset's name: up to its room in the config (31 bytes, a character's start). */
+const PRESET_NAME = 32;
 
 const MAGIC = 'FAUSTWC2';
 /** 64 KB: about 400 controls. */
@@ -338,6 +351,18 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   const menus = params.flatMap(({ it }, i) => menuOf(it).map((entry) => ({ i, ...entry })));
   const menusAt = CFG_PARAMS + params.length * CFG_PARAM;
   if (menusAt + menus.length * CFG_MENU > CFG_LEN) throw new Error(`${params.length} controls with ${menus.length} named values — more than a plugin carries`);
+  // its presets, a table after the named values: each its name and a value for each param (adapter/src/lib.rs presets)
+  const presets = info.presets ?? [];
+  const presetsAt = menusAt + menus.length * CFG_MENU;
+  const presetSize = PRESET_NAME + params.length * 8;
+  if (presetsAt + presets.length * presetSize > CFG_LEN) throw new Error(`${presets.length} presets of ${params.length} params — more than a plugin carries`);
+  const addresses = new Set(params.map(({ it }) => it.address ?? ''));
+  for (const p of presets) {
+    if (!p.name.trim()) throw new Error('a preset needs a name');
+    const unknown = Object.keys(p.values).filter((a) => !addresses.has(a));
+    if (unknown.length) throw new Error(`preset "${p.name}": the patch has no control ${unknown.join(', ')}`);
+  }
+  if (new Set(presets.map((p) => p.name)).size !== presets.length) throw new Error('two presets share a name');
 
   const cfg = new Uint8Array(CFG_LEN);
   const d = new DataView(cfg.buffer);
@@ -408,6 +433,19 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     d.setUint32(o, i, true);
     d.setFloat64(o + 8, value, true);
     text(label, o + 16, 24);
+  });
+  d.setUint32(276, presets.length, true);
+  d.setUint32(280, presets.length ? presetsAt : 0, true);
+  presets.forEach((p, k) => {
+    const o = presetsAt + k * presetSize;
+    text(p.name, o, PRESET_NAME);
+    // each param's value: the preset's, kept in the control's range, else where it starts
+    params.forEach(({ it }, i) => {
+      const toggle = isToggle(it);
+      const [min, max] = toggle ? [0, 1] : [it.min ?? 0, it.max ?? 1];
+      const given = p.values[it.address ?? ''];
+      d.setFloat64(o + PRESET_NAME + i * 8, given === undefined ? (it.init ?? 0) : Math.min(max, Math.max(min, given)), true);
+    });
   });
   const out = adapter.slice();
   out.set(cfg, at);

@@ -634,6 +634,54 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     ]);
   }, 30_000);
 
+  it('its presets: found as a CLAP host finds them (preset discovery), loaded through clap.preset-load — the values a state would set', async () => {
+    // (the controls' Faust addresses, as a .presets.json names them)
+    const { faust, effect } = await partsOf(SYNTH, 2);
+    const addressOf = (json: { ui: any[] }, end: string) => {
+      const walk = (items: any[]): string[] => items.flatMap((it) => (it.items ? walk(it.items) : [it.address]));
+      return walk(json.ui).find((a) => a.endsWith(end))!;
+    };
+    const [bright, echo] = [addressOf(faust.json, '/bright'), addressOf(effect.json, '/echo')];
+    const presets = [
+      { name: 'Init', values: {} },
+      { name: 'Dark Echo', values: { [bright]: 400, [echo]: 0.8 } },
+      // (beyond its range: kept in it)
+      { name: 'Bright', values: { [bright]: 99999 } },
+    ];
+    const host = await pluginOf(SYNTH, 2, { presets });
+    const found = host.presets()!;
+    expect(found.providers).toEqual([{ id: 'com.example.test.patch.presets', name: 'Patch', vendor: 'Example', sameDescriptor: true }]);
+    expect(found.presets.map((p) => [p.name, p.key, p.location, p.pluginIds, p.flags])).toEqual(
+      presets.map((p, k) => [p.name, String(k), { kind: 1, path: null }, [{ abi: 'clap', id: 'com.example.test.patch' }], 1]),
+    );
+    const [brightId, echoId] = host.params.map((p) => p.id);
+    expect(host.loadPreset(found.presets[1])).toBe(true);
+    expect([host.value(brightId), host.value(echoId)]).toEqual([400, 0.8]);
+    expect(host.toldHost.presetsLoaded).toBe(1);
+    expect(host.rescansAsked).toBe(1);
+    // what a preset does not name stands at its start
+    expect(host.loadPreset(found.presets[0])).toBe(true);
+    expect([host.value(brightId), host.value(echoId)]).toEqual([2400, 0.3]);
+    expect(host.loadPreset(found.presets[2])).toBe(true);
+    expect(host.value(brightId)).toBe(9000);
+    // a key it does not have: refused, the host told why
+    expect(host.loadPreset({ location: { kind: 1, path: null }, key: '7' })).toBe(false);
+    expect(host.toldHost.presetErrors).toEqual(['OS error code 0: faustwasm-webclap: no such preset of this plugin']);
+    // the validator's three preset tests
+    const results = await conformance(await bytesOf(SYNTH, 2, { presets }), { only: ['preset-discovery-crawl', 'preset-discovery-descriptor-consistency', 'preset-discovery-load'] });
+    expect(results.map((r) => [r.test, r.status, r.details])).toEqual([
+      ['preset-discovery-crawl', 'passed', undefined],
+      ['preset-discovery-descriptor-consistency', 'passed', undefined],
+      ['preset-discovery-load', 'passed', undefined],
+    ]);
+    // a plugin without presets offers no factory: the tests skip
+    expect((await conformance(await bytesOf(SYNTH, 2), { only: ['preset-discovery-crawl'] }))[0].status).toBe('skipped');
+    expect((await pluginOf(SYNTH, 2)).presets()).toBeNull();
+    // a preset naming a control the patch lacks, or two of one name: refused at the build
+    await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'X', values: { '/nope': 1 } }] })).rejects.toThrow('the patch has no control /nope');
+    await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'A', values: {} }, { name: 'A', values: {} }] })).rejects.toThrow('two presets share a name');
+  }, 60_000);
+
   it('latency none; the tail as long as it sounds on — measured on the built plugin, endless when it never falls silent', async () => {
     const synth = await bytesOf(SYNTH, 2);
     const { seconds, silent } = await measureTail(synth);
