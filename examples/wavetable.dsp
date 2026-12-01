@@ -65,13 +65,13 @@ smooth = si.smoo;
 
 aPos = hslider("h:[1]osc A/[0]position[style:knob][device:col:1]", 2, 0, 7, 0.01) : smooth;
 aPitch = hslider("h:[1]osc A/[1]pitch[unit:st][style:knob]", 0, -24, 24, 1);
-aLevel = hslider("h:[1]osc A/[2]level[style:knob]", 0.8, 0, 1, 0.01) : smooth;
+aLevel = hslider("h:[1]osc A/[2]level[device:fader]", 0.8, 0, 1, 0.01) : smooth;
 
 bPos = hslider("h:[2]osc B/[0]position[style:knob][device:col:1]", 5, 0, 7, 0.01) : smooth;
 bPitch = hslider("h:[2]osc B/[1]pitch[unit:st][style:knob]", -12, -24, 24, 1);
 bDetune = hslider("h:[2]osc B/[2]detune[unit:ct][style:knob]", 7, -50, 50, 0.1);
-bLevel = hslider("h:[2]osc B/[3]level[style:knob]", 0.5, 0, 1, 0.01) : smooth;
-noise = hslider("h:[2]osc B/[4]noise[style:knob]", 0, 0, 1, 0.01) : smooth;
+bLevel = hslider("h:[2]osc B/[3]level[device:fader]", 0.5, 0, 1, 0.01) : smooth;
+noise = hslider("h:[2]osc B/[4]noise[device:fader]", 0, 0, 1, 0.01) : smooth;
 
 cutoff = hslider("h:[3]filter/[0]cutoff[unit:Hz][scale:log][style:knob][device:col:2]", 1800, 40, 16000, 1) : smooth;
 reso = hslider("h:[3]filter/[1]resonance[style:knob]", 0.3, 0, 0.95, 0.01) : smooth;
