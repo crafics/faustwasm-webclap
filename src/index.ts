@@ -15,4 +15,4 @@ export { menuOf, isHidden, midiBits, midiCcOf, scaleOf, SYNC_BITS, type FaustCon
 export { partBetween, positionOf, valueAt, valueBetween, valueMovedBy, type ControlScale } from './scale.js';
 export { decimalsOf, numberText, valueTextOf } from './text.js';
 export { PluginUi, askMessage, connect, gestureMessage, hostMessage, readHost, readState, valueMessage, type BargraphDescription, type ParamDescription, type ParamRef, type PluginDescription, type PluginState } from './ui.js';
-export { compilePlugin, declaredOf, faustParts, voicesOf, type Compiler, type Declared, type Faustwasm, type Sounds } from './compile.js';
+export { compilePlugin, declaredOf, definesEffect, faustParts, voicesOf, type Compiler, type Declared, type Faustwasm, type Sounds } from './compile.js';

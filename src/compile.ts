@@ -61,6 +61,13 @@ export function declaredOf(json: FaustJson): Declared {
 }
 
 
+/** Does the source define a top-level `effect` (Faust's poly convention: one effect over the voices' sum)? A look before
+ *  compiling it. A definition inside an environment matches too — then the effect fails to compile and the patch
+ *  plays without it, as in faustwasm. */
+export function definesEffect(source: string): boolean {
+  return /^[ \t]*effect[ \t]*(\(|=)/m.test(source);
+}
+
 /**
  * A patch's two Faust modules: an instrument's voice and its effect (as faustwasm adapts them to each other), or the
  * patch and a module passing its output through. `voices` undefined: as the patch declares (`[nvoices:N]`), none: an
@@ -81,7 +88,10 @@ export async function faustParts(
   const patch = partOf(await compiler.createPolyDSPFactory('patch', source, args));
   const voices = options.voices ?? voicesOf(patch.json);
   const declared = declaredOf(patch.json);
-  if (!voices) return { faust: patch, effect: await through(patch.json.outputs), voices: undefined, declared };
+  // (an effect, or an instrument without an `effect`: faustwasm's poly generator would try the effect anyway — libfaust
+  // fails it with an exception it cannot catch, "Aborted(…exception catching…)" — and then compile just the patch,
+  // which is `patch` already)
+  if (!voices || !definesEffect(source)) return { faust: patch, effect: await through(patch.json.outputs), voices: voices || undefined, declared };
   const g = new faustwasm.FaustPolyDspGenerator();
   await g.compile(compiler, 'patch', source, args);
   const faust = partOf(g.voiceFactory);
