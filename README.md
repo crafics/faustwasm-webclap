@@ -55,6 +55,9 @@ needed to make a plugin — the built adapter ships with the package.
   them, so they are `CLAP_PARAM_IS_HIDDEN` params (as Faust's `[hidden:1]`): a host shows them to no one.
 - **Soundfiles**: the decoded samples are carried in the module (a web host has no file system).
 - **State** (`clap.state`), **latency** (none), **tail** (`clap.tail`, measured on the built plugin).
+- **Presets of its own** (factory content): found through `clap.preset-discovery-factory/2` (one provider, its
+  presets in the plugin — `CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN`, each its number as its load key) and loaded through
+  `clap.preset-load/2`, the values set as a state's are. A preset leaves what the transport plays. See *Presets* below.
 - **A page of its own**: any `index.html` is the plugin's interface, through `clap.gui` with the webview API and
   `clap.webview/3` — see below.
 - **Bargraphs told the page**: each bargraph — Faust's output beside the sound — is told the plugin's page, with the
@@ -88,10 +91,27 @@ const files = pluginPackage(module, licenseText); // a page of its own: pluginPa
 const archive = tar(files); // gzip it: zlib, or a browser's CompressionStream
 ```
 
-Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
+Its presets: `presets` beside `id` — see *Presets*. Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
 Playing a plugin — the tail measurement, the tests — goes through
 [webclap-host](https://github.com/crafics/webclap-host), a host for any WCLAP and a package of its own (this one
 depends on it, never the other way).
+
+## Presets
+
+A patch's presets lie beside it, `<patch>.presets.json` — values in the control's units, by its Faust address; what a
+preset does not name stands at its start:
+
+```json
+{ "format": "presets", "presets": [
+  { "name": "Init", "values": {} },
+  { "name": "Wobble Bass", "values": { "/Wavetable/filter/cutoff": 600, "/Wavetable/macros/wobble": 0.8 } }
+] }
+```
+
+`parsePresets(text)` reads one (`presetsFileOf(patch)` names it, `presetsText` writes one), `compilePlugin` /
+`pluginModule` take them as `presets` (a preset naming a control the patch has not is refused), and `presetValue` is
+the one rule of what a preset sets a control to — a host that loads presets from the file sets what the plugin sets.
+`examples/wavetable.presets.json` has four.
 
 ## A page for your plugin
 
@@ -131,7 +151,7 @@ library needs no server: with faustwasm on the page, a patch is compiled, made a
 
 `examples/*.dsp` are patches to start from — a synth, a plucked string, an echo, a tremolo with a bargraph, a gate on
 the host's clock, and a wavetable synth (two oscillators through eight wavetables made at start, a morphing filter, an
-LFO, two macros, 29 params); the tests build each, check it as clap-validator does and play it (test/examples.test.ts).
+LFO, two macros, 29 params — and four presets); the tests build each (with its presets), check it as clap-validator does and play it (test/examples.test.ts).
 
 ## Building
 
