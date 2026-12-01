@@ -480,6 +480,9 @@ describe('from a source to its plugin in one step', () => {
     const { worst, peak } = await compare(host, SYNTH, 120, 2, [{ block: 0, key: 57, on: true }, { block: 80, key: 57, on: false }]);
     expect(peak).toBeGreaterThan(0.05);
     expect(worst).toBe(0);
+    // its presets carried into the plugin (they were dropped on the way once)
+    const withPresets = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, SYNTH, { id: 'com.example.synth', presets: [{ name: 'Init', values: {} }] }, { args: ARGS });
+    expect((await ClapHost.load(withPresets.module)).presets()?.presets.map((p) => p.name)).toEqual(['Init']);
     const effect = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, EFFECT, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0' });
     expect(effect.voices).toBeUndefined();
     expect([built.description.instrument, effect.description.instrument]).toEqual([true, false]);

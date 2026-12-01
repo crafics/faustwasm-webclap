@@ -138,6 +138,7 @@ export async function compilePlugin(
     version: info.version || declared.version || '1.0.0',
     ...(voices ? { voices } : {}),
     ...(info.ui ? { ui: info.ui } : {}),
+    ...(info.presets?.length ? { presets: info.presets } : {}),
   };
   // (one adapter: it must be the patch's precision's; both: the one it takes)
   const own = adapter instanceof Uint8Array ? adapter : isDouble(faust) ? adapter.double : adapter.single;
