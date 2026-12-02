@@ -600,6 +600,14 @@ pub struct clap_host_params {
     request_flush: unsafe extern "C" fn(*const clap_host),
 }
 #[repr(C)]
+pub struct clap_host_gui {
+    resize_hints_changed: unsafe extern "C" fn(*const clap_host),
+    request_resize: unsafe extern "C" fn(*const clap_host, u32, u32) -> bool,
+    request_show: unsafe extern "C" fn(*const clap_host) -> bool,
+    request_hide: unsafe extern "C" fn(*const clap_host) -> bool,
+    closed: unsafe extern "C" fn(*const clap_host, bool),
+}
+#[repr(C)]
 pub struct clap_host_webview {
     send: unsafe extern "C" fn(*const clap_host, *const c_void, u32) -> bool,
 }
@@ -726,6 +734,9 @@ struct Inst {
      *  samples it has been quiet for: no input, no voice sounding. */
     sleeps: bool,
     quiet_for: f64,
+    /** Its page's size now (clap.gui set_size, or a resize the host took); 0: the size it was built with. */
+    gui_w: u32,
+    gui_h: u32,
 }
 /** The instance a host's plugin pointer is. */
 unsafe fn inst<'a>(p: *const clap_plugin) -> &'a mut Inst {
@@ -2457,31 +2468,70 @@ unsafe extern "C" fn gui_preferred(_p: *const clap_plugin, api: *mut *const c_ch
 unsafe extern "C" fn gui_true(_p: *const clap_plugin) -> bool {
     true
 }
-unsafe extern "C" fn gui_false(_p: *const clap_plugin) -> bool {
-    false
-}
 unsafe extern "C" fn gui_create(_p: *const clap_plugin, api: *const c_char, _floating: bool) -> bool {
     streq(api, WEBVIEW_API)
 }
 unsafe extern "C" fn gui_scale(_p: *const clap_plugin, _scale: f64) -> bool {
     false
 }
-unsafe extern "C" fn gui_size(_p: *const clap_plugin, w: *mut u32, h: *mut u32) -> bool {
+/** The smallest page (clap.gui adjust_size, set_size, a resize the page asks for): a row of controls and its title. */
+const GUI_MIN_W: u32 = 240;
+const GUI_MIN_H: u32 = 120;
+/** Its page's size now: what the host set or took, else what it was built with (the layout's size). */
+unsafe extern "C" fn gui_size(p: *const clap_plugin, w: *mut u32, h: *mut u32) -> bool {
     if w.is_null() || h.is_null() {
         return false;
     }
-    *w = cfg_u32(296);
-    *h = cfg_u32(300);
+    let s = inst(p);
+    *w = if s.gui_w > 0 { s.gui_w } else { cfg_u32(296) };
+    *h = if s.gui_h > 0 { s.gui_h } else { cfg_u32(300) };
     true
 }
-unsafe extern "C" fn gui_hints(_p: *const clap_plugin, _hints: *mut c_void) -> bool {
-    false
+/** clap_gui_resize_hints: resizable both ways, no aspect ratio kept (the page lays itself out at any size). */
+unsafe extern "C" fn gui_hints(_p: *const clap_plugin, hints: *mut c_void) -> bool {
+    if hints.is_null() {
+        return false;
+    }
+    let h = hints as *mut u8;
+    *h = 1; // can_resize_horizontally
+    *h.add(1) = 1; // can_resize_vertically
+    *h.add(2) = 0; // preserve_aspect_ratio
+    ptr::write_unaligned(h.add(4) as *mut u32, 0); // aspect_ratio_width
+    ptr::write_unaligned(h.add(8) as *mut u32, 0); // aspect_ratio_height
+    true
 }
+/** The nearest size it takes: at least the smallest. */
 unsafe extern "C" fn gui_adjust(_p: *const clap_plugin, w: *mut u32, h: *mut u32) -> bool {
-    gui_size(_p, w, h)
+    if w.is_null() || h.is_null() {
+        return false;
+    }
+    *w = (*w).max(GUI_MIN_W);
+    *h = (*h).max(GUI_MIN_H);
+    true
 }
-unsafe extern "C" fn gui_set_size(_p: *const clap_plugin, w: u32, h: u32) -> bool {
-    w == cfg_u32(296) && h == cfg_u32(300)
+unsafe extern "C" fn gui_set_size(p: *const clap_plugin, w: u32, h: u32) -> bool {
+    if w < GUI_MIN_W || h < GUI_MIN_H {
+        return false;
+    }
+    let s = inst(p);
+    s.gui_w = w;
+    s.gui_h = h;
+    true
+}
+/** The page asks for a size (its content's): the host asked to resize (clap.gui request_resize, host side) — taken, it
+ *  is the size now (gui.h: the host need not call set_size). False: the host has no gui extension or refused. */
+unsafe fn page_resize(s: &mut Inst, w: u32, h: u32) -> bool {
+    let (w, h) = (w.max(GUI_MIN_W), h.max(GUI_MIN_H));
+    if s.host.is_null() {
+        return false;
+    }
+    let gui = ((*s.host).get_extension)(s.host, b"clap.gui\0".as_ptr().cast()) as *const clap_host_gui;
+    if gui.is_null() || !((*gui).request_resize)(s.host, w, h) {
+        return false;
+    }
+    s.gui_w = w;
+    s.gui_h = h;
+    true
 }
 unsafe extern "C" fn gui_window(_p: *const clap_plugin, _window: *const c_void) -> bool {
     true
@@ -2494,7 +2544,7 @@ static GUI: clap_plugin_gui = clap_plugin_gui {
     destroy: plugin_nothing,
     set_scale: gui_scale,
     get_size: gui_size,
-    can_resize: gui_false,
+    can_resize: gui_true,
     get_resize_hints: gui_hints,
     adjust_size: gui_adjust,
     set_size: gui_set_size,
@@ -2599,7 +2649,8 @@ unsafe fn tell_page(s: &mut Inst) -> bool {
     ((*view).send)(s.host, s.told.as_ptr().cast(), (TOLD_HEAD + n * 12) as u32)
 }
 
-/** A message from the page, one of fixed layout (little endian): [kind u8] — 2: which host this is (tell_host), 0: how
+/** A message from the page, one of fixed layout (little endian): [kind u8] — 3 [width u32][height u32]: the size it asks
+ *  for (page_resize); 2: which host this is (tell_host), 0: how
  *  things stand (answered at once, by
  *  the host's clap.webview send: tell_page) — or [kind u8][param id u32] and, for a value, [value f64]: kind 5 the
  *  value, 7 a gesture begins, 8 it ends (CLAP's own event numbers). Queued — applied on the audio side at the next
@@ -2612,6 +2663,11 @@ unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *const c_voi
     }
     if !b.is_null() && size >= 1 && *b == 2 {
         return tell_host(s);
+    }
+    if !b.is_null() && size >= 9 && *b == 3 {
+        let w = u32::from_le_bytes([*b.add(1), *b.add(2), *b.add(3), *b.add(4)]);
+        let h = u32::from_le_bytes([*b.add(5), *b.add(6), *b.add(7), *b.add(8)]);
+        return page_resize(s, w, h);
     }
     if b.is_null() || size < 5 {
         say(s, LOG_WARNING, b"faustwasm-webclap: page: a message too short to read - dropped\0");
@@ -2794,6 +2850,8 @@ unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, host: *const
         told: [0; TOLD_HEAD + MAX_PARAMS * 12],
         sleeps: false,
         quiet_for: 0.0,
+        gui_w: 0,
+        gui_h: 0,
     });
     ptr::addr_of!((*at).plugin)
 }

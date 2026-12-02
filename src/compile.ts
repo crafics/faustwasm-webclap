@@ -106,15 +106,21 @@ export type { Sounds };
  * Faust's default, `faustwasm-webclap-double.wasm` for `-double`; or both, the patch's taken), its samples carried in it,
  * its tail measured. What `info` leaves open the patch's own declarations fill: its name (`declare name`, else
  * `options.name` — a file's —, else "Plugin"), its vendor (`declare author`), its version (the id is the caller's: `info.id`, required);
- * `info.voices` as `faustParts` takes it. Returns the plugin, what it was built as (`info`), its description for a page
- * (`plugin.json`), its tail in seconds.
+ * `info.voices` as `faustParts` takes it. `info.ui` the page's size, or the size of the page for these controls: asked
+ * once the patch is compiled, with the plugin's description and Faust's UI trees (its voice's, its effect's) — a page laid
+ * out to its controls starts at its own size (clap.gui get_size). Returns the plugin, what it was built as (`info`), its
+ * description for a page (`plugin.json`), its tail in seconds.
  */
+/** The size of a plugin's page for its controls: its description (the params a host has, its bargraphs) and Faust's UI
+ *  trees, its voice's and its effect's. */
+export type PageSizeOf = (description: PluginDescription, trees: unknown[][]) => { width: number; height: number };
+
 export async function compilePlugin(
   faustwasm: Faustwasm,
   compiler: Compiler,
   adapter: Uint8Array | { single: Uint8Array; double: Uint8Array },
   source: string,
-  info: Partial<PluginInfo> = {},
+  info: Partial<Omit<PluginInfo, 'ui'>> & { ui?: PluginInfo['ui'] | PageSizeOf } = {},
   options: { args?: string; sounds?: Sounds; name?: string } = {},
 ): Promise<{
   module: Uint8Array<ArrayBuffer>;
@@ -137,9 +143,11 @@ export async function compilePlugin(
     vendor: info.vendor || declared.author || 'Faust',
     version: info.version || declared.version || '1.0.0',
     ...(voices ? { voices } : {}),
-    ...(info.ui ? { ui: info.ui } : {}),
     ...(info.presets?.length ? { presets: info.presets } : {}),
   };
+  // (its page's size: given, or of its controls — the description needs none of it)
+  const ui = typeof info.ui === 'function' ? info.ui(pluginDescription(faust.json, effect.json, resolved), [faust.json.ui, effect.json.ui]) : info.ui;
+  if (ui) resolved.ui = ui;
   // (one adapter: it must be the patch's precision's; both: the one it takes)
   const own = adapter instanceof Uint8Array ? adapter : isDouble(faust) ? adapter.double : adapter.single;
   const { module, tail } = await buildPlugin(own, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));

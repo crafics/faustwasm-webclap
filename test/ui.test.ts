@@ -11,7 +11,7 @@ import { faustParts } from '../src/compile.js';
 import { ClapHost } from '@crafics/webclap-host';
 import { faustTools } from './faust.js';
 import { pluginDescription, pluginModule, type PluginInfo } from '../src/plugin.js';
-import { askMessage, gestureMessage, hostMessage, readHost, readState, valueMessage, type PluginDescription } from '../src/ui.js';
+import { askMessage, gestureMessage, hostMessage, readHost, readState, resizeMessage, valueMessage, type PluginDescription } from '../src/ui.js';
 
 const SOURCE = `declare options "[nvoices:2]";
 import("stdfaust.lib");
@@ -107,5 +107,23 @@ describe("a plugin's page", () => {
       { type: 'value', id: hard.id, value: 1 },
     ]);
     expect(Object.fromEntries([...ask().values].filter(([id]) => controls.has(id)))).toEqual({ [cut.id]: 5000, [hard.id]: 1, [wave.id]: 0 });
+  });
+
+  it('its size: built with one, resizable both ways (clap.gui) — the page asks for its own, the host that takes it makes it the size', () => {
+    expect(host.pageSize()).toEqual({ width: 640, height: 400 });
+    // a host without a window refuses — the size stays
+    host.onResize = null;
+    expect(host.fromPage(resizeMessage(300, 180))).toBe(false);
+    expect(host.toldHost.resizeAsked).toEqual({ width: 300, height: 180 });
+    expect(host.pageSize()).toEqual({ width: 640, height: 400 });
+    // one with a window takes it; smaller than the smallest is held to it (240 × 120)
+    const asked: [number, number][] = [];
+    host.onResize = (w, h) => (asked.push([w, h]), true);
+    expect(host.fromPage(resizeMessage(520, 260))).toBe(true);
+    expect(host.pageSize()).toEqual({ width: 520, height: 260 });
+    expect(host.fromPage(resizeMessage(10, 10))).toBe(true);
+    expect(asked).toEqual([[520, 260], [240, 120]]);
+    expect(host.pageSize()).toEqual({ width: 240, height: 120 });
+    host.onResize = null;
   });
 });
