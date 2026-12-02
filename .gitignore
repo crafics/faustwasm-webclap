@@ -3,3 +3,4 @@ dist/
 adapter/target/
 *.wclap/
 *.wclap.tar.gz
+validator.local.json

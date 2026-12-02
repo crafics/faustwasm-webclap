@@ -5,23 +5,34 @@
  * T2 (the refactor's test suite): a WCLAP bundle through the NATIVE clap-validator (free-audio, MIT), as a native DAW
  * meets it — through the wclap-bridge (WebCLAP, BSL-1.0), a native CLAP plugin that plays the `.wclap` bundles in the
  * WCLAP folder. Neither ships here: CLAP_VALIDATOR and WCLAP_BRIDGE name them (on Windows the bridge needs two fixes of
- * ours; FaustWave keeps them, tools/wclap-bridge/).
+ * ours; FaustWave keeps them, tools/wclap-bridge/) — or `validator.local.json` beside this package's package.json
+ * (`{ "validator": …, "bridge": … }`, not committed: this machine's paths).
  *
- * The bundle is put into the folder the bridge reads for the run and taken out after (one that was there is put back).
- * The folder: on Windows %LOCALAPPDATA%\Programs\Common\WCLAP (where the bridge looks), on macOS
- * ~/Library/Audio/Plug-Ins/WCLAP (the WebCLAP README); elsewhere WCLAP_DIR (the README names only /usr/lib/wclap).
- * The bridge opens EVERY bundle there - another plugin in it is played too.
+ * The bundle is put into the folder the bridge reads for the run, ALONE: the bridge opens every bundle there and the
+ * validator's library tests crawl them all — one left there by a build was the run's fault (02.12.). The bundles there
+ * before are put aside and back after. The folder: on Windows %LOCALAPPDATA%\Programs\Common\WCLAP (where the bridge
+ * looks), on macOS ~/Library/Audio/Plug-Ins/WCLAP (the WebCLAP README); elsewhere WCLAP_DIR (the README names only
+ * /usr/lib/wclap).
  *
- * No test is excused: what the validator says is what is reported.
+ * Each run has a hard limit (VALIDATOR_TIMEOUT_S, default 60 s): one that hangs is ended with the validator's sandbox
+ * processes (they outlive it) and counts as crashed. No test is excused: what the validator says is what is reported.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** How long one validate run may take (ms) before it is stopped. */
-const TIMEOUT_MS = 10 * 60 * 1000;
+const TIMEOUT_MS = Number(process.env.VALIDATOR_TIMEOUT_S ?? 60) * 1000;
+
+/** The validator and the bridge: the environment's, else this machine's validator.local.json. */
+export function nativeTools() {
+  let local = {};
+  const file = fileURLToPath(new URL('../validator.local.json', import.meta.url));
+  if (existsSync(file)) local = JSON.parse(readFileSync(file, 'utf8'));
+  return { validator: process.env.CLAP_VALIDATOR ?? local.validator, bridge: process.env.WCLAP_BRIDGE ?? local.bridge };
+}
 
 /** The folder the bridge reads, or null when this system has none known (WCLAP_DIR names it). */
 export function wclapFolder() {
@@ -35,22 +46,30 @@ export function wclapFolder() {
  * `runs` validate runs of the plugin `id` in `bundle` (a `<Name>.wclap` folder): per run its tests — name, status
  * (success, failed, warning, skipped …) and details — or null when the run gave no result (the validator crashed).
  */
-export function validateNative({ bundle, id, validator = process.env.CLAP_VALIDATOR, bridge = process.env.WCLAP_BRIDGE, runs = 1 }) {
+export function validateNative({ bundle, id, validator = nativeTools().validator, bridge = nativeTools().bridge, runs = 1, exclude = [] }) {
   const dir = wclapFolder();
   if (!validator || !bridge || !dir) throw new Error('CLAP_VALIDATOR, WCLAP_BRIDGE (and on this system WCLAP_DIR) name the validator, the bridge and its folder');
   const at = path.join(dir, path.basename(bundle));
-  // (a bundle of the same name already there is kept aside and put back after; one kept by a run that was killed is
-  // not overwritten - the run stops and says where it is)
-  const kept = `${at}.validator-kept`;
-  if (existsSync(kept)) throw new Error(`${kept} is left from an earlier run: put it back as ${path.basename(at)} (or remove it) first`);
-  const had = existsSync(at);
-  if (had) renameSync(at, kept);
+  // (the bundles there put aside for the run and back after; those of a run that was killed are not overwritten - the
+  // run stops and says where they are)
+  const aside = `${dir}.validator-aside`;
+  if (existsSync(aside)) throw new Error(`${aside} is left from an earlier run: move its bundles back into ${dir} (or remove it) first`);
+  const before = existsSync(dir) ? readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.wclap')) : [];
+  mkdirSync(aside, { recursive: true });
+  for (const f of before) renameSync(path.join(dir, f), path.join(aside, f));
+  mkdirSync(dir, { recursive: true });
   try {
     cpSync(bundle, at, { recursive: true });
     const out = [];
     for (let k = 0; k < runs; k++) {
       // (a validator or bridge that hangs is stopped: the run then counts as crashed, no result)
-      const r = spawnSync(validator, ['validate', bridge, '-p', `wclap:${id}`, '--json'], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: TIMEOUT_MS });
+      const r = spawnSync(validator, ['validate', bridge, '-p', `wclap:${id}`, '--json', ...exclude.flatMap((t) => ['--exclude', `^${t}$`])], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: TIMEOUT_MS });
+      // (its sandbox processes outlive a validator that was stopped: ended too)
+      if (r.error || r.signal) {
+        const exe = path.basename(validator);
+        if (process.platform === 'win32') spawnSync('taskkill', ['/F', '/T', '/IM', exe]);
+        else spawnSync('pkill', ['-f', exe]);
+      }
       // (the report is the JSON from the line that starts with '{' - a line logged before it may hold a brace too)
       const json = (r.stdout ?? '').search(/^\{/m);
       let results = null;
@@ -64,7 +83,8 @@ export function validateNative({ bundle, id, validator = process.env.CLAP_VALIDA
     return out;
   } finally {
     rmSync(at, { recursive: true, force: true });
-    if (had) renameSync(kept, at);
+    for (const f of before) renameSync(path.join(aside, f), path.join(dir, f));
+    rmSync(aside, { recursive: true, force: true });
   }
 }
 
@@ -84,7 +104,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const bundle = args.find((a, i) => !a.startsWith('--') && !(args[i - 1] ?? '').startsWith('--'));
   const runs = args.includes('--runs') ? Number(args[args.indexOf('--runs') + 1]) || 1 : 1;
   if (!bundle || !existsSync(path.join(bundle, 'module.wasm'))) {
-    console.error('node scripts/validator.mjs <Name>.wclap [--runs 3]   (CLAP_VALIDATOR, WCLAP_BRIDGE; WCLAP_DIR)');
+    console.error('node scripts/validator.mjs <Name>.wclap [--runs 3]   (CLAP_VALIDATOR, WCLAP_BRIDGE or validator.local.json; WCLAP_DIR; VALIDATOR_TIMEOUT_S)');
     process.exit(2);
   }
   const id = await bundleId(bundle);
@@ -96,8 +116,10 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const by = {};
     for (const t of r) {
       by[t.status] = (by[t.status] ?? 0) + 1;
-      if (t.status === 'failed' || t.status === 'warning') seen.set(`${t.status} ${t.test}`, t.details);
-      if (t.status === 'failed') failed++;
+      // (anything but success, skipped, a warning fails — a test the validator stopped is 'crashed')
+      const bad = !['success', 'skipped', 'warning'].includes(t.status);
+      if (bad || t.status === 'warning') seen.set(`${t.status} ${t.test}`, t.details);
+      if (bad) failed++;
     }
     console.log(`run ${k + 1}: ${Object.entries(by).map(([s, n]) => `${n} ${s}`).join(', ')}`);
   });
