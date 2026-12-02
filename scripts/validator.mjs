@@ -25,6 +25,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** How long one validate run may take (ms) before it is stopped. */
 const TIMEOUT_MS = Number(process.env.VALIDATOR_TIMEOUT_S ?? 60) * 1000;
+/** A fuzz finding's replays: at most so many, each at most so long (ms). */
+const REPLAYS = 3;
+const REPLAY_MS = 120_000;
 
 /** The validator and the bridge: the environment's, else this machine's validator.local.json. */
 export function nativeTools() {
@@ -47,29 +50,11 @@ export function wclapFolder() {
  * (success, failed, warning, skipped …) and details — or null when the run gave no result (the validator crashed).
  */
 export function validateNative({ bundle, id, validator = nativeTools().validator, bridge = nativeTools().bridge, runs = 1, exclude = [] }) {
-  const dir = wclapFolder();
-  if (!validator || !bridge || !dir) throw new Error('CLAP_VALIDATOR, WCLAP_BRIDGE (and on this system WCLAP_DIR) name the validator, the bridge and its folder');
-  const at = path.join(dir, path.basename(bundle));
-  // (the bundles there put aside for the run and back after; those of a run that was killed are not overwritten - the
-  // run stops and says where they are)
-  const aside = `${dir}.validator-aside`;
-  if (existsSync(aside)) throw new Error(`${aside} is left from an earlier run: move its bundles back into ${dir} (or remove it) first`);
-  const before = existsSync(dir) ? readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.wclap')) : [];
-  mkdirSync(aside, { recursive: true });
-  for (const f of before) renameSync(path.join(dir, f), path.join(aside, f));
-  mkdirSync(dir, { recursive: true });
-  try {
-    cpSync(bundle, at, { recursive: true });
+  return alone(bundle, validator, bridge, () => {
     const out = [];
     for (let k = 0; k < runs; k++) {
       // (a validator or bridge that hangs is stopped: the run then counts as crashed, no result)
-      const r = spawnSync(validator, ['validate', bridge, '-p', `wclap:${id}`, '--json', ...exclude.flatMap((t) => ['--exclude', `^${t}$`])], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: TIMEOUT_MS });
-      // (its sandbox processes outlive a validator that was stopped: ended too)
-      if (r.error || r.signal) {
-        const exe = path.basename(validator);
-        if (process.platform === 'win32') spawnSync('taskkill', ['/F', '/T', '/IM', exe]);
-        else spawnSync('pkill', ['-f', exe]);
-      }
+      const r = run(validator, ['validate', bridge, '-p', `wclap:${id}`, '--json', ...exclude.flatMap((t) => ['--exclude', `^${t}$`])], TIMEOUT_MS);
       // (the report is the JSON from the line that starts with '{' - a line logged before it may hold a brace too)
       const json = (r.stdout ?? '').search(/^\{/m);
       let results = null;
@@ -81,11 +66,73 @@ export function validateNative({ bundle, id, validator = nativeTools().validator
       out.push(results ? results.map((t) => ({ test: Object.values(t.test)[0]?.test ?? '?', status: t.status?.code ?? '?', details: t.status?.details ?? '' })) : null);
     }
     return out;
+  });
+}
+
+/** The validator's fuzzer on the plugin `id` in `bundle`, `seconds` long (random sequences in parallel jobs): `ok`, or
+ *  what it said; `crashed`: no result. A finding counts when its seed replays it (`fuzz … --reproduce <seed>`, in-process,
+ *  no deadline): the fuzzer's own deadline interrupts the run under way ("wasm trap: interrupt") and says that as a
+ *  failure (02.12.: Wavetable, seed 678296407884369404 - replayed, OK). `passedAgain`: the seeds that did not fail again. */
+export function fuzzNative({ bundle, id, seconds, validator = nativeTools().validator, bridge = nativeTools().bridge }) {
+  return alone(bundle, validator, bridge, () => {
+    const lines = (r) =>
+      `${r.stdout ?? ''}${r.stderr ?? ''}`
+        .replace(/\x1b\[[0-9;]*m/g, '')
+        .replace(/\0/g, '')
+        .split('\n')
+        .filter((l) => l.trim() && !l.startsWith('Opened WCLAP') && !l.startsWith('WCLAP: growing') && !/^\d+$/.test(l.trim()));
+    const r = run(validator, ['fuzz', bridge, '-p', `wclap:${id}`, '-d', `${seconds}s`, '-l', '5'], (seconds + 60) * 1000);
+    const said = lines(r);
+    if (r.status !== 0 && r.status !== 1) return { ok: false, crashed: true, said, passedAgain: [] };
+    // (its findings' seeds - "FAILED ─ <seed>", "(…, seed <seed>)" - each replayed, at most REPLAYS of them, each at most
+    // REPLAY_MS: a sequence may be slow on a heavy patch, 65 s in-process for the Wavetable; one not replayed counts)
+    const seeds = [...new Set(said.flatMap((l) => [...l.matchAll(/(?:FAILED\D+|seed )(\d{6,})/g)].map((m) => m[1])))];
+    const passedAgain = [];
+    let failedAgain = 0;
+    seeds.forEach((seed, k) => {
+      if (k >= REPLAYS) return void (failedAgain++, said.push(`seed ${seed}: not replayed (more than ${REPLAYS} findings) - counted as a failure`));
+      const again = run(validator, ['fuzz', bridge, '-p', `wclap:${id}`, '--reproduce', seed], REPLAY_MS);
+      if (again.status === 0) passedAgain.push(seed);
+      else {
+        failedAgain++;
+        said.push(`seed ${seed} replayed: ${again.error || again.signal ? `no result in ${REPLAY_MS / 1000} s` : 'failed again'}`, ...lines(again).slice(-20));
+      }
+    });
+    return { ok: r.status === 0 || (seeds.length > 0 && failedAgain === 0), crashed: false, said, passedAgain };
+  });
+}
+
+/** `fn` with the bundle alone in the folder the bridge reads (the bundles there put aside and back after; those of a run
+ *  that was killed are not overwritten - the run stops and says where they are). */
+function alone(bundle, validator, bridge, fn) {
+  const dir = wclapFolder();
+  if (!validator || !bridge || !dir) throw new Error('CLAP_VALIDATOR, WCLAP_BRIDGE or validator.local.json (and on this system WCLAP_DIR) name the validator, the bridge and its folder');
+  const at = path.join(dir, path.basename(bundle));
+  const aside = `${dir}.validator-aside`;
+  if (existsSync(aside)) throw new Error(`${aside} is left from an earlier run: move its bundles back into ${dir} (or remove it) first`);
+  const before = existsSync(dir) ? readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.wclap')) : [];
+  mkdirSync(aside, { recursive: true });
+  for (const f of before) renameSync(path.join(dir, f), path.join(aside, f));
+  mkdirSync(dir, { recursive: true });
+  try {
+    cpSync(bundle, at, { recursive: true });
+    return fn();
   } finally {
     rmSync(at, { recursive: true, force: true });
     for (const f of before) renameSync(path.join(aside, f), path.join(dir, f));
     rmSync(aside, { recursive: true, force: true });
   }
+}
+
+/** One validator call, at most `ms`; one stopped takes its sandbox processes with it (they outlive it). */
+function run(validator, argv, ms) {
+  const r = spawnSync(validator, argv, { encoding: 'utf8', maxBuffer: 64 << 20, timeout: ms });
+  if (r.error || r.signal) {
+    const exe = path.basename(validator);
+    if (process.platform === 'win32') spawnSync('taskkill', ['/F', '/T', '/IM', exe]);
+    else spawnSync('pkill', ['-f', exe]);
+  }
+  return r;
 }
 
 /** The plugin id of a bundle's module: its descriptor's, read from the clap_plugin_descriptor the factory gives. */
@@ -97,22 +144,29 @@ export async function bundleId(bundle) {
   return id;
 }
 
-// `node scripts/validator.mjs <Name>.wclap [--runs 3]` - each run's counts, each failure and warning; exit 1 on a
-// failure, 2 when no run gave a result
+// `node scripts/validator.mjs <Name>.wclap [--runs 3] [--fuzz <seconds>] [--validator <exe>] [--bridge <.clap>]` -
+// each run's counts, each failure and warning, the fuzzer's say; exit 1 on a failure, 2 when no run gave a result.
+// (FaustWave's `npm run probe:validator` is this.)
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   const args = process.argv.slice(2);
+  const opt = (name) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : undefined);
   const bundle = args.find((a, i) => !a.startsWith('--') && !(args[i - 1] ?? '').startsWith('--'));
-  const runs = args.includes('--runs') ? Number(args[args.indexOf('--runs') + 1]) || 1 : 1;
+  const runs = Number(opt('runs')) || 1;
+  const fuzz = Number(opt('fuzz')) || 0;
+  const tools = { validator: opt('validator') ?? nativeTools().validator, bridge: opt('bridge') ?? nativeTools().bridge };
   if (!bundle || !existsSync(path.join(bundle, 'module.wasm'))) {
-    console.error('node scripts/validator.mjs <Name>.wclap [--runs 3]   (CLAP_VALIDATOR, WCLAP_BRIDGE or validator.local.json; WCLAP_DIR; VALIDATOR_TIMEOUT_S)');
+    console.error('node scripts/validator.mjs <Name>.wclap [--runs 3] [--fuzz <seconds>] [--validator <exe>] [--bridge <.clap>]');
+    console.error('  (else CLAP_VALIDATOR, WCLAP_BRIDGE or validator.local.json; WCLAP_DIR; VALIDATOR_TIMEOUT_S - the validator built from its source)');
     process.exit(2);
   }
   const id = await bundleId(bundle);
-  const results = validateNative({ bundle, id, runs });
+  console.log(`${id} through the wclap-bridge — clap-validator validate ×${runs}${fuzz ? `, fuzz ${fuzz} s` : ''}`);
+  const results = validateNative({ bundle, id, runs, ...tools });
   let failed = 0;
+  let crashed = 0;
   const seen = new Map();
   results.forEach((r, k) => {
-    if (!r) return console.log(`run ${k + 1}: crashed - no result`);
+    if (!r) return void (crashed++, console.log(`run ${k + 1}: crashed - no result`));
     const by = {};
     for (const t of r) {
       by[t.status] = (by[t.status] ?? 0) + 1;
@@ -123,8 +177,19 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     }
     console.log(`run ${k + 1}: ${Object.entries(by).map(([s, n]) => `${n} ${s}`).join(', ')}`);
   });
+  if (fuzz) {
+    const f = fuzzNative({ bundle, id, seconds: fuzz, ...tools });
+    if (f.ok) console.log(`fuzz ${fuzz} s: ${f.passedAgain.length ? `its findings do not replay (seeds ${f.passedAgain.join(', ')}: OK again)` : (f.said.at(-1) ?? 'done')}`);
+    else if (f.crashed) {
+      crashed++;
+      console.log('fuzz: crashed - no result');
+    } else {
+      failed++;
+      seen.set('fuzz', f.said.slice(-30).join('\n'));
+    }
+  }
   for (const [what, details] of seen) console.log(`\n${what}\n${String(details).trim()}`);
   const checked = results.filter(Boolean).length;
-  console.log(`\n${id}: ${failed ? `FAILED: ${failed}` : checked ? 'no failure' : 'nothing checked - no run gave a result'}`);
+  console.log(`\n${id}: ${failed ? `FAILED: ${failed}` : checked ? 'no failure' : 'nothing checked - no run gave a result'}${crashed ? ` - ${crashed} crashed without a result` : ''}`);
   process.exit(failed ? 1 : checked ? 0 : 2);
 }
