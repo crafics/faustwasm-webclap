@@ -8,7 +8,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { faustParts } from '../src/compile.js';
-import { ClapHost } from '@crafics/webclap-host';
+import { ClapHost } from '@faustwave/webclap-host';
 import { faustTools } from './faust.js';
 import { pluginDescription, pluginModule, type PluginInfo } from '../src/plugin.js';
 import { askMessage, gestureMessage, hostMessage, readHost, readState, resizeMessage, valueMessage, type PluginDescription } from '../src/ui.js';

@@ -72,16 +72,24 @@ maximum (wclap-host-js, "Plug-in memory") is for an imported memory, which a hos
 Limits: 32 voices, 8 channels, one audio port in and out, 16 soundfiles; as many params as the config block holds
 (`MAX_PARAMS`, 401 — controls and bargraphs together).
 
+## Install
+
+```
+npm install @faustwave/faustwasm-webclap @grame/faustwasm
+```
+
+faustwasm (Faust's compiler as WebAssembly, LGPL) is a peer dependency: you bring the version you use.
+
 ## The library
 
 ```ts
 import { readFileSync } from 'node:fs';
-import { compilePlugin, pluginPackage, tar } from '@crafics/faustwasm-webclap';
+import { compilePlugin, pluginPackage, tar } from '@faustwave/faustwasm-webclap';
 import * as faustwasm from '@grame/faustwasm';
 
 // faustwasm and a FaustCompiler of it — in Node from its libfaust-wasm.js, in a browser as faustwasm describes
 const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile(libfaustJs)));
-const read = (p: string) => new Uint8Array(readFileSync(new URL(import.meta.resolve(`@crafics/faustwasm-webclap/${p}`))));
+const read = (p: string) => new Uint8Array(readFileSync(new URL(import.meta.resolve(`@faustwave/faustwasm-webclap/${p}`))));
 const adapter = { single: read('adapter.wasm'), double: read('adapter-double.wasm') };
 
 const { module, info, description, tail } = await compilePlugin(faustwasm, compiler, adapter, source, {

@@ -13,7 +13,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compilePlugin, faustParts, voicesOf } from '../src/compile.js';
-import { ClapHost, conformance, type ClapEvent } from '@crafics/webclap-host';
+import { ClapHost, conformance, type ClapEvent } from '@faustwave/webclap-host';
 import { isDouble, paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
 import { faustTools } from './faust.js';
 import { measureTail } from '../src/tail.js';

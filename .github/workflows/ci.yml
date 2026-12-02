@@ -1,0 +1,30 @@
+# Built and tested on every push and pull request.
+name: build, test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # the adapter is Rust, built to wasm
+      - run: rustup target add wasm32-unknown-unknown
+      - run: npm ci
+      - run: npm run build
+      - run: npm test

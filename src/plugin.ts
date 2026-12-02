@@ -245,11 +245,11 @@ export function midiCcOf(it: FaustControlMeta): number | undefined {
  * What MIDI a control listens to, as faustwasm reads it (FaustBaseWebAudioDsp.parseUI): `[midi:ctrl N]` or
  * `[midi:ctrl N M]` (M a channel 1..16, none: any) — bits 8..15 N + 1, bits 16..23 M; `[midi:pitchwheel]` or
  * `[midi:pitchbend]`, with a channel M or not — bit 1, M in bits 16..23 (as the C++ MidiUI reads them; faustwasm dropped
- * "pitchwheel M" and did not know "pitchbend" — proposed to it, the FaustWave IDE's docs/FAUST-UPSTREAM-PATCHES.md F9); `[midi:key N]`,
+ * "pitchwheel M" and did not know "pitchbend" — a fix proposed to faustwasm); `[midi:key N]`,
  * `[midi:keyon N]`, `[midi:keyoff N]` (each with a channel M or not) — N and M as a ctrl's, bits 24..25 1, 2, 3 (a patch
  * without voices only: faustwasm's poly dsp gives notes to its voices). The first such meta counts. Beside it Faust's
  * MIDI sync, played by the host's transport: `[midi:start]` bit 2, `[midi:stop]` bit 3, `[midi:clock]` bit 4,
- * `[midi:songpos]` bit 6 (MIDI's Song Position Pointer — a proposal to Faust: docs of the FaustWave IDE, FAUST-UPSTREAM-PATCHES P1).
+ * `[midi:songpos]` bit 6 (MIDI's Song Position Pointer — proposed to Faust).
  */
 export function midiBits(it: FaustControlMeta): number {
   let sync = 0;

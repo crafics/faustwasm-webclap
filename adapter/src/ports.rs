@@ -35,7 +35,7 @@ pub(crate) unsafe extern "C" fn notes_get(_p: *const clap_plugin, index: u32, is
     (*info).id = 0;
     (*info).supported_dialects = 1 | 2; // CLAP, MIDI
     // MIDI: what a patch hears beside its notes, its bend and its controllers ([midi:...]), is MIDI to it (a CLAP
-    // note expression it does not read; docs/MIDI-NOTEN-FORMATE-FAKTEN-ZIEL.md N4) - a host that sends the preferred
+    // note expression it does not read) - a host that sends the preferred
     // dialect sends it all
     (*info).preferred_dialect = 2;
     let name: &[u8] = b"notes\0";
