@@ -123,18 +123,23 @@ function alone(bundle, validator, bridge, fn) {
     // (the user's bundles back FIRST, each on its own: a step that fails - a file a crashed sandbox still holds - must
     // not leave them aside; the aside folder goes only once empty)
     const stuck = [];
+    // (the bundle under test is a copy: gone BEFORE theirs come back - named as one of theirs, it would take its place,
+    // and removing it afterwards would remove theirs)
+    let held = false;
+    try {
+      rmSync(at, { recursive: true, force: true });
+    } catch {
+      held = true;
+    }
     for (const f of before) {
       try {
+        if (existsSync(path.join(dir, f))) throw new Error('its place is taken');
         renameSync(path.join(aside, f), path.join(dir, f));
       } catch {
         stuck.push(f);
       }
     }
-    try {
-      rmSync(at, { recursive: true, force: true });
-    } catch {
-      console.error(`(the bundle under test stays in ${dir}: ${path.basename(at)} - still held; remove it when the validator is gone)`);
-    }
+    if (held) console.error(`(the bundle under test stays in ${dir}: ${path.basename(at)} - still held; remove it when the validator is gone)`);
     if (stuck.length) console.error(`!! ${stuck.join(', ')} could not be put back: they are in ${aside} - move them into ${dir}`);
     else rmSync(aside, { recursive: true, force: true });
   }
