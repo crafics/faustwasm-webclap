@@ -25,19 +25,12 @@ const PATCHES = [
   { name: 'an instrument with a page', id: 'com.example.native.paged', voices: 4, source: 'declare options "[nvoices:4]";\nimport("stdfaust.lib");\nfreq = hslider("freq", 440, 20, 8000, 0.01);\ngain = hslider("gain", 0.5, 0, 1, 0.01);\ngate = button("gate");\nprocess = os.osc(freq) * en.ar(0.01, 0.2, gate) * gain <: _, _;\n', more: { ui: { width: 480, height: 240 } } },
 ];
 
-/** What the validator fails, by patch — none of ours. (Measured 26.11., P1: the patch with a bargraph failed
- *  param-set-wrong-namespace while a bargraph was a read-only param; since E2 it is no param.) A plugin without a param of
- *  its own (an instrument whose controls are its voices' freq/gain/gate): clap-validator 0.4.1 crashes in
- *  param-conversions, in its own words "attempt to divide by zero. This is a bug in the validator" (02.12.). */
-const KNOWN: Record<string, string[]> = { 'an instrument with a page': ['param-conversions'] };
+/** What the validator fails, by patch — none. (Measured 26.11., P1: the patch with a bargraph failed
+ *  param-set-wrong-namespace while a bargraph was a read-only param; since E2 it is no param.) The validator is the one built
+ *  from its source (5bc2ef3), not the 0.4.1 release: that deadlocks in preset discovery at a second preset (fixed upstream
+ *  in 91ee840, 23.10., in no release yet) and divides by zero in param-conversions on a plugin without params (02.12.). */
+const KNOWN: Record<string, string[]> = {};
 
-/** What the wclap-bridge cannot run, by patch — left out of the run (each would wait the validator's 45 s): its preset
- *  discovery deadlocks (02.12.: the validator's sandbox waits with 0 CPU; webclap-host crawls and loads the same presets) —
- *  the bridge's preset path (FaustWave's patch to it, tools/wclap-bridge, feat/preset-discovery), to be fixed there. */
-const BRIDGE_HANGS: Record<string, string[]> = {
-  'an effect with presets': ['preset-discovery-crawl', 'preset-discovery-load'],
-  'an effect with presets and a page': ['preset-discovery-crawl', 'preset-discovery-load'],
-};
 
 const tools = nativeTools();
 const ready = !!(tools.validator && tools.bridge && wclapFolder());
@@ -53,8 +46,7 @@ describe.skipIf(!ready)('T2 + T3: the native clap-validator, and the carried-ove
       const bundle = path.join(tmp, `${p.id}.${precision}.wclap`);
       mkdirSync(bundle, { recursive: true });
       writeFileSync(path.join(bundle, 'module.wasm'), module);
-      const left = BRIDGE_HANGS[p.name] ?? [];
-      const [native] = validateNative({ bundle, id: p.id, exclude: left });
+      const [native] = validateNative({ bundle, id: p.id });
       expect(native, 'the validator gave no result (it crashed)').not.toBeNull();
       const ported = await conformance(module);
       // (anything but success (the validator's word; 'passed' the carried-over tests'), skipped, a warning: failed — a test the
@@ -65,9 +57,9 @@ describe.skipIf(!ready)('T2 + T3: the native clap-validator, and the carried-ove
       const said = native.filter((t: { test: string }) => failed(native).includes(t.test)).map((t: { test: string; status: string; details: string }) => `${t.test} [${t.status}]: ${String(t.details).slice(0, 400)}`);
       expect(failed(native), said.join(' | ')).toEqual(KNOWN[p.name] ?? []);
       // T3: the carried-over tests are the validator's (ours, fw-*, beside them) and fail where it fails
-      expect(ported.map((t) => t.test).filter((t) => !t.startsWith('fw-') && !left.includes(t)).sort()).toEqual(native.map((t: { test: string }) => t.test).sort());
+      expect(ported.map((t) => t.test).filter((t) => !t.startsWith('fw-')).sort()).toEqual(native.map((t: { test: string }) => t.test).sort());
       // (but for what the validator itself gets wrong — KNOWN)
-      expect(failed(ported).filter((t) => !left.includes(t))).toEqual(failed(native).filter((t) => !(KNOWN[p.name] ?? []).includes(t)));
+      expect(failed(ported)).toEqual(failed(native).filter((t) => !(KNOWN[p.name] ?? []).includes(t)));
     }, 300_000);
   }
 });
