@@ -21,4 +21,5 @@ soften = _ <: *(1 - damping / 2), (mem : *(damping / 2)) :> _;
 keep = pow(0.001, 1 / (freq * decay)) * (0.97 + 0.03 * gate);
 string = + ~ (de.fdelay(8192, ma.SR / freq - 1) : soften : *(keep));
 
-process = pluck : string <: _, _;
+// (each string at 0.55: a chord stays under full scale)
+process = pluck : string : *(0.55) <: _, _;

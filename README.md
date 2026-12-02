@@ -1,12 +1,14 @@
 # faustwasm-webclap
 
 A [Faust](https://faust.grame.fr) patch as a WebCLAP plugin: one `.wasm` module without
-imports that speaks [CLAP](https://cleveraudio.org), packed as `<Name>.wclap`.
+imports that speaks [CLAP](https://cleveraudio.org), packed as `<Name>.wclap` — a library.
+
+**Try it: [faustwave.io/webclap](https://faustwave.io/webclap)** — write a patch, hear it as a plugin, download it, all
+in the browser. On the command line, the [FaustWave CLI](https://faustwave.io/cli) does it:
 
 ```
-npx faustwasm-webclap examples/keys.dsp --id com.example.warm-keys --name "Warm Keys"
-→ Warm Keys.wclap/          module.wasm, LICENSE, THIRD-PARTY-NOTICES.md
-→ Warm Keys.wclap.tar.gz    the same, as a web host takes it
+faustwave convert keys.dsp
+→ Keys.wclap.tar.gz    module.wasm, LICENSE, THIRD-PARTY-NOTICES.md — as a web host takes it
 ```
 
 It plays **as the patch plays in [faustwasm](https://github.com/grame-cncm/faustwasm), sample for sample** — the tests
@@ -27,7 +29,7 @@ Three wasm modules become one:
 | `effect` | an instrument's `effect = …` over the voices' sum, or a module passing its input through |
 
 The Faust modules are compiled with imported memory (faustwasm's `createPolyDSPFactory`), in single precision as Faust
-compiles by default, or in double with Faust's own `-double` (`--args "-ftz 2 -double"`); the adapter is built once for
+compiles by default, or in double with Faust's own `-double` (`args: '-ftz 2 -double'`); the adapter is built once for
 each (`adapter.wasm`, `adapter-double.wasm`), and a patch is merged only with its precision's. What the adapter
 must know of a patch — its controls, their ranges, which of them the notes play — is written into a config block in
 the adapter's data before the merge (`src/plugin.ts`, `configure`). The merge (`src/merge.ts`) is a small wasm linker
@@ -37,7 +39,7 @@ needed to make a plugin — the built adapter ships with the package.
 ## What a plugin has
 
 - **An effect or an instrument.** Voices as the patch declares them (`declare options "[nvoices:N]";` or
-  `declare nvoices "N";`) or `--nvoices N`; a patch that takes no sound in is an instrument, as with `faust2clap`.
+  `declare nvoices "N";`); a patch that takes no sound in is an instrument, as with `faust2clap`.
   A polyphonic instrument plays as faustwasm's poly dsp does: `freq` / `gain` / `gate` (and
   `key`, `vel`), voice stealing with its crossfade, a released voice free again below −90 dB.
 - **Params**: every other control, automatable, with its unit and steps as text, its groups (`hgroup`, `vgroup`) as
@@ -53,8 +55,11 @@ needed to make a plugin — the built adapter ships with the package.
   them, so they are `CLAP_PARAM_IS_HIDDEN` params (as Faust's `[hidden:1]`): a host shows them to no one.
 - **Soundfiles**: the decoded samples are carried in the module (a web host has no file system).
 - **State** (`clap.state`), **latency** (none), **tail** (`clap.tail`, measured on the built plugin).
-- **A page of its own** (`--ui <dir>`): any `index.html` is the plugin's interface, through `clap.gui` with the webview
-  API and `clap.webview/3` — see below.
+- **Presets of its own** (factory content): found through `clap.preset-discovery-factory/2` (one provider, its
+  presets in the plugin — `CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN`, each its number as its load key) and loaded through
+  `clap.preset-load/2`, the values set as a state's are. A preset leaves what the transport plays. See *Presets* below.
+- **A page of its own**: any `index.html` is the plugin's interface, through `clap.gui` with the webview API and
+  `clap.webview/3` — see below.
 - **Bargraphs told the page**: each bargraph — Faust's output beside the sound — is told the plugin's page, with the
   controls' values, as the last block left it (`state.bargraphs`; `plugin.json` lists them as `bargraphs`). They are no
   CLAP params: in CLAP the host is the controller of the params (`ext/params.h`), and CLAP has no meters — as
@@ -71,26 +76,47 @@ Limits: 32 voices, 8 channels, one audio port in and out, 16 soundfiles; as many
 
 ```ts
 import { readFileSync } from 'node:fs';
-import { compilePlugin, pluginPackage, packageFolder, tar } from '@crafics/faustwasm-webclap';
+import { compilePlugin, pluginPackage, tar } from '@crafics/faustwasm-webclap';
+import * as faustwasm from '@grame/faustwasm';
 
-// faustwasm and a FaustCompiler of it, loaded as you load them (in Node: src/cli.ts shows how)
-const adapter = new Uint8Array(readFileSync(new URL(import.meta.resolve('@crafics/faustwasm-webclap/adapter.wasm'))));
+// faustwasm and a FaustCompiler of it — in Node from its libfaust-wasm.js, in a browser as faustwasm describes
+const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile(libfaustJs)));
+const read = (p: string) => new Uint8Array(readFileSync(new URL(import.meta.resolve(`@crafics/faustwasm-webclap/${p}`))));
+const adapter = { single: read('adapter.wasm'), double: read('adapter-double.wasm') };
+
 const { module, info, description, tail } = await compilePlugin(faustwasm, compiler, adapter, source, {
   id: 'com.example.warm-keys', // what is left out the patch's own `declare name / author / version` fill
-});
-const files = pluginPackage(module, licenseText);
+}, { args: '-ftz 2' }); // Faust's own arguments; `sounds` for its soundfiles
+const files = pluginPackage(module, licenseText); // a page of its own: pluginPackage(module, licenseText, pageFiles)
 const archive = tar(files); // gzip it: zlib, or a browser's CompressionStream
 ```
 
-Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
-Playing a plugin — the tail measurement, the tests, the example pages — goes through
+Its presets: `presets` beside `id` — see *Presets*. Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
+Playing a plugin — the tail measurement, the tests — goes through
 [webclap-host](https://github.com/crafics/webclap-host), a host for any WCLAP and a package of its own (this one
 depends on it, never the other way).
 
+## Presets
+
+A patch's presets lie beside it, `<patch>.presets.json` — values in the control's units, by its Faust address; what a
+preset does not name stands at its start:
+
+```json
+{ "format": "presets", "presets": [
+  { "name": "Init", "values": {} },
+  { "name": "Wobble Bass", "values": { "/Wavetable/filter/cutoff": 600, "/Wavetable/macros/wobble": 0.8 } }
+] }
+```
+
+`parsePresets(text)` reads one (`presetsFileOf(patch)` names it, `presetsText` writes one), `compilePlugin` /
+`pluginModule` take them as `presets` (a preset naming a control the patch has not is refused), and `presetValue` is
+the one rule of what a preset sets a control to — a host that loads presets from the file sets what the plugin sets.
+`examples/wavetable.presets.json` has four.
+
 ## A page for your plugin
 
-A plugin's interface is a web page — any page. `--ui <dir>` puts a folder with an `index.html` into the bundle, and
-beside it what the page needs to reach the plugin:
+A plugin's interface is a web page — any page: its files go into the package (`pluginPackage`'s `page`), an
+`index.html` and beside it what the page needs to reach the plugin:
 
 - `plugin.json` — what the plugin is: its controls (their CLAP id, path, Faust address, groups, label, widget, range, step, unit,
   `[scale:log]`, `[style:…]` and a menu's named values) and its bargraphs (path, label, Faust address, range);
@@ -111,38 +137,21 @@ plugin.set('filter/cutoff', 1200);
 plugin.end('filter/cutoff'); // … and lets go: the host records automation between the two
 ```
 
-`examples/ui` is such a page for any patch — every control by its groups, menus, bargraphs, the transport — and the
-pattern for one of your own. How it looks is one file beside it, `theme.css`. The plugin tells its page the host's own name
-(`plugin.host`), so the page can look at home where it is shown: `themes/` holds a look for openDAW (its own colours)
-and first approximations for Bitwig and Ableton Live. A look of your own is one more file there, or a `theme.css` in a
-folder given after — `--ui examples/ui --ui my-look/`. `examples/host` shows a plugin with its page without a DAW:
-
-```
-npm run build
-npm run example    # http://localhost:8080/host/?plugin=../plugins/Faust%20Keys.wclap/
-```
-
+The plugin tells its page the host's own name (`plugin.host`), so the page can look at home where it is shown.
 The page's address is a `file:` URI under the bundle's path the host gave at init, as `clap.webview/3` asks; the
-messages themselves are described at `webview_receive` and `tell_page` in `adapter/src/lib.rs`. A page that draws
+messages themselves are described at `webview_receive` and `tell_page` in `adapter/src/page.rs`. A page that draws
 with canvas, WebGL or a framework is as welcome as one of sliders.
 
 ## In the browser
 
-Both halves run in a browser. A plugin made here plays in a WebCLAP host on the web (tried in openDAW). And the tool
-itself needs no server: with faustwasm on the page, a patch is compiled, made a plugin, played and offered as a
-`.wclap.tar.gz` right there — the library has no dependencies and uses nothing of Node.
+Both halves run in a browser. A plugin made here plays in a WebCLAP host on the web (tried in openDAW). And the
+library needs no server: with faustwasm on the page, a patch is compiled, made a plugin, played and offered as a
+`.wclap.tar.gz` right there — it has no dependencies and uses nothing of Node. That is what
+[faustwave.io/webclap](https://faustwave.io/webclap) does.
 
-```
-npm run build
-npm run example    # http://localhost:8080/
-```
-
-The page (`examples/browser`, no bundler) compiles the patch in its text field, shows what the plugin is and — live,
-in a small host of its own — the page the plugin brings along, in the look of a host of your choice,
-plays two seconds of it and gives the package as a download; below it the example patches (`examples/*.dsp`: a synth,
-a plucked string, an echo, a tremolo with a bargraph, a gate on the host's clock), each to load, to open with its
-page, to download. Tried in Chrome. `npm run example` lays the examples
-out as a small site (`site/`) and serves it on this machine.
+`examples/*.dsp` are patches to start from — a synth, a plucked string, an echo, a tremolo with a bargraph, a gate on
+the host's clock, and a wavetable synth (two oscillators through eight wavetables made at start, a morphing filter, an
+LFO, two macros, 29 params — and four presets); the tests build each (with its presets), check it as clap-validator does and play it (test/examples.test.ts).
 
 ## Building
 
@@ -157,5 +166,5 @@ Rust with `rustup target add wasm32-unknown-unknown`; Node 22 or later.
 ## Licence
 
 MIT — the tool, and so the adapter inside every plugin made with it. The crates the adapter is built from keep theirs:
-`THIRD-PARTY-NOTICES.md` goes into every package the command writes. The patch's own licence is yours:
-`--license <file>`.
+the build writes their notices to `dist/THIRD-PARTY-NOTICES.md` — put it into every plugin's package beside the
+module (`pluginPackage`'s `page` files take it). The patch's own licence is yours: `pluginPackage`'s `license`.

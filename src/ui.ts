@@ -14,7 +14,7 @@
  *   plugin.onState((state) => …);          // every picture: the params' values (the bargraphs' too), the transport
  *   plugin.begin('filter/cutoff'); plugin.set('filter/cutoff', 1200); plugin.end('filter/cutoff');   // a hand on a control
  *
- * The messages are the adapter's (adapter/src/lib.rs, webview_receive and tell_page); they travel as clap.webview/3 has
+ * The messages are the adapter's (adapter/src/page.rs, webview_receive and tell_page); they travel as clap.webview/3 has
  * them — to the plugin by `window.parent.postMessage`, from it as a `message` event, each an ArrayBuffer.
  */
 
@@ -110,6 +110,16 @@ export function gestureMessage(id: number, begin: boolean): Uint8Array<ArrayBuff
   const d = new DataView(b.buffer);
   d.setUint8(0, begin ? GESTURE_BEGIN : GESTURE_END);
   d.setUint32(1, id, true);
+  return b;
+}
+/** The message that asks the host for a size of the page (clap.gui request_resize, through the plugin): its width and
+ *  height in pixels — the plugin keeps it at least its smallest; a host without a window, or that will not, refuses. */
+export function resizeMessage(width: number, height: number): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(9);
+  const d = new DataView(b.buffer);
+  d.setUint8(0, 3);
+  d.setUint32(1, Math.max(0, Math.round(width)), true);
+  d.setUint32(5, Math.max(0, Math.round(height)), true);
   return b;
 }
 /** The message that asks which host the plugin is in. */
@@ -215,6 +225,10 @@ export class PluginUi {
   /** … and lets it go. */
   end(ref: ParamRef): void {
     this.post(gestureMessage(this.param(ref).id, false));
+  }
+  /** Ask the host for this size of the page (CLAP's request_resize): a page fits its window to what it shows. */
+  requestResize(width: number, height: number): void {
+    this.post(resizeMessage(width, height));
   }
   /** `fn` at every answer of the plugin (once a picture); what it returns ends it. */
   onState(fn: (state: PluginState) => void): () => void {

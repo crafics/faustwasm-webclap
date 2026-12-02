@@ -7,7 +7,7 @@
  * A patch's samples carried in its plugin: a host need have no file system (a web host
  * has none), so the decoded samples lie in the module itself — one data segment above the memory the module had, its
  * place written into the config block (308 at, 312 length). The adapter makes faustwasm's soundfile structures from it
- * as it starts (lib.rs, soundfiles) and gives each voice the pointer, as faustwasm does after `init`.
+ * as it starts (adapter/src/samples.rs) and gives each voice the pointer, as faustwasm does after `init`.
  *
  * The segment's layout (little endian; the adapter reads it):
  *   0 count u32 | count × { 0 index u32 (the soundfile's zone in the "faust" module's DSP), 4 parts u32, 8 channels u32
@@ -27,7 +27,7 @@ export interface PluginSample {
 
 /** faustwasm's Soundfile.MAX_SOUNDFILE_PARTS. */
 export const MAX_SOUNDFILE_PARTS = 256;
-/** The soundfiles a plugin carries (adapter/src/lib.rs MAX_SOUNDFILES). */
+/** The soundfiles a plugin carries (adapter/src/samples.rs MAX_SOUNDFILES). */
 export const MAX_SOUNDFILES = 16;
 
 /** The samples as the segment the adapter reads. */

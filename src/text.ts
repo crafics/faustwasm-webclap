@@ -4,7 +4,7 @@
  */
 
 /**
- * A control's value as text, as the plugin writes it (its clap.params value_to_text, adapter/src/lib.rs) — for a host's
+ * A control's value as text, as the plugin writes it (its clap.params value_to_text, adapter/src/params.rs) — for a host's
  * own widgets to show what a DAW shows: the step's decimal places, always written (0.710 for 0.71 under a step of 0.001,
  * the width steady while a knob turns), a space and the unit. The adapter's rule step by step: the decimals are the
  * places of the step (at most 4; no step: 2), the value rounded half away from zero. A menu's entries are named by the
@@ -29,7 +29,8 @@ export function numberText(value: number, step: number): string {
   const whole = Math.round(Math.abs(value) * scale);
   const int = Math.floor(whole / scale);
   const frac = whole % scale;
-  return `${value < 0 ? '-' : ''}${int}${d > 0 ? `.${String(frac).padStart(d, '0')}` : ''}`;
+  // (the sign only for what is left after rounding: "-0" read back is 0 and says "0" — as the adapter writes it)
+  return `${value < 0 && whole > 0 ? '-' : ''}${int}${d > 0 ? `.${String(frac).padStart(d, '0')}` : ''}`;
 }
 
 /** The value as the plugin says it: the number, and its unit after a space (at most 16 characters of it). */

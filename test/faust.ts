@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { faustParts } from '../src/compile.js';
-import { pluginModule } from '../src/plugin.js';
+import { pluginModule, type PluginInfo } from '../src/plugin.js';
 
 let loaded: Promise<{ fw: any; compiler: any; adapter: Uint8Array; adapterSingle: Uint8Array }> | null = null;
 
@@ -30,8 +30,8 @@ export const PRECISIONS = ['single', 'double'] as const;
 export type Precision = (typeof PRECISIONS)[number];
 
 /** `source` as a plugin module with the id `id`: an instrument with `voices`, else an effect; in `precision`. */
-export async function moduleOf(source: string, id: string, voices = 0, precision: Precision = 'double'): Promise<Uint8Array<ArrayBuffer>> {
+export async function moduleOf(source: string, id: string, voices = 0, precision: Precision = 'double', more: Partial<PluginInfo> = {}): Promise<Uint8Array<ArrayBuffer>> {
   const { fw, compiler, adapter, adapterSingle } = await faustTools();
   const parts = await faustParts(fw, compiler, source, { voices, args: precision === 'double' ? '-ftz 2 -double' : '-ftz 2' });
-  return pluginModule(precision === 'double' ? adapter : adapterSingle, parts.faust, parts.effect, { id, name: id.split('.').pop()!, vendor: 'Example', version: '1.0.0', ...(voices ? { voices } : {}) }, []);
+  return pluginModule(precision === 'double' ? adapter : adapterSingle, parts.faust, parts.effect, { id, name: id.split('.').pop()!, vendor: 'Example', version: '1.0.0', ...(voices ? { voices } : {}), ...more }, []);
 }

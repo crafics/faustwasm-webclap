@@ -61,6 +61,14 @@ export function declaredOf(json: FaustJson): Declared {
 }
 
 
+/** Does the source define a top-level `effect` (Faust's poly convention: one effect over the voices' sum)? A look before
+ *  compiling it. A definition inside an environment matches too — then the effect fails to compile and the patch
+ *  plays without it, as in faustwasm. Not seen: an `effect` that only an imported library defines — such an instrument
+ *  plays without it (a known limit: asking the compiler instead aborts libfaust uncatchably on a patch without one). */
+export function definesEffect(source: string): boolean {
+  return /^[ \t]*effect[ \t]*(\(|=)/m.test(source);
+}
+
 /**
  * A patch's two Faust modules: an instrument's voice and its effect (as faustwasm adapts them to each other), or the
  * patch and a module passing its output through. `voices` undefined: as the patch declares (`[nvoices:N]`), none: an
@@ -81,7 +89,10 @@ export async function faustParts(
   const patch = partOf(await compiler.createPolyDSPFactory('patch', source, args));
   const voices = options.voices ?? voicesOf(patch.json);
   const declared = declaredOf(patch.json);
-  if (!voices) return { faust: patch, effect: await through(patch.json.outputs), voices: undefined, declared };
+  // (an effect, or an instrument without an `effect`: faustwasm's poly generator would try the effect anyway — libfaust
+  // fails it with an exception it cannot catch, "Aborted(…exception catching…)" — and then compile just the patch,
+  // which is `patch` already)
+  if (!voices || !definesEffect(source)) return { faust: patch, effect: await through(patch.json.outputs), voices: voices || undefined, declared };
   const g = new faustwasm.FaustPolyDspGenerator();
   await g.compile(compiler, 'patch', source, args);
   const faust = partOf(g.voiceFactory);
@@ -96,15 +107,21 @@ export type { Sounds };
  * Faust's default, `faustwasm-webclap-double.wasm` for `-double`; or both, the patch's taken), its samples carried in it,
  * its tail measured. What `info` leaves open the patch's own declarations fill: its name (`declare name`, else
  * `options.name` — a file's —, else "Plugin"), its vendor (`declare author`), its version (the id is the caller's: `info.id`, required);
- * `info.voices` as `faustParts` takes it. Returns the plugin, what it was built as (`info`), its description for a page
- * (`plugin.json`), its tail in seconds.
+ * `info.voices` as `faustParts` takes it. `info.ui` the page's size, or the size of the page for these controls: asked
+ * once the patch is compiled, with the plugin's description and Faust's UI trees (its voice's, its effect's) — a page laid
+ * out to its controls starts at its own size (clap.gui get_size). Returns the plugin, what it was built as (`info`), its
+ * description for a page (`plugin.json`), its tail in seconds.
  */
+/** The size of a plugin's page for its controls: its description (the params a host has, its bargraphs) and Faust's UI
+ *  trees, its voice's and its effect's. */
+export type PageSizeOf = (description: PluginDescription, trees: unknown[][]) => { width: number; height: number };
+
 export async function compilePlugin(
   faustwasm: Faustwasm,
   compiler: Compiler,
   adapter: Uint8Array | { single: Uint8Array; double: Uint8Array },
   source: string,
-  info: Partial<PluginInfo> = {},
+  info: Partial<Omit<PluginInfo, 'ui'>> & { ui?: PluginInfo['ui'] | PageSizeOf } = {},
   options: { args?: string; sounds?: Sounds; name?: string } = {},
 ): Promise<{
   module: Uint8Array<ArrayBuffer>;
@@ -127,8 +144,11 @@ export async function compilePlugin(
     vendor: info.vendor || declared.author || 'Faust',
     version: info.version || declared.version || '1.0.0',
     ...(voices ? { voices } : {}),
-    ...(info.ui ? { ui: info.ui } : {}),
+    ...(info.presets?.length ? { presets: info.presets } : {}),
   };
+  // (its page's size: given, or of its controls — the description needs none of it)
+  const ui = typeof info.ui === 'function' ? info.ui(pluginDescription(faust.json, effect.json, resolved), [faust.json.ui, effect.json.ui]) : info.ui;
+  if (ui) resolved.ui = ui;
   // (one adapter: it must be the patch's precision's; both: the one it takes)
   const own = adapter instanceof Uint8Array ? adapter : isDouble(faust) ? adapter.double : adapter.single;
   const { module, tail } = await buildPlugin(own, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));

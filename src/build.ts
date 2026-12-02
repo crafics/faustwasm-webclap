@@ -17,6 +17,12 @@ import { measureTail } from './tail.js';
 /** Decoded sounds by the names a patch's soundfiles give (`soundfile("x[url:{'a.wav';'b.wav'}]", n)`). */
 export type Sounds = Record<string, { sampleRate: number; channels: Float32Array[] }>;
 
+/** A decoded sound as `Sounds` holds it — a browser's `AudioBuffer` (`decodeAudioData`), or anything shaped so: its rate
+ *  and each channel, copied (an AudioBuffer's channel is a view into it, unreadable once the buffer is detached). */
+export function soundOf(buffer: { sampleRate: number; numberOfChannels: number; getChannelData(channel: number): Float32Array }): Sounds[string] {
+  return { sampleRate: buffer.sampleRate, channels: Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c).slice()) };
+}
+
 /** The samples of a patch: each soundfile at its zone, its parts by the names its url gives, from `sounds`. Throws for a
  *  name `sounds` does not have. */
 export function samplesFor(faust: FaustJson, sounds: Sounds): PluginSample[] {

@@ -345,6 +345,27 @@ process = clk, play, pos;`;
       expect(edges(r.clk)).toContain(jumpAt);
     });
 
+    it('a patch that reads only the place (no [midi:clock] control — Faust drops an unread one): it moves on too', async () => {
+      // (the ticks are cut only for a clock control; without one the place follows the host's beat at each block's
+      // start — a host gives it every block, as the IDE's engine does. A measurement that gave the beat once and never
+      // moved it saw the place stand, and took it for a fault — L2 of the IDE's PERFORMER-LAUF-FUNDE: none)
+      const ONLY = `pos = hslider("pos[midi:songpos]", 0, 0, 1e9, 0.0001);
+process = pos;`;
+      const host = await pluginOf(ONLY);
+      const pos: number[] = [];
+      let beat = 40;
+      for (let b = 0; b < 40; b++) {
+        host.setTransport(true, BPM, beat);
+        pos.push(...host.process()[0]);
+        beat += beatsPerBlock;
+      }
+      expect(pos[0]).toBe(160);
+      // 40 blocks on: as many sixteenths as the beats played, on the tick grid (a sixth of a sixteenth)
+      const played = 40 * beatsPerBlock * 4;
+      expect(pos.at(-1)!).toBeGreaterThan(160 + played - 1);
+      expect(pos.at(-1)!).toBeLessThanOrEqual(160 + played + 1 / 6);
+    });
+
     it('a jump forward: the new place; a patch without [midi:songpos] keeps its clock as before', async () => {
       const r = play(await pluginOf(SONG), 0, 20, { 10: 8 });
       expect(r.pos[10 * BLOCK]).toBe(32);
@@ -459,6 +480,9 @@ describe('from a source to its plugin in one step', () => {
     const { worst, peak } = await compare(host, SYNTH, 120, 2, [{ block: 0, key: 57, on: true }, { block: 80, key: 57, on: false }]);
     expect(peak).toBeGreaterThan(0.05);
     expect(worst).toBe(0);
+    // its presets carried into the plugin (they were dropped on the way once)
+    const withPresets = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, SYNTH, { id: 'com.example.synth', presets: [{ name: 'Init', values: {} }] }, { args: ARGS });
+    expect((await ClapHost.load(withPresets.module)).presets()?.presets.map((p) => p.name)).toEqual(['Init']);
     const effect = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, EFFECT, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0' });
     expect(effect.voices).toBeUndefined();
     expect([built.description.instrument, effect.description.instrument]).toEqual([true, false]);
@@ -513,6 +537,13 @@ describe("a value's text: valueTextOf as the plugin writes it", () => {
     }
     expect(numberText(2, 0.001)).toBe('2.000');
     expect(numberText(0.71, 0.001)).toBe('0.710');
+    // a negative value that rounds to nothing says no sign: "-0" read back is 0 and says "0" (param-conversions)
+    expect(numberText(-0.24, 1)).toBe('0');
+    expect(numberText(-0.004, 0.01)).toBe('0.00');
+    expect(numberText(-0.6, 1)).toBe('-1');
+    const d = host.params.find((p) => p.name === 'd')!;
+    expect(host.valueToText(d.id, -0.004)).toBe('0.00');
+    expect(host.valueToText(d.id, -0.006)).toBe('-0.01');
   }, 30_000);
 });
 
@@ -605,6 +636,61 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
       ['echo', 0.6],
     ]);
   }, 30_000);
+
+  it('its presets: found as a CLAP host finds them (preset discovery), loaded through clap.preset-load — the values a state would set', async () => {
+    // (the controls' Faust addresses, as a .presets.json names them)
+    const { faust, effect } = await partsOf(SYNTH, 2);
+    const addressOf = (json: { ui: any[] }, end: string) => {
+      const walk = (items: any[]): string[] => items.flatMap((it) => (it.items ? walk(it.items) : [it.address]));
+      return walk(json.ui).find((a) => a.endsWith(end))!;
+    };
+    const [bright, echo] = [addressOf(faust.json, '/bright'), addressOf(effect.json, '/echo')];
+    const presets = [
+      { name: 'Init', values: {} },
+      { name: 'Dark Echo', values: { [bright]: 400, [echo]: 0.8 } },
+      // (beyond its range: kept in it)
+      { name: 'Bright', values: { [bright]: 99999 } },
+    ];
+    const host = await pluginOf(SYNTH, 2, { presets });
+    const found = host.presets()!;
+    expect(found.providers).toEqual([{ id: 'com.example.test.patch.presets', name: 'Patch', vendor: 'Example', sameDescriptor: true }]);
+    expect(found.presets.map((p) => [p.name, p.key, p.location, p.pluginIds, p.flags])).toEqual(
+      presets.map((p, k) => [p.name, String(k), { kind: 1, path: null }, [{ abi: 'clap', id: 'com.example.test.patch' }], 1]),
+    );
+    const [brightId, echoId] = host.params.map((p) => p.id);
+    expect(host.loadPreset(found.presets[1])).toBe(true);
+    expect([host.value(brightId), host.value(echoId)]).toEqual([400, 0.8]);
+    expect(host.toldHost.presetsLoaded).toBe(1);
+    expect(host.rescansAsked).toBe(1);
+    // what a preset does not name stands at its start
+    expect(host.loadPreset(found.presets[0])).toBe(true);
+    expect([host.value(brightId), host.value(echoId)]).toEqual([2400, 0.3]);
+    expect(host.loadPreset(found.presets[2])).toBe(true);
+    expect(host.value(brightId)).toBe(9000);
+    // a key it does not have: refused, the host told why
+    expect(host.loadPreset({ location: { kind: 1, path: null }, key: '7' })).toBe(false);
+    expect(host.toldHost.presetErrors).toEqual(['OS error code 0: faustwasm-webclap: no such preset of this plugin']);
+    // the validator's three preset tests
+    const results = await conformance(await bytesOf(SYNTH, 2, { presets }), { only: ['preset-discovery-crawl', 'preset-discovery-descriptor-consistency', 'preset-discovery-load'] });
+    expect(results.map((r) => [r.test, r.status, r.details])).toEqual([
+      ['preset-discovery-crawl', 'passed', undefined],
+      ['preset-discovery-descriptor-consistency', 'passed', undefined],
+      ['preset-discovery-load', 'passed', undefined],
+    ]);
+    // what the transport plays ([midi:start]) is left as it stands: the transport's, not a preset's
+    const synced = await pluginOf(EFFECT.replace('process = ', 'run = checkbox("run[midi:start]");\nprocess = *(1 - run * 0.5) <: '), 0, { presets: [{ name: 'P', values: {} }] });
+    const run = synced.params.find((p) => p.name === 'run')!;
+    synced.flush([{ time: 0, type: 'param', id: run.id, value: 1 }]);
+    expect(synced.value(run.id)).toBe(1);
+    expect(synced.loadPreset(synced.presets()!.presets[0])).toBe(true);
+    expect(synced.value(run.id)).toBe(1);
+    // a plugin without presets offers no factory: the tests skip
+    expect((await conformance(await bytesOf(SYNTH, 2), { only: ['preset-discovery-crawl'] }))[0].status).toBe('skipped');
+    expect((await pluginOf(SYNTH, 2)).presets()).toBeNull();
+    // a preset naming a control the patch lacks, or two of one name: refused at the build
+    await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'X', values: { '/nope': 1 } }] })).rejects.toThrow('the patch has no control /nope');
+    await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'A', values: {} }, { name: 'A', values: {} }] })).rejects.toThrow('two presets share a name');
+  }, 60_000);
 
   it('latency none; the tail as long as it sounds on — measured on the built plugin, endless when it never falls silent', async () => {
     const synth = await bytesOf(SYNTH, 2);

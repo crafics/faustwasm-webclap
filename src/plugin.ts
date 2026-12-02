@@ -9,11 +9,12 @@
  * instrument's voice) and "effect" (an instrument's effect, or a module passing its input through). Both compiled with
  * imported memory, in single precision or with `-double`, as faustwasm's createPolyDSPFactory compiles them.
  *
- * The block's layout is the adapter's (adapter/src/lib.rs, FAUSTWASM_WEBCLAP_CONFIG) — the two change together.
+ * The block's layout is the adapter's (adapter/src/config.rs, FAUSTWASM_WEBCLAP_CONFIG) — the two change together.
  */
 import { mergeWasm, exportNames } from './merge.js';
 import { samplesBlob, withData, type PluginSample } from './samples.js';
 import type { PluginDescription } from './ui.js';
+import { presetValue, type PluginPreset } from './presets.js';
 
 /** What the adapter reads of a Faust module's JSON. */
 export interface FaustJson {
@@ -68,7 +69,14 @@ export interface PluginInfo {
   voices?: number;
   /** The package carries a page (its `index.html`): the plugin offers clap.gui (webview) and clap.webview/3, this size. */
   ui?: { width: number; height: number };
+  /** Its own presets (factory content): each a name and its controls' values by their Faust address, in the control's
+   *  units — a control a preset does not name stands at its start. A host finds them through the preset-discovery factory
+   *  and loads one through clap.preset-load. */
+  presets?: PluginPreset[];
 }
+
+/** A preset's name: up to its room in the config (31 bytes, a character's start). */
+const PRESET_NAME = 32;
 
 const MAGIC = 'FAUSTWC2';
 /** 64 KB: about 400 controls. */
@@ -80,7 +88,7 @@ const CFG_PARAM = 160;
 const CFG_MENU = 40;
 /** The params a plugin carries, at most: its controls and its bargraphs. */
 export const MAX_PARAMS = Math.floor((CFG_LEN - CFG_PARAMS) / CFG_PARAM);
-/** The adapter's room (adapter/src/lib.rs MAX_CH, MAX_VOICES): channels a side, voices. Past them the adapter clamped —
+/** The adapter's room (adapter/src/config.rs MAX_CH, MAX_VOICES): channels a side, voices. Past them the adapter clamped —
  *  and a Faust module of more channels still wrote all of them, past its pointer tables into the instance (review
  *  2026-11-20, R1): refused here, at the build. */
 export const MAX_CHANNELS = 8;
@@ -338,6 +346,18 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   const menus = params.flatMap(({ it }, i) => menuOf(it).map((entry) => ({ i, ...entry })));
   const menusAt = CFG_PARAMS + params.length * CFG_PARAM;
   if (menusAt + menus.length * CFG_MENU > CFG_LEN) throw new Error(`${params.length} controls with ${menus.length} named values — more than a plugin carries`);
+  // its presets, a table after the named values: each its name and a value for each param (adapter/src/presets.rs)
+  const presets = info.presets ?? [];
+  const presetsAt = menusAt + menus.length * CFG_MENU;
+  const presetSize = PRESET_NAME + params.length * 8;
+  if (presetsAt + presets.length * presetSize > CFG_LEN) throw new Error(`${presets.length} presets of ${params.length} params — more than a plugin carries`);
+  const addresses = new Set(params.map(({ it }) => it.address ?? ''));
+  for (const p of presets) {
+    if (!p.name.trim()) throw new Error('a preset needs a name');
+    const unknown = Object.keys(p.values).filter((a) => !addresses.has(a));
+    if (unknown.length) throw new Error(`preset "${p.name}": the patch has no control ${unknown.join(', ')}`);
+  }
+  if (new Set(presets.map((p) => p.name)).size !== presets.length) throw new Error('two presets share a name');
 
   const cfg = new Uint8Array(CFG_LEN);
   const d = new DataView(cfg.buffer);
@@ -408,6 +428,17 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     d.setUint32(o, i, true);
     d.setFloat64(o + 8, value, true);
     text(label, o + 16, 24);
+  });
+  d.setUint32(276, presets.length, true);
+  d.setUint32(280, presets.length ? presetsAt : 0, true);
+  presets.forEach((p, k) => {
+    const o = presetsAt + k * presetSize;
+    text(p.name, o, PRESET_NAME);
+    // each param's value: what the preset sets it to (presets.ts — the one rule)
+    params.forEach(({ it }, i) => {
+      const [min, max] = isToggle(it) ? [0, 1] : [it.min ?? 0, it.max ?? 1];
+      d.setFloat64(o + PRESET_NAME + i * 8, presetValue(p, it.address ?? '', { min, max, init: it.init ?? 0 }), true);
+    });
   });
   const out = adapter.slice();
   out.set(cfg, at);
