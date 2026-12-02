@@ -1,4 +1,4 @@
-// T2 + T3 (docs/AUDIO-WEBCLAP-REFACTOR-FAKTEN-ZIEL.md): each kind of patch through the NATIVE clap-validator (through the
+// Each kind of patch through the NATIVE clap-validator (through the
 // wclap-bridge, scripts/validator.mjs) — and the carried-over tests (webclap-host's conformance) must say the same: the same
 // tests, the same failures. Each kind a plugin is built as: an effect, an instrument, a bargraph, presets (the validator's
 // preset-discovery tests), a page (clap.gui, clap.webview/3). Runs where the validator and the bridge are named
@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { conformance } from '@crafics/webclap-host';
+import { conformance } from '@faustwave/webclap-host';
 // @ts-expect-error - a script of this package, plain JavaScript
 import { nativeTools, validateNative, wclapFolder } from '../scripts/validator.mjs';
 import { moduleOf, PRECISIONS } from './faust.js';

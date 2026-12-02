@@ -10,7 +10,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ClapHost, conformance } from '@crafics/webclap-host';
+import { ClapHost, conformance } from '@faustwave/webclap-host';
 import { compilePlugin } from '../src/compile.js';
 import { parsePresets, presetsFileOf } from '../src/presets.js';
 import { faustTools } from './faust.js';

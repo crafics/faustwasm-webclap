@@ -1,6 +1,6 @@
-// T0 (docs/AUDIO-WEBCLAP-REFACTOR-FAKTEN-ZIEL.md): the refactor changes no sound but what it names. The five examples
-// as the starting point built them (5de043b, double precision; kept beside the IDE in
-// project-backups/faustwasm-webclap-P0-5de043b, FW_T0_REFERENCE names another place) and as this package builds them
+// The refactor changes no sound but what it names. The five examples
+// as the starting point built them (5de043b, double precision; a folder of their builds named by FW_T0_REFERENCE —
+// not in this repository) and as this package builds them
 // in double precision now: the same notes, the same input, the same transport through both - the same samples.
 // (Named changes, not seen here: single precision is the default now - a sound of its own, as faustwasm's float build;
 // a subnormal input is taken as 0.) Skipped where the references are not.
@@ -8,12 +8,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ClapHost, type ClapEvent } from '@crafics/webclap-host';
-import { untar } from '@crafics/webclap-host';
+import { ClapHost, type ClapEvent } from '@faustwave/webclap-host';
+import { untar } from '@faustwave/webclap-host';
 import { compilePlugin } from '../src/compile.js';
 import { faustTools } from './faust.js';
 
-const REFERENCE = process.env.FW_T0_REFERENCE ?? path.resolve(import.meta.dirname, '../../../../project-backups/faustwasm-webclap-P0-5de043b');
+const REFERENCE = process.env.FW_T0_REFERENCE ?? '';
 // (each with its level since then: Keys and Pluck turned down on 2026-12-01 — a chord clipped, test/examples.test.ts — by
 // a factor in a linear chain, so their sound is the reference's times it)
 const EXAMPLES = [
@@ -49,7 +49,7 @@ function render(host: ClapHost): Float32Array[] {
   return out;
 }
 
-describe.skipIf(!existsSync(REFERENCE))('T0: the examples sound as at the starting point (5de043b), built in double precision', () => {
+describe.skipIf(!(REFERENCE && existsSync(REFERENCE)))('T0: the examples sound as at the starting point (5de043b), built in double precision', () => {
   for (const [name, file, level] of EXAMPLES) {
     it(name, async () => {
       const { fw, compiler, adapter } = await faustTools();

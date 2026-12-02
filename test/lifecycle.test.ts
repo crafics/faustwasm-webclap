@@ -1,7 +1,7 @@
-// T1 (docs/AUDIO-WEBCLAP-REFACTOR-FAKTEN-ZIEL.md): does this package's host keep CLAP's plugin lifecycle — by the rules
+// Does this package's host keep CLAP's plugin lifecycle — by the rules
 // of free-audio/clap-helpers (webclap-host's watchLifecycle)? Each way the package plays a plugin, watched.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { ClapHost, conformance, watchLifecycle } from '@crafics/webclap-host';
+import { ClapHost, conformance, watchLifecycle } from '@faustwave/webclap-host';
 import { measureTail } from '../src/tail.js';
 import { moduleOf, PRECISIONS } from './faust.js';
 

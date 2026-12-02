@@ -158,7 +158,7 @@ function endTree(pid) {
 
 /** The plugin id of a bundle's module: its descriptor's, read from the clap_plugin_descriptor the factory gives. */
 export async function bundleId(bundle) {
-  const { ClapHost } = await import('@crafics/webclap-host');
+  const { ClapHost } = await import('@faustwave/webclap-host');
   const host = await ClapHost.load(new Uint8Array(readFileSync(path.join(bundle, 'module.wasm'))));
   const id = host.descriptor.id;
   host.destroy();
