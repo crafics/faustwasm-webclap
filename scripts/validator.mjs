@@ -107,9 +107,11 @@ export function fuzzNative({ bundle, id, seconds, validator = nativeTools().vali
 function alone(bundle, validator, bridge, fn) {
   const dir = wclapFolder();
   if (!validator || !bridge || !dir) throw new Error('CLAP_VALIDATOR, WCLAP_BRIDGE or validator.local.json (and on this system WCLAP_DIR) name the validator, the bridge and its folder');
+  // (a bundle is a <Name>.wclap folder: one named otherwise would land beside the user's bundles, not set apart from them)
+  if (!path.basename(bundle).toLowerCase().endsWith('.wclap')) throw new Error(`${bundle}: a bundle is a folder named <Name>.wclap`);
   const at = path.join(dir, path.basename(bundle));
   const aside = `${dir}.validator-aside`;
-  if (existsSync(aside)) throw new Error(`${aside} is left from an earlier run: move its bundles back into ${dir} (or remove it) first`);
+  if (existsSync(aside)) throw new Error(`${aside} is left from an earlier run (it holds the bundles of ${dir}): move them back into ${dir} first`);
   const before = existsSync(dir) ? readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.wclap')) : [];
   mkdirSync(aside, { recursive: true });
   for (const f of before) renameSync(path.join(dir, f), path.join(aside, f));
@@ -118,21 +120,40 @@ function alone(bundle, validator, bridge, fn) {
     cpSync(bundle, at, { recursive: true });
     return fn();
   } finally {
-    rmSync(at, { recursive: true, force: true });
-    for (const f of before) renameSync(path.join(aside, f), path.join(dir, f));
-    rmSync(aside, { recursive: true, force: true });
+    // (the user's bundles back FIRST, each on its own: a step that fails - a file a crashed sandbox still holds - must
+    // not leave them aside; the aside folder goes only once empty)
+    const stuck = [];
+    for (const f of before) {
+      try {
+        renameSync(path.join(aside, f), path.join(dir, f));
+      } catch {
+        stuck.push(f);
+      }
+    }
+    try {
+      rmSync(at, { recursive: true, force: true });
+    } catch {
+      console.error(`(the bundle under test stays in ${dir}: ${path.basename(at)} - still held; remove it when the validator is gone)`);
+    }
+    if (stuck.length) console.error(`!! ${stuck.join(', ')} could not be put back: they are in ${aside} - move them into ${dir}`);
+    else rmSync(aside, { recursive: true, force: true });
   }
 }
 
-/** One validator call, at most `ms`; one stopped takes its sandbox processes with it (they outlive it). */
+/** One validator call, at most `ms`; after it, what is left of THIS call's processes ends — its sandbox children outlive a
+ *  validator that was stopped or crashed (another run's validator on the machine is none of its business). */
 function run(validator, argv, ms) {
   const r = spawnSync(validator, argv, { encoding: 'utf8', maxBuffer: 64 << 20, timeout: ms });
-  if (r.error || r.signal) {
-    const exe = path.basename(validator);
-    if (process.platform === 'win32') spawnSync('taskkill', ['/F', '/T', '/IM', exe]);
-    else spawnSync('pkill', ['-f', exe]);
-  }
+  if (r.pid) endTree(r.pid);
   return r;
+}
+
+/** Ends the processes a process started, and theirs (by their parent's id: it stays theirs after the parent is gone). */
+function endTree(pid) {
+  if (process.platform === 'win32') {
+    const ps = `function e($p) { Get-CimInstance Win32_Process -Filter "ParentProcessId=$p" | ForEach-Object { e $_.ProcessId; Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }; e ${pid}; Stop-Process -Id ${pid} -Force -ErrorAction SilentlyContinue`;
+    spawnSync('powershell', ['-NoProfile', '-Command', ps]);
+  } else spawnSync('pkill', ['-KILL', '-P', String(pid)]);
 }
 
 /** The plugin id of a bundle's module: its descriptor's, read from the clap_plugin_descriptor the factory gives. */

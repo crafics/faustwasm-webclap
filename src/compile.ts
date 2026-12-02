@@ -63,7 +63,8 @@ export function declaredOf(json: FaustJson): Declared {
 
 /** Does the source define a top-level `effect` (Faust's poly convention: one effect over the voices' sum)? A look before
  *  compiling it. A definition inside an environment matches too — then the effect fails to compile and the patch
- *  plays without it, as in faustwasm. */
+ *  plays without it, as in faustwasm. Not seen: an `effect` that only an imported library defines — such an instrument
+ *  plays without it (a known limit: asking the compiler instead aborts libfaust uncatchably on a patch without one). */
 export function definesEffect(source: string): boolean {
   return /^[ \t]*effect[ \t]*(\(|=)/m.test(source);
 }
