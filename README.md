@@ -157,6 +157,8 @@ library needs no server: with faustwasm on the page, a patch is compiled, made a
 `.wclap.tar.gz` right there — it has no dependencies and uses nothing of Node. That is what
 [faustwave.io/webclap](https://faustwave.io/webclap) does.
 
+`import { examples, examplePresets } from '@faustwave/faustwasm-webclap/examples'` gives them by file name, and
+`import { notices } from '@faustwave/faustwasm-webclap/notices'` the adapter's third-party notices a plugin carries.
 `examples/*.dsp` are patches to start from — a synth, a plucked string, an echo, a tremolo with a bargraph, a gate on
 the host's clock, and a wavetable synth (two oscillators through eight wavetables made at start, a morphing filter, an
 LFO, two macros, 29 params — and four presets); the tests build each (with its presets), check it as clap-validator does and play it (test/examples.test.ts).
