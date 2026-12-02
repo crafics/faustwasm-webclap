@@ -43,7 +43,23 @@ the state's bytes (CLAP leaves them to the plugin), the page's messages (webview
 
 **The adapter** (`adapter/`, Rust, `no_std`) is the plugin: `clap_entry`, the factory, the extensions, the voices,
 the maths the Faust modules import. It reads the config block at `init`. Built once, shipped with the package — no
-Rust is needed to make a plugin.
+Rust is needed to make a plugin. Its modules (`adapter/src/`), one each:
+
+| Module | What |
+|---|---|
+| `lib.rs` | the crate: `no_std`, the panic handler, the modules |
+| `faust.rs`, `maths.rs` | the two Faust modules it calls; the maths they import from it |
+| `config.rs` | the config block: what the build wrote of the patch, read where it lies |
+| `alloc.rs` | `malloc` / `free` (the Faust modules' memory and the plugin's) |
+| `clap.rs` | CLAP's C ABI, the part used (structs as the headers declare them) |
+| `state.rs` | one instance (`Inst`): its voices, values, buffers, what the page did |
+| `samples.rs`, `notes.rs`, `midi.rs`, `sound.rs`, `transport.rs` | soundfiles; voices (faustwasm's poly-dsp); MIDI onto controls; process; the host's transport onto the sync controls |
+| `ports.rs`, `params.rs`, `save.rs`, `info.rs`, `remote_controls.rs` | the extensions: audio and note ports; params; state; latency, tail, voice-info, note-name; remote controls |
+| `gui.rs`, `page.rs` | the page: clap.gui (webview, resizable) and clap.webview/3; what the page is told and asks |
+| `presets.rs` | preset discovery and preset-load |
+| `entry.rs` | the factory and `clap_entry` |
+
+Checked as one: the package's tests, among them the native clap-validator (`test/native.test.ts`, T2).
 
 **The page side** (`ui.ts`, `scale.ts`) is a library for a plugin's page: `connect()`, the controls by their
 description, gestures. It speaks the page messages the adapter defines.

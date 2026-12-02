@@ -4,7 +4,7 @@
  */
 
 /**
- * A control's value as text, as the plugin writes it (its clap.params value_to_text, adapter/src/lib.rs) — for a host's
+ * A control's value as text, as the plugin writes it (its clap.params value_to_text, adapter/src/params.rs) — for a host's
  * own widgets to show what a DAW shows: the step's decimal places, always written (0.710 for 0.71 under a step of 0.001,
  * the width steady while a knob turns), a space and the unit. The adapter's rule step by step: the decimals are the
  * places of the step (at most 4; no step: 2), the value rounded half away from zero. A menu's entries are named by the

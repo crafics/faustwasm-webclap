@@ -139,7 +139,7 @@ plugin.end('filter/cutoff'); // … and lets go: the host records automation bet
 
 The plugin tells its page the host's own name (`plugin.host`), so the page can look at home where it is shown.
 The page's address is a `file:` URI under the bundle's path the host gave at init, as `clap.webview/3` asks; the
-messages themselves are described at `webview_receive` and `tell_page` in `adapter/src/lib.rs`. A page that draws
+messages themselves are described at `webview_receive` and `tell_page` in `adapter/src/page.rs`. A page that draws
 with canvas, WebGL or a framework is as welcome as one of sliders.
 
 ## In the browser

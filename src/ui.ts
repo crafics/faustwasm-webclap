@@ -14,7 +14,7 @@
  *   plugin.onState((state) => …);          // every picture: the params' values (the bargraphs' too), the transport
  *   plugin.begin('filter/cutoff'); plugin.set('filter/cutoff', 1200); plugin.end('filter/cutoff');   // a hand on a control
  *
- * The messages are the adapter's (adapter/src/lib.rs, webview_receive and tell_page); they travel as clap.webview/3 has
+ * The messages are the adapter's (adapter/src/page.rs, webview_receive and tell_page); they travel as clap.webview/3 has
  * them — to the plugin by `window.parent.postMessage`, from it as a `message` event, each an ArrayBuffer.
  */
 

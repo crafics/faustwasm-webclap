@@ -9,7 +9,7 @@
  * instrument's voice) and "effect" (an instrument's effect, or a module passing its input through). Both compiled with
  * imported memory, in single precision or with `-double`, as faustwasm's createPolyDSPFactory compiles them.
  *
- * The block's layout is the adapter's (adapter/src/lib.rs, FAUSTWASM_WEBCLAP_CONFIG) — the two change together.
+ * The block's layout is the adapter's (adapter/src/config.rs, FAUSTWASM_WEBCLAP_CONFIG) — the two change together.
  */
 import { mergeWasm, exportNames } from './merge.js';
 import { samplesBlob, withData, type PluginSample } from './samples.js';
@@ -88,7 +88,7 @@ const CFG_PARAM = 160;
 const CFG_MENU = 40;
 /** The params a plugin carries, at most: its controls and its bargraphs. */
 export const MAX_PARAMS = Math.floor((CFG_LEN - CFG_PARAMS) / CFG_PARAM);
-/** The adapter's room (adapter/src/lib.rs MAX_CH, MAX_VOICES): channels a side, voices. Past them the adapter clamped —
+/** The adapter's room (adapter/src/config.rs MAX_CH, MAX_VOICES): channels a side, voices. Past them the adapter clamped —
  *  and a Faust module of more channels still wrote all of them, past its pointer tables into the instance (review
  *  2026-11-20, R1): refused here, at the build. */
 export const MAX_CHANNELS = 8;
@@ -346,7 +346,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   const menus = params.flatMap(({ it }, i) => menuOf(it).map((entry) => ({ i, ...entry })));
   const menusAt = CFG_PARAMS + params.length * CFG_PARAM;
   if (menusAt + menus.length * CFG_MENU > CFG_LEN) throw new Error(`${params.length} controls with ${menus.length} named values — more than a plugin carries`);
-  // its presets, a table after the named values: each its name and a value for each param (adapter/src/lib.rs presets)
+  // its presets, a table after the named values: each its name and a value for each param (adapter/src/presets.rs)
   const presets = info.presets ?? [];
   const presetsAt = menusAt + menus.length * CFG_MENU;
   const presetSize = PRESET_NAME + params.length * 8;
