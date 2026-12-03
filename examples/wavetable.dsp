@@ -2,7 +2,7 @@
 // low-pass to high-pass, a mod envelope, an LFO for the wobble, two macros — and one effect over all voices.
 declare name "Wavetable";
 declare author "FaustWave";
-declare version "0.1.0";
+declare version "0.2.0";
 declare license "CC0-1.0";
 declare description "Two wavetable oscillators, a morphing filter, an LFO and two macros.";
 declare options "[nvoices:8]";
