@@ -85,13 +85,13 @@ rel = hslider("h:[3]mod/h:[1]amp env/[3]release[unit:s][scale:log][style:knob]",
 
 mAtt = hslider("h:[3]mod/h:[2]mod env/[0]attack[unit:s][scale:log][style:knob]", 0.01, 0.001, 4, 0.001);
 mDec = hslider("h:[3]mod/h:[2]mod env/[1]decay[unit:s][scale:log][style:knob]", 0.6, 0.001, 4, 0.001);
-mToCut = hslider("h:[3]mod/h:[2]mod env/[2]to cutoff[unit:oct][style:knob]", 2, -4, 6, 0.01);
-mToPos = hslider("h:[3]mod/h:[2]mod env/[3]to position[style:knob]", 0, -4, 4, 0.01);
+mToCut = hslider("h:[3]mod/h:[2]mod env/[2]cutoff amt[unit:oct][style:knob]", 2, -4, 6, 0.01);
+mToPos = hslider("h:[3]mod/h:[2]mod env/[3]position amt[style:knob]", 0, -4, 4, 0.01);
 
 lfoRate = hslider("h:[3]mod/h:[3]lfo/[0]rate[unit:Hz][scale:log][style:knob]", 4, 0.05, 20, 0.01);
 lfoShape = nentry("h:[3]mod/h:[3]lfo/[1]shape[style:menu{'Sine':0;'Triangle':1;'Saw':2;'Square':3}]", 0, 0, 3, 1);
-lfoToCut = hslider("h:[3]mod/h:[3]lfo/[2]to cutoff[unit:oct][style:knob]", 0, 0, 4, 0.01) : smooth;
-lfoToPos = hslider("h:[3]mod/h:[3]lfo/[3]to position[style:knob]", 0, 0, 4, 0.01) : smooth;
+lfoToCut = hslider("h:[3]mod/h:[3]lfo/[2]cutoff amt[unit:oct][style:knob]", 0, 0, 4, 0.01) : smooth;
+lfoToPos = hslider("h:[3]mod/h:[3]lfo/[3]position amt[style:knob]", 0, 0, 4, 0.01) : smooth;
 
 // the macros: one hand moves several things
 // ([device:big]: a large knob on FaustWave's device stage)
