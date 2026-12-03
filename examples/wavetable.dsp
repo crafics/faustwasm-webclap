@@ -95,8 +95,8 @@ lfoToPos = hslider("h:[6]lfo/[3]to position[style:knob]", 0, 0, 4, 0.01) : smoot
 
 // the macros: one hand moves several things
 // ([device:big]: a large knob on FaustWave's device stage)
-wobble = hslider("h:[7]macros/[0]wobble[style:knob][device:big]", 0, 0, 1, 0.01) : smooth;
-bright = hslider("h:[7]macros/[1]bright[style:knob][device:big]", 0.5, 0, 1, 0.01) : smooth;
+wobble = hslider("h:[9]macros/[0]wobble[style:knob][device:big]", 0, 0, 1, 0.01) : smooth;
+bright = hslider("h:[9]macros/[1]bright[style:knob][device:big]", 0.5, 0, 1, 0.01) : smooth;
 
 // ---- the voice
 lfo = (os.osc(lfoRate), os.lf_triangle(lfoRate), os.lf_saw(lfoRate), os.lf_squarewave(lfoRate)) : ba.selectn(4, lfoShape);
@@ -171,7 +171,7 @@ with {
   period = ba.sAndH(up, c' + 1);
   level = x : abs : an.amp_follower(0.2) : max(0.0001);
   shown = x / level * 0.45 + 0.5;
-  point(k) = ba.sAndH(c == int(k * period / POINTS), shown) : hbargraph("h:[9]monitor/w%k[device:monitor:wave][device:col:2]", 0, 1);
+  point(k) = ba.sAndH(c == int(k * period / POINTS), shown) : hbargraph("h:[7]monitor/w%k[device:monitor:wave][device:col:2]", 0, 1);
 };
 monitored(l, r) = attach(l, scope((l + r) * 0.5)), r;
 
