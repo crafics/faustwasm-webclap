@@ -8,31 +8,31 @@
     {
       "name": "Wobble Bass",
       "values": {
-        "/Wavetable/osc_A/position": 6,
-        "/Wavetable/osc_A/pitch": -12,
-        "/Wavetable/filter/cutoff": 600,
-        "/Wavetable/filter/resonance": 0.6,
-        "/Wavetable/lfo/rate": 2,
-        "/Wavetable/macros/wobble": 0.8
+        "/Wavetable/sound/osc_A/position": 6,
+        "/Wavetable/sound/osc_A/pitch": -12,
+        "/Wavetable/sound/filter/cutoff": 600,
+        "/Wavetable/sound/filter/resonance": 0.6,
+        "/Wavetable/mod/lfo/rate": 2,
+        "/Wavetable/play/macros/wobble": 0.8
       }
     },
     {
       "name": "Dark Pad",
       "values": {
-        "/Wavetable/osc_B/detune": 14,
-        "/Wavetable/filter/cutoff": 700,
-        "/Wavetable/amp_env/attack": 0.8,
-        "/Wavetable/amp_env/release": 2.5,
-        "/Wavetable/fx/dimension": 0.7,
-        "/Wavetable/fx/room": 0.6
+        "/Wavetable/sound/osc_B/detune": 14,
+        "/Wavetable/sound/filter/cutoff": 700,
+        "/Wavetable/mod/amp_env/attack": 0.8,
+        "/Wavetable/mod/amp_env/release": 2.5,
+        "/Wavetable/play/fx/dimension": 0.7,
+        "/Wavetable/play/fx/room": 0.6
       }
     },
     {
       "name": "Bright Lead",
       "values": {
-        "/Wavetable/osc_A/position": 3,
-        "/Wavetable/filter/cutoff": 5000,
-        "/Wavetable/fx/saturate": 0.4
+        "/Wavetable/sound/osc_A/position": 3,
+        "/Wavetable/sound/filter/cutoff": 5000,
+        "/Wavetable/play/fx/saturate": 0.4
       }
     }
   ]
