@@ -796,7 +796,8 @@ process = _ * level * fs * att * hid : hbargraph("meter", 0, 1);`);
     expect(pages.map((p) => p.id)).toEqual(pages.map((_, i) => i));
     expect(pages.every((p) => !p.forPreset)).toBe(true);
     expect(byName.get(host.descriptor.name)).toMatchObject({ section: host.descriptor.name, params: [id('level'), ...Array(7).fill(NONE)] });
-    expect(byName.get('env')).toMatchObject({ section: 'synth', params: [id('attack'), ...Array(7).fill(NONE)] });
+    // (a module is the group the control sits in — env, not synth/env: one level in a host's menu)
+    expect(byName.get('env')).toMatchObject({ section: 'env', params: [id('attack'), ...Array(7).fill(NONE)] });
     // the group's ten in the params' order: eight, then two
     const filter = host.params.filter((p) => p.module === 'filter').map((p) => p.id);
     expect(filter).toHaveLength(10);
