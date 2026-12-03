@@ -143,6 +143,7 @@ plugin.onState((state) => {
 plugin.begin('filter/cutoff'); // a hand takes a control (by its description, id, path or label) …
 plugin.set('filter/cutoff', 1200);
 plugin.end('filter/cutoff'); // … and lets go: the host records automation between the two
+plugin.loadPreset(1); // one of its own presets, by its number — as clap.preset-load loads it (a host that never asks for them too)
 ```
 
 The plugin tells its page the host's own name (`plugin.host`), so the page can look at home where it is shown.

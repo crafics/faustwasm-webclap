@@ -122,6 +122,15 @@ export function resizeMessage(width: number, height: number): Uint8Array<ArrayBu
   d.setUint32(5, Math.max(0, Math.round(height)), true);
   return b;
 }
+/** The message that loads one of the plugin's own presets, by its number (its presets file's order) — as the host's
+ *  CLAP preset-load loads it: every value at once, the host told they changed. */
+export function presetMessage(preset: number): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(5);
+  const d = new DataView(b.buffer);
+  d.setUint8(0, 9);
+  d.setUint32(1, preset, true);
+  return b;
+}
 /** The message that asks which host the plugin is in. */
 export function hostMessage(): Uint8Array<ArrayBuffer> {
   return new Uint8Array([2]);
@@ -225,6 +234,10 @@ export class PluginUi {
   /** … and lets it go. */
   end(ref: ParamRef): void {
     this.post(gestureMessage(this.param(ref).id, false));
+  }
+  /** Load one of the plugin's own presets, by its number — a preset bar's: in any host, one that never asks for them too. */
+  loadPreset(preset: number): void {
+    this.post(presetMessage(preset));
   }
   /** Ask the host for this size of the page (CLAP's request_resize): a page fits its window to what it shows. */
   requestResize(width: number, height: number): void {

@@ -18,7 +18,7 @@ import { isDouble, paramId, pluginDescription, pluginModule, soundfilesOf, withT
 import { faustTools } from './faust.js';
 import { measureTail } from '../src/tail.js';
 import { samplesBlob } from '../src/samples.js';
-import { readState, valueMessage } from '../src/ui.js';
+import { presetMessage, readState, valueMessage } from '../src/ui.js';
 import { numberText, valueTextOf } from '../src/text.js';
 
 const SR = 48000;
@@ -670,6 +670,13 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     // a key it does not have: refused, the host told why
     expect(host.loadPreset({ location: { kind: 1, path: null }, key: '7' })).toBe(false);
     expect(host.toldHost.presetErrors).toEqual(['OS error code 0: faustwasm-webclap: no such preset of this plugin']);
+    // its page's preset bar loads one the same way — every value at once, the host told (a rescan) — in a host that
+    // never asks for its presets too; one it does not have, dropped
+    const paged = await pluginOf(SYNTH, 2, { presets, ui: { width: 400, height: 300 } });
+    expect(paged.fromPage(presetMessage(1))).toBe(true);
+    expect([paged.value(brightId), paged.value(echoId)]).toEqual([400, 0.8]);
+    expect(paged.rescansAsked).toBe(1);
+    expect(paged.fromPage(presetMessage(7))).toBe(false);
     // the validator's three preset tests
     const results = await conformance(await bytesOf(SYNTH, 2, { presets }), { only: ['preset-discovery-crawl', 'preset-discovery-descriptor-consistency', 'preset-discovery-load'] });
     expect(results.map((r) => [r.test, r.status, r.details])).toEqual([

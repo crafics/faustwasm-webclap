@@ -62,7 +62,8 @@ pub(crate) unsafe fn tell_page(s: &mut Inst) -> bool {
  *  things stand (answered at once, by
  *  the host's clap.webview send: tell_page) — or [kind u8][param id u32] and, for a value, [value f64]: kind 5 the
  *  value, 7 a gesture begins, 8 it ends (CLAP's own event numbers). Queued — applied on the audio side at the next
- *  process or flush, where the host hears of it too. */
+ *  process or flush, where the host hears of it too. And 9 [preset u32]: one of its own presets, loaded at once as the
+ *  host's preset-load loads it (its preset bar — a host that never asks for its presets has them so too). */
 pub(crate) unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *const c_void, size: u32) -> bool {
     let s = inst(p);
     let b = buffer as *const u8;
@@ -71,6 +72,15 @@ pub(crate) unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *
     }
     if !b.is_null() && size >= 1 && *b == 2 {
         return tell_host(s);
+    }
+    if !b.is_null() && size >= 5 && *b == 9 {
+        let k = u32::from_le_bytes([*b.add(1), *b.add(2), *b.add(3), *b.add(4)]) as usize;
+        if k >= presets() {
+            say(s, LOG_WARNING, b"faustwasm-webclap: page: a preset this plugin does not have - dropped\0");
+            return false;
+        }
+        load_preset(s, k);
+        return true;
     }
     if !b.is_null() && size >= 9 && *b == 3 {
         let w = u32::from_le_bytes([*b.add(1), *b.add(2), *b.add(3), *b.add(4)]);
