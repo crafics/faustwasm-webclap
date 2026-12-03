@@ -93,6 +93,45 @@ describe("a plugin's page", () => {
     expect(readState(valueMessage(1, 2))).toBeNull();
   });
 
+  it("the host's modulation of a control (CLAP_EVENT_PARAM_MOD): played beside its value, told the page, the value itself untouched", () => {
+    const [cut, , wave] = description.params;
+    /** clap_event_param_mod for every note: header (size 48, time, space 0, type 6), param id, cookie, note -1, port -1,
+     *  channel -1, key -1, amount. */
+    const mod = (id: number, amount: number) => {
+      const bytes = new Uint8Array(48);
+      const d = new DataView(bytes.buffer);
+      d.setUint32(0, 48, true);
+      d.setUint16(10, 6, true);
+      d.setUint32(16, id, true);
+      d.setInt32(24, -1, true);
+      d.setInt16(28, -1, true);
+      d.setInt16(30, -1, true);
+      d.setInt16(32, -1, true);
+      d.setFloat64(40, amount, true);
+      return { time: 0, type: 'raw' as const, bytes };
+    };
+    const level = (blocks: Float32Array[][]) => Math.hypot(...blocks.flatMap((b) => [...b[0]]));
+    const play = () => Array.from({ length: 30 }, () => host.process());
+    host.process([{ time: 0, type: 'on', key: 45, velocity: 1 }]);
+    play();
+    const open = level(play());
+    // the filter closed by the host's modulation: quieter, the value the host and a state know unchanged
+    host.process([mod(cut.id, -2150)]);
+    play();
+    expect(level(play())).toBeLessThan(open * 0.8);
+    expect(host.value(cut.id)).toBe(cut.init);
+    const state = ask();
+    expect(state.values.get(cut.id)).toBe(cut.init);
+    expect([...state.modulation]).toEqual([[cut.id, -2150]]);
+    // the modulation ended: its value plays again, the page is told of none; a control whose values have names takes
+    // none (the host is told so: no CLAP_PARAM_IS_MODULATABLE)
+    host.process([mod(cut.id, 0), mod(wave.id, 1)]);
+    play();
+    expect(level(play())).toBeGreaterThan(open * 0.95);
+    expect(ask().modulation.size).toBe(0);
+    host.process([{ time: 0, type: 'off', key: 45 }]);
+  });
+
   it("a hand on a control: its gesture and its value reach the plugin and the host, the value held to the control's range", () => {
     const [cut, hard, wave] = description.params;
     host.process();

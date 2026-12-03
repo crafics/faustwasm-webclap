@@ -76,6 +76,8 @@ pub(crate) const EV_NOTE_ON: u16 = 0;
 pub(crate) const EV_NOTE_OFF: u16 = 1;
 pub(crate) const EV_NOTE_CHOKE: u16 = 2;
 pub(crate) const EV_PARAM_VALUE: u16 = 5;
+/** CLAP_EVENT_PARAM_MOD: clap_event_param_mod, laid out as a value's — its last field the amount. */
+pub(crate) const EV_PARAM_MOD: u16 = 6;
 pub(crate) const EV_PARAM_GESTURE_BEGIN: u16 = 7;
 pub(crate) const EV_PARAM_GESTURE_END: u16 = 8;
 pub(crate) const EV_TRANSPORT: u16 = 9;

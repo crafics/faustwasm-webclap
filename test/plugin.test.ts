@@ -1107,13 +1107,13 @@ process = os.osc(2) : hbargraph("lfo", -1, 1);`);
       const b = host.toPage.at(-1)!;
       const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
       const n = d.getUint16(2, true);
-      expect(b.byteLength).toBe(24 + n * 12);
+      expect(b.byteLength).toBe(24 + n * 20);
       return {
         kind: d.getUint8(0),
         playing: d.getUint8(1) === 1,
         bpm: d.getFloat64(8, true),
         beat: d.getFloat64(16, true),
-        values: Object.fromEntries(Array.from({ length: n }, (_, i) => [d.getUint32(24 + i * 12, true), d.getFloat64(28 + i * 12, true)])),
+        values: Object.fromEntries(Array.from({ length: n }, (_, i) => [d.getUint32(24 + i * 20, true), d.getFloat64(28 + i * 20, true)])),
       };
     };
     // standing

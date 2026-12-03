@@ -84,10 +84,12 @@ pub(crate) unsafe extern "C" fn params_info(_p: *const clap_plugin, index: u32, 
     let at = param(i);
     (*info).id = param_id(i);
     // CLAP_PARAM_IS_AUTOMATABLE, and CLAP_PARAM_IS_STEPPED for a whole-number one (a button, a checkbox, a step of 1);
-    // [hidden:1] CLAP_PARAM_IS_HIDDEN
+    // [hidden:1] CLAP_PARAM_IS_HIDDEN; CLAP_PARAM_IS_MODULATABLE unless its values have names (a menu, a radio): the
+    // host's modulation comes as CLAP_EVENT_PARAM_MOD beside its value (take_event)
     let flags = cfg_u32(at + 88);
     let hidden = if flags & PARAM_HIDDEN != 0 { 1 << 2 } else { 0 };
-    (*info).flags = 1 << 5 | (flags & 1) | hidden | if flags & PARAM_NAMED != 0 { 1 << 16 } else { 0 }; // …, CLAP_PARAM_IS_ENUM
+    let modulatable = if flags & PARAM_NAMED == 0 { 1 << 10 } else { 0 };
+    (*info).flags = 1 << 5 | (flags & 1) | hidden | modulatable | if flags & PARAM_NAMED != 0 { 1 << 16 } else { 0 }; // …, CLAP_PARAM_IS_ENUM
     (*info).cookie = ptr::null_mut();
     copy_text((*info).name.as_mut_ptr(), 256, cfg(at + 40), 32);
     copy_text((*info).module.as_mut_ptr(), 1024, cfg(at + 96), 64);

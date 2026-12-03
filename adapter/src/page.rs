@@ -9,8 +9,10 @@ use crate::*;
 
 /** What the page is told when it asks (a message of kind 0), little endian: 0 kind u8 (1) | 1 playing u8 | 2 params u16 |
  *  4 unused u32 | 8 tempo f64 | 16 the song's beat f64 | 24 for each param — the controls, then the bargraphs (as the
- *  last block left them, read_outputs) —: its id u32, its value f64. */
+ *  last block left them, read_outputs) —: its id u32, its value f64, the host's modulation of it f64 (an offset to the
+ *  value, 0 without: CLAP_EVENT_PARAM_MOD — a page draws it round its knob). */
 pub(crate) const TOLD_HEAD: usize = 24;
+pub(crate) const TOLD_PARAM: usize = 20;
 /** What the page is told when it asks where it is (a message of kind 2): 0 kind u8 (2), then the host's own name
  *  (clap_host.name, UTF-8, at most 127 bytes) — a page may look at home in the host it is shown in. */
 pub(crate) unsafe fn tell_host(s: &mut Inst) -> bool {
@@ -48,13 +50,14 @@ pub(crate) unsafe fn tell_page(s: &mut Inst) -> bool {
     s.told[16..24].copy_from_slice(&beat.to_le_bytes());
     let mut i = 0;
     while i < n {
-        let at = TOLD_HEAD + i * 12;
-        let value = s.values[i];
+        let at = TOLD_HEAD + i * TOLD_PARAM;
+        let (value, modulation) = (s.values[i], s.mods[i]);
         s.told[at..at + 4].copy_from_slice(&param_id(i).to_le_bytes());
         s.told[at + 4..at + 12].copy_from_slice(&value.to_le_bytes());
+        s.told[at + 12..at + 20].copy_from_slice(&modulation.to_le_bytes());
         i += 1;
     }
-    ((*view).send)(s.host, s.told.as_ptr().cast(), (TOLD_HEAD + n * 12) as u32)
+    ((*view).send)(s.host, s.told.as_ptr().cast(), (TOLD_HEAD + n * TOLD_PARAM) as u32)
 }
 
 /** A message from the page, one of fixed layout (little endian): [kind u8] — 3 [width u32][height u32]: the size it asks
