@@ -82,6 +82,18 @@ pub(crate) unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *
             say(s, LOG_WARNING, b"faustwasm-webclap: page: a preset this plugin does not have - dropped\0");
             return false;
         }
+        // the values the page set before it and the host has not taken yet are behind the preset: dropped (their
+        // gestures' begins and ends stay, in their order)
+        let mut kept = 0;
+        let mut i = 0;
+        while i < s.pending_n {
+            if s.pending[i].kind != EV_PARAM_VALUE {
+                s.pending[kept] = s.pending[i];
+                kept += 1;
+            }
+            i += 1;
+        }
+        s.pending_n = kept;
         load_preset(s, k);
         return true;
     }

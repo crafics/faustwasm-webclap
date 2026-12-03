@@ -677,6 +677,11 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect([paged.value(brightId), paged.value(echoId)]).toEqual([400, 0.8]);
     expect(paged.rescansAsked).toBe(1);
     expect(paged.fromPage(presetMessage(7))).toBe(false);
+    // a value the page set before the preset and the host had not taken yet does not come after it
+    expect(paged.fromPage(valueMessage(brightId, 1234))).toBe(true);
+    expect(paged.fromPage(presetMessage(1))).toBe(true);
+    paged.process();
+    expect(paged.value(brightId)).toBe(400);
     // the validator's three preset tests
     const results = await conformance(await bytesOf(SYNTH, 2, { presets }), { only: ['preset-discovery-crawl', 'preset-discovery-descriptor-consistency', 'preset-discovery-load'] });
     expect(results.map((r) => [r.test, r.status, r.details])).toEqual([
@@ -779,6 +784,19 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
       for (let k = 0; k < blocks(1); k++) host.process([], [new Float32Array(BLOCK)]);
       expect(host.lastStatus).toBe(1);
     }
+  }, 60_000);
+
+  it('a module is the group a control sits in; two groups of one name keep their whole path', async () => {
+    const host = await pluginOf(`import("stdfaust.lib");
+a = hslider("h:osc A/h:env/attack", 0.1, 0, 1, 0.01);
+b = hslider("h:osc B/h:env/attack", 0.1, 0, 1, 0.01);
+c = hslider("h:osc B/h:filter/cutoff", 0.1, 0, 1, 0.01);
+process = _ * a * b * c;`);
+    expect(host.params.map((p) => [p.module, p.name])).toEqual([
+      ['osc A/env', 'attack'],
+      ['osc B/env', 'attack'],
+      ['filter', 'cutoff'],
+    ]);
   }, 60_000);
 
   it("clap.remote-controls/2: a page of 8 per Faust group, named by it; the controls outside any group the plugin's page; no bargraph, no hidden control", async () => {

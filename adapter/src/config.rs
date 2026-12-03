@@ -16,7 +16,7 @@ use crate::*;
 // 320 freq[128] f64 — each MIDI key's frequency as faustwasm computes it (its pow, not ours: the same last bit)
 // 1344 params × { 0 target u32 (0 "faust", 1 "effect"), 4 index u32, 8 min f64, 16 max f64, 24 init f64, 32 step f64,
 //                40 name[32], 72 unit[16], 88 flags u32 (1 stepped, PARAM_OUTPUT a bargraph, PARAM_HIDDEN [hidden:1]),
-//                92 clap id u32 (a hash of its Faust path: stable), 96 module[64] (the groups it lies in, `a/b`) }
+//                92 clap id u32 (a hash of its Faust path: stable), 96 module[64] (the group it lies in; `a/b` where two groups share a name) }
 //                — the controls, then the bargraphs: no CLAP params, told the page only (a bargraph's target: 0 "faust",
 //                read from voice 0, 1 "effect" — as faustwasm reads a poly patch's output from its effect, else voice 0)
 // the menus' table (config 52, from the block's start): menus × { 0 param u32 (its place above), 8 value f64, 16 label[24] }

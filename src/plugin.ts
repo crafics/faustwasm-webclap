@@ -37,6 +37,8 @@ interface FaustUiItem {
   path?: string;
   /** The group it sits in, by its label as the patch writes it ('osc A'): a host's module of the param. */
   section?: string;
+  /** Its groups' labels, outermost first, `a/b`. */
+  trail?: string;
   index?: number;
   /** A soundfile's: its parts' names, `{'a.wav';'b.wav'}`. */
   url?: string;
@@ -113,13 +115,15 @@ const BARGRAPHS = new Set(['hbargraph', 'vbargraph']);
 function itemsOf(json: FaustJson, widgets: Set<string>): FaustUiItem[] {
   const wrapped = json.ui.length === 1 && json.ui[0].label === json.name;
   const out: FaustUiItem[] = [];
-  const walk = (items: FaustUiItem[], section: string) => {
+  // (trail: an item's groups as the patch names them, the patch's own wrapper not among them)
+  const walk = (items: FaustUiItem[], section: string, trail: string[]) => {
     for (const it of items) {
-      if (it.items) walk(it.items, it.label ?? '');
+      if (it.items) walk(it.items, it.label ?? '', wrapped && it === json.ui[0] ? trail : [...trail, it.label ?? '']);
       else if (widgets.has(it.type) && it.index !== undefined)
         out.push({
           ...it,
           section,
+          trail: trail.join('/'),
           path: (it.address ?? it.label ?? '')
             .split('/')
             .filter(Boolean)
@@ -129,8 +133,12 @@ function itemsOf(json: FaustJson, widgets: Set<string>): FaustUiItem[] {
     }
   };
   // (the patch's own wrapper is no section)
-  walk(json.ui, '');
-  return out.map((it) => (wrapped && it.section === json.name && !it.path?.includes('/') ? { ...it, section: '' } : it));
+  walk(json.ui, '', []);
+  const sectioned = out.map((it) => (wrapped && it.section === json.name && !it.path?.includes('/') ? { ...it, section: '' } : it));
+  // two groups of one name (osc A/env, osc B/env) keep their whole path: a module names one group
+  const paths = new Map<string, Set<string>>();
+  for (const it of sectioned) if (it.section) paths.set(it.section, (paths.get(it.section) ?? new Set()).add(it.trail ?? ''));
+  return sectioned.map((it) => (it.section && paths.get(it.section)!.size > 1 ? { ...it, section: it.trail } : it));
 }
 const inputsOf = (json: FaustJson) => itemsOf(json, INPUTS);
 /** The soundfiles a Faust module names: their zone in its DSP and their parts' names, as faustwasm splits them
