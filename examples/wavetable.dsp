@@ -78,17 +78,17 @@ reso = hslider("h:[3]filter/[1]resonance[style:knob]", 0.3, 0, 0.95, 0.01) : smo
 ftype = hslider("h:[3]filter/[2]type[style:knob]", 0, 0, 2, 0.01) : smooth;
 drive = hslider("h:[3]filter/[3]drive[style:knob]", 0.2, 0, 1, 0.01) : smooth;
 
-att = hslider("h:[4]amp env/[0]attack[unit:s][scale:log][style:knob][device:col:3]", 0.005, 0.001, 4, 0.001);
+att = hslider("h:[4]amp env/[0]attack[unit:s][scale:log][style:knob][device:mod]", 0.005, 0.001, 4, 0.001);
 dec = hslider("h:[4]amp env/[1]decay[unit:s][scale:log][style:knob]", 0.3, 0.001, 4, 0.001);
 sus = hslider("h:[4]amp env/[2]sustain[style:knob]", 0.7, 0, 1, 0.01);
 rel = hslider("h:[4]amp env/[3]release[unit:s][scale:log][style:knob]", 0.4, 0.001, 8, 0.001);
 
-mAtt = hslider("h:[5]mod env/[0]attack[unit:s][scale:log][style:knob][device:col:3]", 0.01, 0.001, 4, 0.001);
+mAtt = hslider("h:[5]mod env/[0]attack[unit:s][scale:log][style:knob][device:mod]", 0.01, 0.001, 4, 0.001);
 mDec = hslider("h:[5]mod env/[1]decay[unit:s][scale:log][style:knob]", 0.6, 0.001, 4, 0.001);
 mToCut = hslider("h:[5]mod env/[2]to cutoff[unit:oct][style:knob]", 2, -4, 6, 0.01);
 mToPos = hslider("h:[5]mod env/[3]to position[style:knob]", 0, -4, 4, 0.01);
 
-lfoRate = hslider("h:[6]lfo/[0]rate[unit:Hz][scale:log][style:knob][device:col:3]", 4, 0.05, 20, 0.01);
+lfoRate = hslider("h:[6]lfo/[0]rate[unit:Hz][scale:log][style:knob][device:mod]", 4, 0.05, 20, 0.01);
 lfoShape = nentry("h:[6]lfo/[1]shape[style:menu{'Sine':0;'Triangle':1;'Saw':2;'Square':3}]", 0, 0, 3, 1);
 lfoToCut = hslider("h:[6]lfo/[2]to cutoff[unit:oct][style:knob]", 0, 0, 4, 0.01) : smooth;
 lfoToPos = hslider("h:[6]lfo/[3]to position[style:knob]", 0, 0, 4, 0.01) : smooth;
@@ -135,15 +135,15 @@ with {
   at(0) = ba.sAndH(tick, sig);
   at(n) = ba.sAndH(tick, at(n - 1)');
 };
-envShown = history(3000, ampEnv) : par(j, HISTORY, hbargraph("h:[10]env/e%j[device:monitor:env][device:col:2]", 0, 1)) :> _;
-lfoShown = history(750, lfo * 0.5 + 0.5) : par(j, HISTORY, hbargraph("h:[11]lfo shape/l%j[device:monitor:lfo][device:col:3]", 0, 1)) :> _;
+envShown = history(3000, ampEnv) : par(j, HISTORY, hbargraph("h:[10]env/e%j[device:monitor:env][device:mod]", 0, 1)) :> _;
+lfoShown = history(750, lfo * 0.5 + 0.5) : par(j, HISTORY, hbargraph("h:[11]lfo shape/l%j[device:monitor:lfo][device:mod]", 0, 1)) :> _;
 
 // (a voice at about -18 dBFS: eight of them in a chord stay under full scale)
 voice = (oscA + oscB + noiseSrc) * 0.5 : morphFilter : shaped : *(ampEnv * gain * 0.18);
 process = voice : attach(_, envShown) : attach(_, lfoShown) <: _, _;
 
 // ---- the effect over all voices: saturation, a dimension chorus, a room
-satAmt = hslider("h:[8]fx/[0]saturate[style:knob][device:col:1]", 0.1, 0, 1, 0.01) : smooth;
+satAmt = hslider("h:[8]fx/[0]saturate[style:knob][device:col:3]", 0.1, 0, 1, 0.01) : smooth;
 dimAmt = hslider("h:[8]fx/[1]dimension[style:knob]", 0.3, 0, 1, 0.01) : smooth;
 roomAmt = hslider("h:[8]fx/[2]room[style:knob]", 0.2, 0, 1, 0.01) : smooth;
 
