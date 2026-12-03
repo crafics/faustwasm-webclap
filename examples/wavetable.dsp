@@ -125,27 +125,42 @@ with {
 };
 shaped(x) = ma.tanh(x * (1 + drive * 6)) / (1 + drive * 2);
 
-// ---- what a voice shows of itself: its envelope over the last second, its LFO over the last quarter (16 points each,
-// newest on the right) — bargraphs a host's page may draw; on FaustWave's device stage two monitors. A chain of
-// sample-and-holds: each point takes the one before it as it stood, at each tick.
-HISTORY = 16;
-history(every, sig) = par(j, HISTORY, at(HISTORY - 1 - j))
+// ---- what a voice shows of itself, on one screen (bargraphs a host's page may draw — on FaustWave's device stage a
+// monitor, [device:monitor]): `view` switches it — Faust's own switch, a [style:radio] parameter and ba.selectn —
+// between one period of what it plays (wave), its envelope over the last second (env) and its LFO over the last
+// quarter (lfo); 32 points each, newest on the right.
+POINTS = 32;
+view = hslider("h:[7]scope/[0]view[style:radio{'wave':0;'env':1;'lfo':2}]", 0, 0, 2, 1);
+// a period of x: caught from each rising zero crossing, spread over the last period's samples, scaled by its level so
+// a quiet note fills it as a loud one; silence holds the last shape
+period(x) = par(k, POINTS, point(k))
+with {
+  up = (x' <= 0) & (x > 0);
+  c = (+(1) : *(1 - up)) ~ _;
+  len = ba.sAndH(up, c' + 1);
+  level = x : abs : an.amp_follower(0.2) : max(0.0001);
+  shown = x / level * 0.45 + 0.5;
+  point(k) = ba.sAndH(c == int(k * len / POINTS), shown);
+};
+// sig over time: a chain of sample-and-holds, each point taking the one before it as it stood, at each tick
+history(every, sig) = par(j, POINTS, at(POINTS - 1 - j))
 with {
   tick = (ba.time % every) == 0;
   at(0) = ba.sAndH(tick, sig);
   at(n) = ba.sAndH(tick, at(n - 1)');
 };
-envShown = history(3000, ampEnv) : par(j, HISTORY, hbargraph("h:[10]env/e%j[device:monitor:env][device:mod]", 0, 1)) :> _;
-lfoShown = history(750, lfo * 0.5 + 0.5) : par(j, HISTORY, hbargraph("h:[11]lfo shape/l%j[device:monitor:lfo][device:mod]", 0, 1)) :> _;
+screen(x) = (period(x), history(1500, ampEnv), history(375, lfo * 0.5 + 0.5)) : ro.interleave(POINTS, 3)
+  : par(k, POINTS, ba.selectn(3, view) : hbargraph("h:[7]scope/s%2k[device:monitor:scope]", 0, 1)) :> _;
 
 // (a voice at about -18 dBFS: eight of them in a chord stay under full scale)
 voice = (oscA + oscB + noiseSrc) * 0.5 : morphFilter : shaped : *(ampEnv * gain * 0.18);
-process = voice : attach(_, envShown) : attach(_, lfoShown) <: _, _;
+process = attach(voice, screen(voice)) <: _, _;
 
-// ---- the effect over all voices: saturation, a dimension chorus, a room
-satAmt = hslider("h:[8]fx/[0]saturate[style:knob][device:col:3]", 0.1, 0, 1, 0.01) : smooth;
-dimAmt = hslider("h:[8]fx/[1]dimension[style:knob]", 0.3, 0, 1, 0.01) : smooth;
-roomAmt = hslider("h:[8]fx/[2]room[style:knob]", 0.2, 0, 1, 0.01) : smooth;
+// ---- the effect over all voices: saturation, a dimension chorus, a room (its group under the patch's name, as the voice's
+// are: Faust names a lone top group by itself — its addresses stay the plugin's)
+satAmt = hslider("v:Wavetable/h:[8]fx/[0]saturate[style:knob][device:col:3]", 0.1, 0, 1, 0.01) : smooth;
+dimAmt = hslider("v:Wavetable/h:[8]fx/[1]dimension[style:knob]", 0.3, 0, 1, 0.01) : smooth;
+roomAmt = hslider("v:Wavetable/h:[8]fx/[2]room[style:knob]", 0.2, 0, 1, 0.01) : smooth;
 
 sat(x) = x * (1 - satAmt) + ma.tanh(x * 3) / 3 * 2 * satAmt;
 // two short delays swaying apart: width, as a dimension expander gives it
@@ -160,20 +175,6 @@ room = _, _ <: (_, _), re.stereo_freeverb(0.82, 0.5, 0.4, 23) : ro.interleave(2,
 with {
   mix(dry, wet) = dry * (1 - roomAmt) + wet * roomAmt;
 };
-// ---- the monitor: one period of what the voices play, as 32 points (bargraphs a host's page may draw — on FaustWave's
-// device stage the monitor, [device:monitor]): caught from each rising zero crossing, spread over the last period's
-// samples, scaled by its level so a quiet note fills it as a loud one; silence holds the last shape
-POINTS = 32;
-scope(x) = par(k, POINTS, point(k)) :> _
-with {
-  up = (x' <= 0) & (x > 0);
-  c = (+(1) : *(1 - up)) ~ _;
-  period = ba.sAndH(up, c' + 1);
-  level = x : abs : an.amp_follower(0.2) : max(0.0001);
-  shown = x / level * 0.45 + 0.5;
-  point(k) = ba.sAndH(c == int(k * period / POINTS), shown) : hbargraph("h:[7]monitor/w%k[device:monitor:wave][device:col:2]", 0, 1);
-};
-monitored(l, r) = attach(l, scope((l + r) * 0.5)), r;
 
 // (a soft ceiling at the end: transparent at playing levels, it rounds off what would clip)
-effect = monitored : par(i, 2, sat) : dimension : room : par(i, 2, ma.tanh);
+effect = par(i, 2, sat) : dimension : room : par(i, 2, ma.tanh);
