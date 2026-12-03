@@ -9,8 +9,10 @@ use crate::*;
 
 /** What the page is told when it asks (a message of kind 0), little endian: 0 kind u8 (1) | 1 playing u8 | 2 params u16 |
  *  4 unused u32 | 8 tempo f64 | 16 the song's beat f64 | 24 for each param — the controls, then the bargraphs (as the
- *  last block left them, read_outputs) —: its id u32, its value f64. */
+ *  last block left them, read_outputs) —: its id u32, its value f64, the host's modulation of it f64 (an offset to the
+ *  value, 0 without: CLAP_EVENT_PARAM_MOD — a page draws it round its knob). */
 pub(crate) const TOLD_HEAD: usize = 24;
+pub(crate) const TOLD_PARAM: usize = 20;
 /** What the page is told when it asks where it is (a message of kind 2): 0 kind u8 (2), then the host's own name
  *  (clap_host.name, UTF-8, at most 127 bytes) — a page may look at home in the host it is shown in. */
 pub(crate) unsafe fn tell_host(s: &mut Inst) -> bool {
@@ -48,13 +50,14 @@ pub(crate) unsafe fn tell_page(s: &mut Inst) -> bool {
     s.told[16..24].copy_from_slice(&beat.to_le_bytes());
     let mut i = 0;
     while i < n {
-        let at = TOLD_HEAD + i * 12;
-        let value = s.values[i];
+        let at = TOLD_HEAD + i * TOLD_PARAM;
+        let (value, modulation) = (s.values[i], s.mods[i]);
         s.told[at..at + 4].copy_from_slice(&param_id(i).to_le_bytes());
         s.told[at + 4..at + 12].copy_from_slice(&value.to_le_bytes());
+        s.told[at + 12..at + 20].copy_from_slice(&modulation.to_le_bytes());
         i += 1;
     }
-    ((*view).send)(s.host, s.told.as_ptr().cast(), (TOLD_HEAD + n * 12) as u32)
+    ((*view).send)(s.host, s.told.as_ptr().cast(), (TOLD_HEAD + n * TOLD_PARAM) as u32)
 }
 
 /** A message from the page, one of fixed layout (little endian): [kind u8] — 3 [width u32][height u32]: the size it asks
@@ -62,7 +65,8 @@ pub(crate) unsafe fn tell_page(s: &mut Inst) -> bool {
  *  things stand (answered at once, by
  *  the host's clap.webview send: tell_page) — or [kind u8][param id u32] and, for a value, [value f64]: kind 5 the
  *  value, 7 a gesture begins, 8 it ends (CLAP's own event numbers). Queued — applied on the audio side at the next
- *  process or flush, where the host hears of it too. */
+ *  process or flush, where the host hears of it too. And 9 [preset u32]: one of its own presets, loaded at once as the
+ *  host's preset-load loads it (its preset bar — a host that never asks for its presets has them so too). */
 pub(crate) unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *const c_void, size: u32) -> bool {
     let s = inst(p);
     let b = buffer as *const u8;
@@ -71,6 +75,27 @@ pub(crate) unsafe extern "C" fn webview_receive(p: *const clap_plugin, buffer: *
     }
     if !b.is_null() && size >= 1 && *b == 2 {
         return tell_host(s);
+    }
+    if !b.is_null() && size >= 5 && *b == 9 {
+        let k = u32::from_le_bytes([*b.add(1), *b.add(2), *b.add(3), *b.add(4)]) as usize;
+        if k >= presets() {
+            say(s, LOG_WARNING, b"faustwasm-webclap: page: a preset this plugin does not have - dropped\0");
+            return false;
+        }
+        // the values the page set before it and the host has not taken yet are behind the preset: dropped (their
+        // gestures' begins and ends stay, in their order)
+        let mut kept = 0;
+        let mut i = 0;
+        while i < s.pending_n {
+            if s.pending[i].kind != EV_PARAM_VALUE {
+                s.pending[kept] = s.pending[i];
+                kept += 1;
+            }
+            i += 1;
+        }
+        s.pending_n = kept;
+        load_preset(s, k);
+        return true;
     }
     if !b.is_null() && size >= 9 && *b == 3 {
         let w = u32::from_le_bytes([*b.add(1), *b.add(2), *b.add(3), *b.add(4)]);

@@ -53,6 +53,9 @@ pub(crate) struct Inst {
     pub(crate) voices: [Voice; MAX_VOICES],
     pub(crate) effect: u32,
     pub(crate) values: [f64; MAX_PARAMS],
+    /** The host's modulation of each control (CLAP_EVENT_PARAM_MOD: an offset to its value, 0 without) — the patch
+     *  plays the value and this, the value itself stays what the host and a state know. */
+    pub(crate) mods: [f64; MAX_PARAMS],
     pub(crate) date: u32,
     pub(crate) max_frames: usize,
     pub(crate) in_: [u32; MAX_CH], // the host's input (an effect), as doubles
@@ -93,7 +96,7 @@ pub(crate) struct Inst {
     /** The place of the next tick of the clock, in ticks (24 a quarter, whole: exact) — `[midi:songpos]` becomes it ÷ 6
      *  at that tick. */
     pub(crate) next_tick: f64,
-    pub(crate) told: [u8; TOLD_HEAD + MAX_PARAMS * 12],
+    pub(crate) told: [u8; TOLD_HEAD + MAX_PARAMS * TOLD_PARAM],
     /** Whether it may tell the host to stop calling it (CLAP_PROCESS_SLEEP), set at init (see `may_sleep`), and the
      *  samples it has been quiet for: no input, no voice sounding. */
     pub(crate) sleeps: bool,
@@ -187,8 +190,29 @@ pub(crate) unsafe fn apply(s: &mut Inst, id: usize, value: f64) {
     if is_output(id) {
         return;
     }
-    let at = param(id);
     s.values[id] = value;
+    play(s, id);
+}
+/** The host's modulation of a control (CLAP_EVENT_PARAM_MOD): the patch plays its value and this amount — of one it
+ *  was told takes it (params_info: none whose values have names). */
+pub(crate) unsafe fn modulate(s: &mut Inst, id: usize, amount: f64) {
+    if is_output(id) || cfg_u32(param(id) + 88) & PARAM_NAMED != 0 {
+        return;
+    }
+    s.mods[id] = amount;
+    play(s, id);
+}
+/** What the patch plays of a control: its value and the host's modulation of it, held to its range — a stepped one (a
+ *  button, a checkbox, a step of 1) to its whole numbers. */
+unsafe fn play(s: &mut Inst, id: usize) {
+    let at = param(id);
+    let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
+    let value = if s.mods[id] == 0.0 {
+        s.values[id]
+    } else {
+        let v = (s.values[id] + s.mods[id]).max(lo).min(hi);
+        if cfg_u32(at + 88) & 1 != 0 { libm::round(v) } else { v }
+    };
     if cfg_u32(at) == 0 {
         set_all(s, cfg_u32(at + 4), value);
     } else if s.in_voices && s.effect_changes_n < EFFECT_QUEUE {

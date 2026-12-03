@@ -83,6 +83,9 @@ export interface PluginState {
   beat: number;
   /** Each control's value, by its id. */
   values: Map<number, number>;
+  /** The host's modulation of a control, by its id: an offset to its value (CLAP_EVENT_PARAM_MOD) — only those the
+   *  host modulates now. */
+  modulation: Map<number, number>;
   /** Each bargraph's value as the last block left it, in the description's order (none without a description). */
   bargraphs: number[];
 }
@@ -122,6 +125,15 @@ export function resizeMessage(width: number, height: number): Uint8Array<ArrayBu
   d.setUint32(5, Math.max(0, Math.round(height)), true);
   return b;
 }
+/** The message that loads one of the plugin's own presets, by its number (its presets file's order) — as the host's
+ *  CLAP preset-load loads it: every value at once, the host told they changed. */
+export function presetMessage(preset: number): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(5);
+  const d = new DataView(b.buffer);
+  d.setUint8(0, 9);
+  d.setUint32(1, preset, true);
+  return b;
+}
 /** The message that asks which host the plugin is in. */
 export function hostMessage(): Uint8Array<ArrayBuffer> {
   return new Uint8Array([2]);
@@ -136,9 +148,15 @@ export function readState(bytes: ArrayBuffer | ArrayBufferView, description?: Pi
   const d = ArrayBuffer.isView(bytes) ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new DataView(bytes);
   if (d.byteLength < 24 || d.getUint8(0) !== 1) return null;
   const params = d.getUint16(2, true);
-  if (d.byteLength < 24 + params * 12) return null;
+  if (d.byteLength < 24 + params * 20) return null;
   const values = new Map<number, number>();
-  for (let i = 0; i < params; i++) values.set(d.getUint32(24 + i * 12, true), d.getFloat64(28 + i * 12, true));
+  const modulation = new Map<number, number>();
+  for (let i = 0; i < params; i++) {
+    const id = d.getUint32(24 + i * 20, true);
+    values.set(id, d.getFloat64(28 + i * 20, true));
+    const amount = d.getFloat64(36 + i * 20, true);
+    if (amount !== 0) modulation.set(id, amount);
+  }
   const bargraphs = (description?.bargraphs ?? []).map((b) => values.get(b.id) ?? b.min);
   for (const b of description?.bargraphs ?? []) values.delete(b.id);
   return {
@@ -146,6 +164,7 @@ export function readState(bytes: ArrayBuffer | ArrayBufferView, description?: Pi
     tempo: d.getFloat64(8, true),
     beat: d.getFloat64(16, true),
     values,
+    modulation,
     bargraphs,
   };
 }
@@ -225,6 +244,10 @@ export class PluginUi {
   /** … and lets it go. */
   end(ref: ParamRef): void {
     this.post(gestureMessage(this.param(ref).id, false));
+  }
+  /** Load one of the plugin's own presets, by its number — a preset bar's: in any host, one that never asks for them too. */
+  loadPreset(preset: number): void {
+    this.post(presetMessage(preset));
   }
   /** Ask the host for this size of the page (CLAP's request_resize): a page fits its window to what it shows. */
   requestResize(width: number, height: number): void {

@@ -60,6 +60,10 @@ needed to make a plugin — the built adapter ships with the package.
   `clap.preset-load/2`, the values set as a state's are. A preset leaves what the transport plays. See *Presets* below.
 - **A page of its own**: any `index.html` is the plugin's interface, through `clap.gui` with the webview API and
   `clap.webview/3` — see below.
+- **Modulation** (`CLAP_PARAM_IS_MODULATABLE`, `CLAP_EVENT_PARAM_MOD`): every control but one whose values have names
+  (a menu, a radio) takes the host's modulation — an offset the patch plays beside the control's value, held to its
+  range (a stepped control to its whole numbers); the value itself, what the host and a state know, stays. The page is
+  told each offset (`state.modulation`) and may draw it round its knob. Not per note, key or channel.
 - **Bargraphs told the page**: each bargraph — Faust's output beside the sound — is told the plugin's page, with the
   controls' values, as the last block left it (`state.bargraphs`; `plugin.json` lists them as `bargraphs`). They are no
   CLAP params: in CLAP the host is the controller of the params (`ext/params.h`), and CLAP has no meters — as
@@ -143,6 +147,7 @@ plugin.onState((state) => {
 plugin.begin('filter/cutoff'); // a hand takes a control (by its description, id, path or label) …
 plugin.set('filter/cutoff', 1200);
 plugin.end('filter/cutoff'); // … and lets go: the host records automation between the two
+plugin.loadPreset(1); // one of its own presets, by its number — as clap.preset-load loads it (a host that never asks for them too)
 ```
 
 The plugin tells its page the host's own name (`plugin.host`), so the page can look at home where it is shown.

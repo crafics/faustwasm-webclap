@@ -199,6 +199,15 @@ pub(crate) unsafe fn take_event(s: &mut Inst, h: *const clap_event_header) {
                 apply(s, i, (*e).value);
             }
         }
+        // (the host's modulation of a control, the whole of it — this plugin says of no param that it takes one per
+        // note, key or channel, so only an event for all of them is its)
+        EV_PARAM_MOD => {
+            let e = h as *const clap_event_param_value;
+            let i = index_of((*e).param_id);
+            if i != usize::MAX && (*e).note_id == -1 && (*e).key == -1 && (*e).channel == -1 {
+                modulate(s, i, (*e).value);
+            }
+        }
         _ => {}
     }
 }

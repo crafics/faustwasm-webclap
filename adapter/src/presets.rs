@@ -215,6 +215,15 @@ pub(crate) unsafe extern "C" fn preset_load(p: *const clap_plugin, kind: u32, lo
         }
         return false;
     };
+    load_preset(s, k);
+    if !host.is_null() {
+        ((*host).loaded)(s.host, kind, location, key);
+    }
+    true
+}
+/** One of its own presets loaded, by its number — for the host's preset-load and its page's preset bar alike: its values
+ *  set as a state's are, the host told every value may have changed (rescan). */
+pub(crate) unsafe fn load_preset(s: &mut Inst, k: usize) {
     let at = preset_at(k) + PRESET_NAME;
     let mut i = 0;
     while i < params() {
@@ -225,10 +234,6 @@ pub(crate) unsafe extern "C" fn preset_load(p: *const clap_plugin, kind: u32, lo
         i += 1;
     }
     rescan_values(s);
-    if !host.is_null() {
-        ((*host).loaded)(s.host, kind, location, key);
-    }
-    true
 }
 pub(crate) static PRESET_LOAD: clap_plugin_preset_load = clap_plugin_preset_load { from_location: preset_load };
 

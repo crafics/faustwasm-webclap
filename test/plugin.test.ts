@@ -18,7 +18,7 @@ import { isDouble, paramId, pluginDescription, pluginModule, soundfilesOf, withT
 import { faustTools } from './faust.js';
 import { measureTail } from '../src/tail.js';
 import { samplesBlob } from '../src/samples.js';
-import { readState, valueMessage } from '../src/ui.js';
+import { presetMessage, readState, valueMessage } from '../src/ui.js';
 import { numberText, valueTextOf } from '../src/text.js';
 
 const SR = 48000;
@@ -670,6 +670,18 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     // a key it does not have: refused, the host told why
     expect(host.loadPreset({ location: { kind: 1, path: null }, key: '7' })).toBe(false);
     expect(host.toldHost.presetErrors).toEqual(['OS error code 0: faustwasm-webclap: no such preset of this plugin']);
+    // its page's preset bar loads one the same way — every value at once, the host told (a rescan) — in a host that
+    // never asks for its presets too; one it does not have, dropped
+    const paged = await pluginOf(SYNTH, 2, { presets, ui: { width: 400, height: 300 } });
+    expect(paged.fromPage(presetMessage(1))).toBe(true);
+    expect([paged.value(brightId), paged.value(echoId)]).toEqual([400, 0.8]);
+    expect(paged.rescansAsked).toBe(1);
+    expect(paged.fromPage(presetMessage(7))).toBe(false);
+    // a value the page set before the preset and the host had not taken yet does not come after it
+    expect(paged.fromPage(valueMessage(brightId, 1234))).toBe(true);
+    expect(paged.fromPage(presetMessage(1))).toBe(true);
+    paged.process();
+    expect(paged.value(brightId)).toBe(400);
     // the validator's three preset tests
     const results = await conformance(await bytesOf(SYNTH, 2, { presets }), { only: ['preset-discovery-crawl', 'preset-discovery-descriptor-consistency', 'preset-discovery-load'] });
     expect(results.map((r) => [r.test, r.status, r.details])).toEqual([
@@ -774,6 +786,19 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     }
   }, 60_000);
 
+  it('a module is the group a control sits in; two groups of one name keep their whole path', async () => {
+    const host = await pluginOf(`import("stdfaust.lib");
+a = hslider("h:osc A/h:env/attack", 0.1, 0, 1, 0.01);
+b = hslider("h:osc B/h:env/attack", 0.1, 0, 1, 0.01);
+c = hslider("h:osc B/h:filter/cutoff", 0.1, 0, 1, 0.01);
+process = _ * a * b * c;`);
+    expect(host.params.map((p) => [p.module, p.name])).toEqual([
+      ['osc A/env', 'attack'],
+      ['osc B/env', 'attack'],
+      ['filter', 'cutoff'],
+    ]);
+  }, 60_000);
+
   it("clap.remote-controls/2: a page of 8 per Faust group, named by it; the controls outside any group the plugin's page; no bargraph, no hidden control", async () => {
     const host = await pluginOf(`import("stdfaust.lib");
 level = hslider("level", 0.5, 0, 1, 0.01);
@@ -789,7 +814,8 @@ process = _ * level * fs * att * hid : hbargraph("meter", 0, 1);`);
     expect(pages.map((p) => p.id)).toEqual(pages.map((_, i) => i));
     expect(pages.every((p) => !p.forPreset)).toBe(true);
     expect(byName.get(host.descriptor.name)).toMatchObject({ section: host.descriptor.name, params: [id('level'), ...Array(7).fill(NONE)] });
-    expect(byName.get('env')).toMatchObject({ section: 'synth', params: [id('attack'), ...Array(7).fill(NONE)] });
+    // (a module is the group the control sits in — env, not synth/env: one level in a host's menu)
+    expect(byName.get('env')).toMatchObject({ section: 'env', params: [id('attack'), ...Array(7).fill(NONE)] });
     // the group's ten in the params' order: eight, then two
     const filter = host.params.filter((p) => p.module === 'filter').map((p) => p.id);
     expect(filter).toHaveLength(10);
@@ -1099,13 +1125,13 @@ process = os.osc(2) : hbargraph("lfo", -1, 1);`);
       const b = host.toPage.at(-1)!;
       const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
       const n = d.getUint16(2, true);
-      expect(b.byteLength).toBe(24 + n * 12);
+      expect(b.byteLength).toBe(24 + n * 20);
       return {
         kind: d.getUint8(0),
         playing: d.getUint8(1) === 1,
         bpm: d.getFloat64(8, true),
         beat: d.getFloat64(16, true),
-        values: Object.fromEntries(Array.from({ length: n }, (_, i) => [d.getUint32(24 + i * 12, true), d.getFloat64(28 + i * 12, true)])),
+        values: Object.fromEntries(Array.from({ length: n }, (_, i) => [d.getUint32(24 + i * 20, true), d.getFloat64(28 + i * 20, true)])),
       };
     };
     // standing
