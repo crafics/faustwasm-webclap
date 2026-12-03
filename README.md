@@ -7,7 +7,7 @@ imports that speaks [CLAP](https://cleveraudio.org), packed as `<Name>.wclap` �
 in the browser. On the command line, the [FaustWave CLI](https://faustwave.io/cli) does it:
 
 ```
-faustwave convert keys.dsp
+faustwave build plugin keys.dsp
 → Keys.wclap.tar.gz    module.wasm, LICENSE, THIRD-PARTY-NOTICES.md — as a web host takes it
 ```
 
