@@ -20,7 +20,8 @@ tick = (clock != clock') * play;
 onStep = tick * (abs(songpos - rint(songpos)) < 0.01);
 // how many of the steps play: the pattern begins anew after them
 length = hslider("h:[2]mix/[3]length[device:steps:pattern]", STEPS, 1, STEPS, 1);
-step = int(rint(songpos)) % int(length);
+// (the step the song is IN: rint would run half a step ahead of the sound)
+step = int(floor(songpos + 0.01)) % int(length);
 
 // a row of the pattern: its sixteen boxes, the one of the running step read on the step's sample
 row(boxes) = boxes : ba.selectn(STEPS, step) : *(onStep);
