@@ -3,7 +3,7 @@ declare name "Tremolo";
 declare author "faustwasm-webclap";
 declare version "1.0.0";
 declare license "MIT";
-declare description "A tremolo you can watch: a bargraph follows its LFO, and a menu picks the LFO's shape.";
+declare description "A tremolo you can watch: a bargraph follows its LFO, and a menu picks the shape of the LFO.";
 import("stdfaust.lib");
 
 rate = hslider("h:lfo/rate[unit:Hz][scale:log]", 4, 0.1, 20, 0.01);
