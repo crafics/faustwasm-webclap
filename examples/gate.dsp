@@ -3,7 +3,7 @@ declare name "Clock Gate";
 declare author "faustwasm-webclap";
 declare version "1.0.0";
 declare license "MIT";
-declare description "A rhythmic gate in time with the host. It counts the ticks of the MIDI clock in Faust, which the host's transport plays.";
+declare description "A rhythmic gate in time with the host. It counts the ticks of the MIDI clock in Faust, which the transport of the host plays.";
 import("stdfaust.lib");
 
 // what the host's transport plays: 1 while it runs, and a toggle on each of the 24 ticks of a quarter note
