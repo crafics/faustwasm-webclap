@@ -7,20 +7,30 @@
 use crate::*;
 
 // The plugin's own presets, written in the config: 276 presets u32 | 280 their table u32 (from the block's start):
-// presets × { 0 name[32], 32 a value f64 for each param, in the params' order (a bargraph's unused) }. A host finds them
+// presets × { 0 name[32], 32 a value f64 for each control, in the params' order — the bargraphs, after the controls,
+// have none: an output keeps no value }. A host finds them
 // through the preset-discovery factory — one provider, its presets "in the plugin" (CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN,
 // no path), each its number as its load key — and loads one through clap.preset-load: the values set as a state's are.
 pub(crate) const PRESET_NAME: usize = 32;
 pub(crate) const LOCATION_PLUGIN: u32 = 1;
 pub(crate) const PRESET_IS_FACTORY_CONTENT: u32 = 1 << 0;
+/** The params a preset holds a value for: the controls — the params before the first bargraph (the config lists the
+ *  controls, then the bargraphs). */
+pub(crate) unsafe fn preset_params() -> usize {
+    let mut i = 0;
+    while i < params() && !is_output(i) {
+        i += 1;
+    }
+    i
+}
 pub(crate) unsafe fn presets() -> usize {
     let n = cfg_u32(276) as usize;
     let at = cfg_u32(280) as usize;
     // (a table that would reach past the block is none)
-    if n == 0 || at < CFG_PARAMS || at + n * (PRESET_NAME + params() * 8) > CFG_LEN { 0 } else { n }
+    if n == 0 || at < CFG_PARAMS || at + n * (PRESET_NAME + preset_params() * 8) > CFG_LEN { 0 } else { n }
 }
 pub(crate) unsafe fn preset_at(k: usize) -> usize {
-    cfg_u32(280) as usize + k * (PRESET_NAME + params() * 8)
+    cfg_u32(280) as usize + k * (PRESET_NAME + preset_params() * 8)
 }
 
 #[repr(C)]
@@ -226,9 +236,9 @@ pub(crate) unsafe extern "C" fn preset_load(p: *const clap_plugin, kind: u32, lo
 pub(crate) unsafe fn load_preset(s: &mut Inst, k: usize) {
     let at = preset_at(k) + PRESET_NAME;
     let mut i = 0;
-    while i < params() {
+    while i < preset_params() {
         // (what the transport plays — [midi:start], clock … — is the transport's: a preset leaves it as it stands)
-        if !is_output(i) && cfg_u32(param(i) + 88) & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) == 0 {
+        if cfg_u32(param(i) + 88) & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) == 0 {
             apply(s, i, cfg_f64(at + i * 8));
         }
         i += 1;
