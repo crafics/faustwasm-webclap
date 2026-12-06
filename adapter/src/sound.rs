@@ -61,6 +61,23 @@ pub(crate) unsafe fn render_stolen(s: &mut Inst, frames: usize) {
             let dsp = s.voices[v].dsp;
             let mut at = 0usize;
             while at < frames {
+                // its old note faded out: its new one starts here — or, let go before it started, the voice is silent
+                // and free (decided at the start of a part, never at the end of one: a note taken over again as the
+                // fade-out ended is the one that starts)
+                if s.voices[v].stealing && s.voices[v].fade == f {
+                    if s.voices[v].cur == LEGATO {
+                        key_on(s, v, s.voices[v].next_key, s.voices[v].next_vel);
+                    } else if s.voices[v].cur < 0 {
+                        s.voices[v].stealing = false;
+                        s.voices[v].cur = FREE;
+                        let mut c = 0;
+                        while c < ch {
+                            ptr::write_bytes((s.temp[c] as *mut S).add(at), 0, frames - at);
+                            c += 1;
+                        }
+                        break;
+                    }
+                }
                 let fade = s.voices[v].fade;
                 // this part: the rest of a fade, or (both done) the rest of the block
                 let n = if !s.voices[v].stealing { frames - at } else if fade < f { ((f - fade) as usize).min(frames - at) } else { ((2 * f - fade) as usize).min(frames - at) };
@@ -82,22 +99,7 @@ pub(crate) unsafe fn render_stolen(s: &mut Inst, frames: usize) {
                         i += 1;
                     }
                     s.voices[v].fade = fade + n as u32;
-                    if s.voices[v].fade == f {
-                        if s.voices[v].cur == LEGATO {
-                            key_on(s, v, s.voices[v].next_key, s.voices[v].next_vel);
-                        } else {
-                            // (its next note let go before it started: silent from here, free)
-                            s.voices[v].stealing = false;
-                            s.voices[v].cur = FREE;
-                            let mut c = 0;
-                            while c < ch {
-                                ptr::write_bytes((s.temp[c] as *mut S).add(at + n), 0, frames - at - n);
-                                c += 1;
-                            }
-                            at = frames;
-                            continue;
-                        }
-                    } else if s.voices[v].fade == 2 * f {
+                    if s.voices[v].fade == 2 * f {
                         s.voices[v].stealing = false;
                     }
                 }

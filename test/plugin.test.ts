@@ -1375,6 +1375,20 @@ describe('a stolen voice: its old note fades out over 10 ms, then its new one in
     expect(got[got.length - 1]).toBeCloseTo(f(64), 6);
   }, 30_000);
 
+  it('taken again in the block its fade-out ends on: the newest note is the one that starts', async () => {
+    // (at 51.2 kHz a fade is 512 frames, four blocks of 128: the fade-out from block 5 ends with block 8)
+    const host = await ClapHost.load(await bytesOf(DC.replace('VOICES', '1'), 1));
+    host.activate(51200, BLOCK, BPM);
+    const notes = [
+      { block: 0, key: 48 },
+      { block: 4, key: 60 },
+      { block: 8, key: 64 },
+    ];
+    let last = new Float32Array(0);
+    for (let b = 0; b < 20; b++) last = host.process(notes.filter((n) => n.block === b).map((n) => ({ time: 0, type: 'on', key: n.key, velocity: 100 / 127 })))[0];
+    expect(last[BLOCK - 1]).toBeCloseTo(f(64), 6);
+  }, 30_000);
+
   it('its new note let go before it started: the old one fades out, and the voice is silent and free', async () => {
     const got = await played(1, 20, [
       { block: 0, key: 48, on: true },
