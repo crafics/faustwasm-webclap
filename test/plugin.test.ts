@@ -5,8 +5,8 @@
 
 // A patch as a WebCLAP plugin sounds as it does in faustwasm: the plugin, played
 // through a small CLAP host, against faustwasm's own offline processor — sample by sample, the difference 0. An
-// instrument with its effect, with more notes than voices (a playing and a released voice stolen), one without an
-// effect (the pass-through module), an effect with its input. Then what a host asks besides the sound:
+// instrument with its effect, one without an effect (the pass-through module), an effect with its input. A stolen
+// voice is where it differs, on purpose: its own rule (a raised cosine over 10 ms each way), tested on its own. Then what a host asks besides the sound:
 // the descriptor, the ports, the params with their text, the state.
 //
 // The adapter is built here (cargo, the wasm32 target; a build that is fresh takes a moment).
@@ -90,9 +90,6 @@ interface Note {
   block: number;
   key: number;
   on: boolean;
-  /** All voices are busy: faustwasm's offline keyOn steals at once, a note within a block (the worklet's, the plugin's)
-   *  crossfades at the top of the next one — so the plugin gets it a block early, on its last sample. */
-  steals?: boolean;
 }
 const input = (c: number, i: number) => (i % 9000 === 0 ? 0.9 : 0) + 0.2 * Math.sin((2 * Math.PI * (110 + 55 * c) * i) / SR);
 
@@ -109,8 +106,8 @@ async function compare(host: ClapHost, source: string, blocks: number, voices?: 
     for (const n of notes) if (n.block === b) n.on ? ref.keyOn(0, n.key, 100) : ref.keyOff(0, n.key, 0);
     const expected: Float32Array[] = ref.render(inputs, BLOCK);
     const events: ClapEvent[] = notes
-      .filter((n) => (n.steals ? n.block - 1 : n.block) === b)
-      .map((n) => ({ time: n.steals ? BLOCK - 1 : 0, type: n.on ? 'on' : 'off', key: n.key, velocity: 100 / 127 }));
+      .filter((n) => n.block === b)
+      .map((n) => ({ time: 0, type: n.on ? 'on' : 'off', key: n.key, velocity: 100 / 127 }));
     const got = host.process(events, inputs);
     expect(got.length).toBe(expected.length);
     got.forEach((ch, c) =>
@@ -131,13 +128,12 @@ describe("single precision (Faust's default, no -double): the plugin sounds as f
     host.activate(SR, BLOCK, BPM);
     return host;
   };
-  it('an instrument with its effect: the chord, the stolen voices', async () => {
+  it('an instrument with its effect: the chord, played and let go', async () => {
     const notes: Note[] = [
       { block: 0, key: 48, on: true },
       { block: 0, key: 55, on: true },
-      { block: 60, key: 60, on: true, steals: true },
       { block: 150, key: 55, on: false },
-      { block: 150, key: 60, on: false },
+      { block: 150, key: 48, on: false },
     ];
     const { worst, peak } = await compare(await single(SYNTH, 2), SYNTH, 300, 2, notes, {}, SINGLE);
     expect(peak).toBeGreaterThan(0.05);
@@ -156,17 +152,15 @@ describe("single precision (Faust's default, no -double): the plugin sounds as f
 });
 
 describe('a patch as a WebCLAP plugin sounds as in faustwasm', () => {
-  it('an instrument with its effect — a chord on two voices: a playing voice stolen, then a released one', async () => {
+  it('an instrument with its effect — a chord on two voices, a third note after the chord let go', async () => {
     const host = await pluginOf(SYNTH, 2);
     const notes: Note[] = [
       { block: 0, key: 48, on: true },
       { block: 0, key: 55, on: true },
-      { block: 60, key: 60, on: true, steals: true },
       { block: 150, key: 55, on: false },
-      { block: 150, key: 60, on: false },
-      { block: 160, key: 64, on: true, steals: true },
-      { block: 260, key: 64, on: false },
-      { block: 260, key: 48, on: false },
+      { block: 150, key: 48, on: false },
+      { block: 260, key: 64, on: true },
+      { block: 330, key: 64, on: false },
     ];
     const { worst, peak } = await compare(host, SYNTH, 400, 2, notes);
     expect(peak).toBeGreaterThan(0.05);
@@ -1333,4 +1327,75 @@ describe('the texts a plugin carries', () => {
     expect(host.descriptor.name).toBe('x' + 'ä'.repeat(31));
     await expect(bytesOf(EFFECT, undefined, { id: 'com.example.' + 'a'.repeat(60) })).rejects.toThrow(/longer than 63 bytes/);
   });
+});
+
+describe('a stolen voice: its old note fades out over 10 ms, then its new one in — a raised cosine each (not faustwasm: half a block, linear)', () => {
+  // (each voice sounds its frequency / 1000 as a constant: what comes out is the fades themselves)
+  const DC = 'declare options "[nvoices:VOICES]";\nfreq = hslider("freq", 440, 20, 8000, 0.01);\ngain = hslider("gain", 0.5, 0, 1, 0.01);\ngate = button("gate");\nprocess = freq / 1000 <: _, _;\n';
+  const F = 480; // 10 ms at 48 kHz
+  const f = (key: number) => (440 * 2 ** ((key - 69) / 12)) / 1000;
+  const out = (t: number) => 0.5 * (1 + Math.cos((Math.PI * t) / F));
+  const into = (t: number) => 0.5 * (1 - Math.cos((Math.PI * t) / F));
+  /** The plugin over `blocks`, the notes on the first sample of their block: its left channel, one array. */
+  async function played(voices: number, blocks: number, notes: { block: number; key: number; on: boolean }[]): Promise<Float32Array> {
+    const host = await pluginOf(DC.replace('VOICES', String(voices)), voices);
+    const all = new Float32Array(blocks * BLOCK);
+    for (let b = 0; b < blocks; b++) {
+      const events: ClapEvent[] = notes.filter((n) => n.block === b).map((n) => ({ time: 0, type: n.on ? 'on' : 'off', key: n.key, velocity: 100 / 127 }));
+      all.set(host.process(events)[0], b * BLOCK);
+    }
+    return all;
+  }
+
+  it('the oldest released voice is taken: from the top of the next block it fades out, then the new note in', async () => {
+    const got = await played(2, 32, [
+      { block: 0, key: 48, on: true },
+      { block: 0, key: 55, on: true },
+      { block: 10, key: 55, on: false },
+      { block: 20, key: 60, on: true },
+    ]);
+    // (the block the note came in: the old note still sounds)
+    for (let i = 20 * BLOCK; i < 21 * BLOCK; i++) expect(got[i]).toBeCloseTo(f(48) + f(55), 6);
+    for (let t = 0; t < 1100; t++) {
+      const want = f(48) + (t < F ? out(t) * f(55) : t < 2 * F ? into(t - F) * f(60) : f(60));
+      expect(got[21 * BLOCK + t]).toBeCloseTo(want, 6);
+    }
+  }, 30_000);
+
+  it('taken again while its new note fades in: it fades out from where it stands — no step anywhere', async () => {
+    const got = await played(1, 30, [
+      { block: 0, key: 48, on: true },
+      { block: 5, key: 60, on: true },
+      { block: 11, key: 64, on: true },
+    ]);
+    let step = 0;
+    for (let i = 1; i < got.length; i++) step = Math.max(step, Math.abs(got[i] - got[i - 1]));
+    // (a raised cosine's steepest: π / 2F of what it fades — here at most 0.33; faustwasm's half block of 128, linear: 0.33 / 64)
+    expect(step).toBeLessThan((Math.PI / (2 * F)) * 0.34 + 1e-6);
+    expect(got[got.length - 1]).toBeCloseTo(f(64), 6);
+  }, 30_000);
+
+  it('taken again in the block its fade-out ends on: the newest note is the one that starts', async () => {
+    // (at 51.2 kHz a fade is 512 frames, four blocks of 128: the fade-out from block 5 ends with block 8)
+    const host = await ClapHost.load(await bytesOf(DC.replace('VOICES', '1'), 1));
+    host.activate(51200, BLOCK, BPM);
+    const notes = [
+      { block: 0, key: 48 },
+      { block: 4, key: 60 },
+      { block: 8, key: 64 },
+    ];
+    let last = new Float32Array(0);
+    for (let b = 0; b < 20; b++) last = host.process(notes.filter((n) => n.block === b).map((n) => ({ time: 0, type: 'on', key: n.key, velocity: 100 / 127 })))[0];
+    expect(last[BLOCK - 1]).toBeCloseTo(f(64), 6);
+  }, 30_000);
+
+  it('its new note let go before it started: the old one fades out, and the voice is silent and free', async () => {
+    const got = await played(1, 20, [
+      { block: 0, key: 48, on: true },
+      { block: 5, key: 60, on: true },
+      { block: 7, key: 60, on: false },
+    ]);
+    for (let t = 0; t < F; t++) expect(got[6 * BLOCK + t]).toBeCloseTo(out(t) * f(48), 6);
+    for (let i = 6 * BLOCK + F; i < got.length; i++) expect(got[i]).toBe(0);
+  }, 30_000);
 });

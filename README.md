@@ -12,7 +12,7 @@ faustwave build plugin keys.dsp
 ```
 
 It plays **as the patch plays in [faustwasm](https://github.com/grame-cncm/faustwasm), sample for sample** — the tests
-render every case through both and expect a difference of 0.
+render every case through both and expect a difference of 0. One place differs, on purpose: a stolen voice (below).
 
 Not to be confused with Faust's own `faust2clap`, which builds a native CLAP plugin through C++ and CMake. This
 package makes the WebAssembly kind (WCLAP) — for hosts in a browser, and for a CLAP DAW through a wclap bridge — and
@@ -41,7 +41,10 @@ needed to make a plugin — the built adapter ships with the package.
 - **An effect or an instrument.** Voices as the patch declares them (`declare options "[nvoices:N]";` or
   `declare nvoices "N";`); a patch that takes no sound in is an instrument, as with `faust2clap`.
   A polyphonic instrument plays as faustwasm's poly dsp does: `freq` / `gain` / `gate` (and
-  `key`, `vel`), voice stealing with its crossfade, a released voice free again below −90 dB.
+  `key`, `vel`), a released voice free again below −90 dB. A voice stolen while it sounds (every voice busy) fades
+  its old note out over 10 ms with the gate down, then its new note in over as long, a raised cosine each, from the
+  top of the block after the note — faustwasm (and Faust's poly-dsp) fade over half a block, linearly: 1.3 ms at a
+  browser's 128 frames, shorter than one wave of a low note, so a stolen bass note was heard to wobble.
 - **Params**: every other control, automatable, with its unit and steps as text, its groups (`hgroup`, `vgroup`) as
   the param's module, a menu's or radio's values (`[style:menu{'Sine':0;'Saw':1}]`) by their names. A param's id is a hash of its Faust
   path — it stays the same while the control is where it is, so automation and saved states survive a changed patch.

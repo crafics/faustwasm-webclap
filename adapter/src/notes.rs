@@ -32,27 +32,46 @@ pub(crate) unsafe fn free_voice(s: &mut Inst) -> usize {
     let mut v = 0;
     while v < voices() {
         if s.voices[v].cur == FREE {
+            s.voices[v].stealing = false;
             return alloc(s, v, 0);
         }
         v += 1;
     }
-    // none free: the oldest released one, else the oldest playing one — stolen, its note at the top of the next block
-    let (mut release, mut playing) = (usize::MAX, usize::MAX);
-    let (mut oldest_release, mut oldest_playing) = (u32::MAX, u32::MAX);
+    // none free: the oldest released one, else the oldest playing one — stolen: its old note fades out, its new one in
+    // (render_stolen). One already being taken over only when every voice is.
+    let (mut release, mut playing, mut taken) = (usize::MAX, usize::MAX, usize::MAX);
+    let (mut oldest_release, mut oldest_playing, mut oldest_taken) = (u32::MAX, u32::MAX, u32::MAX);
     v = 0;
     while v < voices() {
-        if s.voices[v].cur == RELEASE {
-            if s.voices[v].date < oldest_release {
-                oldest_release = s.voices[v].date;
+        let w = s.voices[v];
+        if w.stealing {
+            if w.date < oldest_taken {
+                oldest_taken = w.date;
+                taken = v;
+            }
+        } else if w.cur == RELEASE {
+            if w.date < oldest_release {
+                oldest_release = w.date;
                 release = v;
             }
-        } else if s.voices[v].date < oldest_playing {
-            oldest_playing = s.voices[v].date;
+        } else if w.date < oldest_playing {
+            oldest_playing = w.date;
             playing = v;
         }
         v += 1;
     }
-    alloc(s, if release != usize::MAX { release } else { playing }, LEGATO)
+    let v = if release != usize::MAX { release } else if playing != usize::MAX { playing } else { taken };
+    let f = fade_frames(s);
+    if !s.voices[v].stealing {
+        s.voices[v].stealing = true;
+        s.voices[v].fade = 0;
+    } else if s.voices[v].fade >= f {
+        // (its new note fading in, taken again: it fades out from where it stands — the same gain, the curve mirrored)
+        s.voices[v].fade = 2 * f - s.voices[v].fade;
+        set_one(s.voices[v].dsp, 44, 0.0);
+    }
+    // (fading out already: only the note it waits for changes)
+    alloc(s, v, LEGATO)
 }
 pub(crate) unsafe fn note_on(s: &mut Inst, key: i32, velocity: f64, chan: i32) {
     let v = free_voice(s);
@@ -83,6 +102,9 @@ pub(crate) unsafe fn end_notes(s: &mut Inst, key: i32, chan: i32, choke: bool, v
             if ends {
                 set_one(s.voices[v].dsp, 44, 0.0);
                 s.voices[v].cur = if choke { FREE } else { RELEASE };
+                if choke {
+                    s.voices[v].stealing = false;
+                }
             }
             v += 1;
         }

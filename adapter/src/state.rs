@@ -6,7 +6,7 @@
 
 use crate::*;
 
-/** A voice's note: playing a key (>= 0), free, released, or stolen (its next note waits for the top of a block). */
+/** A voice's note: playing a key (>= 0), free, released, or stolen (its old note fading out, its next note waiting). */
 pub(crate) const FREE: i32 = -1;
 pub(crate) const RELEASE: i32 = -2;
 pub(crate) const LEGATO: i32 = -3;
@@ -19,10 +19,14 @@ pub(crate) struct Voice {
     pub(crate) date: u32,
     pub(crate) level: f64,
     pub(crate) stolen: bool,
+    /** Taken over while it sounded: its old note fades out, then its new one in (sound.rs render_stolen); `fade` the
+     *  frames of the two fades done (0..2 × fade_frames). */
+    pub(crate) stealing: bool,
+    pub(crate) fade: u32,
     /** The MIDI channel its note came on (0..15) — what CC 120/123 let go. */
     pub(crate) chan: i32,
 }
-pub(crate) const SILENT: Voice = Voice { dsp: 0, cur: FREE, next_key: -1, next_vel: 0.0, date: 0, level: 0.0, stolen: false, chan: 0 };
+pub(crate) const SILENT: Voice = Voice { dsp: 0, cur: FREE, next_key: -1, next_vel: 0.0, date: 0, level: 0.0, stolen: false, stealing: false, fade: 0, chan: 0 };
 /** What the page did, for the host to hear at the next process or flush: a value (5), a gesture's begin (7) or end (8). */
 #[derive(Clone, Copy)]
 pub(crate) struct Pending {
