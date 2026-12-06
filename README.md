@@ -101,7 +101,8 @@ const adapter = { single: read('adapter.wasm'), double: read('adapter-double.was
 
 const { module, info, description, tail } = await compilePlugin(faustwasm, compiler, adapter, source, {
   id: 'com.example.warm-keys', // what is left out the patch's own `declare name / author / version` fill
-  // (its `declare description` is the CLAP descriptor's description)
+  // (its `declare description` is the CLAP descriptor's description — as Faust's JSON gives it: Faust writes an
+  // apostrophe in a declare as a hyphen, "LFO's" comes out "LFO-s")
 }, { args: '-ftz 2' }); // Faust's own arguments; `sounds` for its soundfiles
 const files = pluginPackage(module, licenseText); // a page of its own: pluginPackage(module, licenseText, pageFiles)
 const archive = tar(files); // gzip it: zlib, or a browser's CompressionStream
