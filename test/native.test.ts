@@ -1,14 +1,14 @@
 // Each kind of patch through the NATIVE clap-validator (through the
-// wclap-bridge, scripts/validator.mjs) — and the carried-over tests (webclap-host's conformance) must say the same: the same
+// wclap-bridge, scripts/validator.mjs) — and the carried-over tests (webclap-host's validate) must say the same: the same
 // tests, the same failures. Each kind a plugin is built as: an effect, an instrument, a bargraph, presets (the validator's
 // preset-discovery tests), a page (clap.gui, clap.webview/3). Runs where the validator and the bridge are named
-// (CLAP_VALIDATOR, WCLAP_BRIDGE, or validator.local.json — scripts/validator.mjs); skipped elsewhere, and says so. The validator to use is the one webclap-host's conformance follows (built from its
+// (CLAP_VALIDATOR, WCLAP_BRIDGE, or validator.local.json — scripts/validator.mjs); skipped elsewhere, and says so. The validator to use is the one webclap-host's validate follows (built from its
 // commit, 5bc2ef3727).
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { conformance } from '@faustwave/webclap-host';
+import { validate } from '@faustwave/webclap-host';
 // @ts-expect-error - a script of this package, plain JavaScript
 import { nativeTools, validateNative, wclapFolder } from '../scripts/validator.mjs';
 import { moduleOf, PRECISIONS } from './faust.js';
@@ -48,7 +48,7 @@ describe.skipIf(!ready)('T2 + T3: the native clap-validator, and the carried-ove
       writeFileSync(path.join(bundle, 'module.wasm'), module);
       const [native] = validateNative({ bundle, id: p.id });
       expect(native, 'the validator gave no result (it crashed)').not.toBeNull();
-      const ported = await conformance(module);
+      const ported = await validate(module);
       // (anything but success (the validator's word; 'passed' the carried-over tests'), skipped, a warning: failed — a test the
       // validator stopped is 'crashed', not 'failed')
       const failed = (r: { test: string; status: string }[]) => r.filter((t) => !['success', 'passed', 'skipped', 'warning'].includes(t.status)).map((t) => t.test).sort();

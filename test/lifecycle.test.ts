@@ -1,7 +1,7 @@
 // Does this package's host keep CLAP's plugin lifecycle — by the rules
 // of free-audio/clap-helpers (webclap-host's watchLifecycle)? Each way the package plays a plugin, watched.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { ClapHost, conformance, watchLifecycle } from '@faustwave/webclap-host';
+import { ClapHost, validate, watchLifecycle } from '@faustwave/webclap-host';
 import { measureTail } from '../src/tail.js';
 import { moduleOf, PRECISIONS } from './faust.js';
 
@@ -45,9 +45,9 @@ for (const precision of PRECISIONS) describe(`T1: the plugin lifecycle (clap-hel
     expect([...new Set(w.violations)]).toEqual([]);
   });
 
-  it("conformance - clap-validator's tests, carried over", async () => {
+  it("validate - clap-validator's tests, carried over", async () => {
     const w = watching();
-    await conformance(effect);
+    await validate(effect);
     expect([...new Set(w.violations)]).toEqual([]);
   }, 300_000);
 });

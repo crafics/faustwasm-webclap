@@ -12,7 +12,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ClapHost, conformance } from '@faustwave/webclap-host';
+import { ClapHost, validate } from '@faustwave/webclap-host';
 import { compilePlugin } from '../src/compile.js';
 import { parsePresets, presetsFileOf } from '../src/presets.js';
 import { faustTools } from './faust.js';
@@ -29,7 +29,7 @@ describe('the example patches', () => {
       const presets = existsSync(presetsFile) ? parsePresets(readFileSync(presetsFile, 'utf8')) : [];
       const id = `com.example.examples.${file.replace(/\.dsp$/, '')}`;
       const { module, voices } = await compilePlugin(fw, compiler, adapter, source, { id, presets }, { args: '-ftz 2 -double' });
-      const failed = (await conformance(module)).filter((r) => r.status === 'failed');
+      const failed = (await validate(module)).filter((r) => r.status === 'failed');
       expect(failed.map((r) => `${r.test}: ${r.details}`)).toEqual([]);
       // its presets, as a host finds them
       expect((await ClapHost.load(module)).presets()?.presets.map((p) => p.name) ?? []).toEqual(presets.map((p) => p.name));
