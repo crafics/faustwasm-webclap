@@ -394,12 +394,17 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   const menus = params.flatMap(({ it }, i) => menuOf(it).map((entry) => ({ i, ...entry })));
   const menusAt = CFG_PARAMS + params.length * CFG_PARAM;
   if (menusAt + menus.length * CFG_MENU > CFG_LEN) throw new Error(`${params.length} controls with ${menus.length} named values — more than a plugin carries`);
-  // its presets, a table after the named values: each its name and a value for each param (adapter/src/presets.rs)
+  // its presets, a table after the named values: each its name and a value for each control — the params before the
+  // bargraphs; an output keeps no value (adapter/src/presets.rs)
   const presets = info.presets ?? [];
   const presetsAt = menusAt + menus.length * CFG_MENU;
-  const presetSize = PRESET_NAME + params.length * 8;
-  if (presetsAt + presets.length * presetSize > CFG_LEN) throw new Error(`${presets.length} presets of ${params.length} params — more than a plugin carries`);
-  const addresses = new Set(params.map(({ it }) => it.address ?? ''));
+  const controls = params.filter(({ it }) => !isOutput(it));
+  const presetSize = PRESET_NAME + controls.length * 8;
+  if (presetsAt + presets.length * presetSize > CFG_LEN) {
+    const most = Math.max(0, Math.floor((CFG_LEN - presetsAt) / presetSize));
+    throw new Error(`${presets.length} presets of ${controls.length} controls — a plugin carries at most ${most} of them`);
+  }
+  const addresses = new Set(controls.map(({ it }) => it.address ?? ''));
   for (const p of presets) {
     if (!p.name.trim()) throw new Error('a preset needs a name');
     const unknown = Object.keys(p.values).filter((a) => !addresses.has(a));
@@ -491,7 +496,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     const o = presetsAt + k * presetSize;
     text(p.name, o, PRESET_NAME);
     // each param's value: what the preset sets it to (presets.ts — the one rule)
-    params.forEach(({ it }, i) => {
+    controls.forEach(({ it }, i) => {
       const [min, max] = isToggle(it) ? [0, 1] : [it.min ?? 0, it.max ?? 1];
       d.setFloat64(o + PRESET_NAME + i * 8, presetValue(p, it.address ?? '', { min, max, init: it.init ?? 0 }), true);
     });

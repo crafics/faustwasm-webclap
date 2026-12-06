@@ -706,6 +706,28 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'A', values: {} }, { name: 'A', values: {} }] })).rejects.toThrow('two presets share a name');
   }, 60_000);
 
+  it('a preset holds the controls only — bargraphs keep no value: many bargraphs leave room for many presets; the limit said', async () => {
+    // (two controls and 300 bargraphs: a table with a value for each bargraph too held 6 presets of them)
+    const METERS = `import("stdfaust.lib");
+declare name "Meters";
+a = hslider("a", 0.5, 0, 1, 0.01);
+b = hslider("b", 0.5, 0, 1, 0.01);
+process = *(a * b) <: attach(_, (_ <: par(i, 300, abs : hbargraph("h:m/m%i", 0, 1)) :> _));
+`;
+    const presets = Array.from({ length: 8 }, (_, k) => ({ name: `P${k}`, values: { '/Meters/a': k / 10, '/Meters/b': (10 - k) / 10 } }));
+    const host = await pluginOf(METERS, 0, { presets });
+    const [a, b] = host.params.map((p) => p.id);
+    expect(host.loadPreset(host.presets()!.presets[7])).toBe(true);
+    expect([host.value(a), host.value(b)]).toEqual([0.7, 0.3]);
+    expect(host.loadPreset(host.presets()!.presets[2])).toBe(true);
+    expect([host.value(a), host.value(b)]).toEqual([0.2, 0.8]);
+    // a bargraph is no control a preset names
+    await expect(bytesOf(METERS, 0, { presets: [{ name: 'X', values: { '/Meters/m/m0': 1 } }] })).rejects.toThrow('the patch has no control /Meters/m/m0');
+    // more than fit: the limit said
+    const many = Array.from({ length: 1000 }, (_, k) => ({ name: `P${k}`, values: {} }));
+    await expect(bytesOf(METERS, 0, { presets: many })).rejects.toThrow(/^1000 presets of 2 controls — a plugin carries at most \d+ of them$/);
+  }, 60_000);
+
   it('latency none; the tail as long as it sounds on — measured on the built plugin, endless when it never falls silent', async () => {
     const synth = await bytesOf(SYNTH, 2);
     const { seconds, silent } = await measureTail(synth);
