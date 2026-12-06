@@ -81,7 +81,7 @@ description, gestures. It speaks the page messages the adapter defines.
 | T3 | the carried-over validator tests (webclap-host's `validate`) say what the native one says |
 | T4 | the plugins in other hosts: the wclap-bridge (native), WebCLAP's browser-test-host, openDAW |
 | T5 | (webclap-host's) WCLAPs of other toolchains through the host |
-| T6 | the same patch, sample for sample, as faustwasm plays it |
+| T6 | the same patch, sample for sample, as faustwasm plays it — but a stolen voice: its own fades, tested on their own |
 
 ## Decisions (P2, taken 26.11.)
 

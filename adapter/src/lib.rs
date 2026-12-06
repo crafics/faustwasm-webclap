@@ -10,8 +10,9 @@
 //! FAUSTWASM_WEBCLAP_CONFIG, filled before the merge.
 //!
 //! An instrument plays as faustwasm's poly-dsp does, sample for sample: a free voice takes a note at once; with none free
-//! the oldest released voice, else the oldest playing one, is stolen — at the top of the next block it plays its old note
-//! with the gate down for half the block, faded out, then the new one faded in; a released voice whose RMS over a block
+//! the oldest released voice, else the oldest playing one, is stolen — from the top of the next block its old note fades
+//! out with the gate down over 10 ms, then the new one in over as long, a raised cosine each (faustwasm fades over half a
+//! block, linearly — here it differs, and only here); a released voice whose RMS over a block
 //! falls below -90 dB is free again. Notes and parameter changes fall on their sample; the host's transport plays the
 //! patch's MIDI sync controls.
 #![no_std]

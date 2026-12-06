@@ -33,41 +33,75 @@ pub(crate) unsafe fn mix_in(s: &mut Inst, n: usize, from: usize, at: usize) -> f
     }
     libm::sqrt((squares / (n * ch) as S) as f64)
 }
-/** The stolen voices, over the whole block before its slices: the old note with the gate down for half the block, faded
- *  out, then the new one faded in (faustwasm's renderStolenVoices, computeLegato, fadeOut, fadeIn). */
+/** A steal's two fades, each this long: 10 ms — longer than a block, so a low note is not cut within a wave (a half
+ *  block, faustwasm's, was 1.3 ms at a browser's 128 frames: a 55 Hz note's wave is 18 ms). */
+pub(crate) unsafe fn fade_frames(s: &Inst) -> u32 {
+    (libm::round(s.sample_rate * 0.010) as u32).max(1)
+}
+/** The gain at `t` of a fade `f` long: out from 1 to 0, or in from 0 to 1 — a raised cosine (no corner at either end). */
+fn fade_gain(t: u32, f: u32, out: bool) -> S {
+    let c = libm::cos(core::f64::consts::PI * t as f64 / f as f64);
+    (if out { 0.5 * (1.0 + c) } else { 0.5 * (1.0 - c) }) as S
+}
+/** The voices taken over while they sounded, over the whole block before its slices. Unlike faustwasm (renderStolenVoices:
+ *  the old note half a block, faded out linearly, then the new one in), the old note fades out over fade_frames with its
+ *  gate down, then the new one starts and fades in over as long — each a raised cosine, from the top of the block after
+ *  the note came, over as many blocks as it takes. A pending note let go before it started: the voice fades out and is free. */
 pub(crate) unsafe fn render_stolen(s: &mut Inst, frames: usize) {
-    let half = frames >> 1;
     let ch = faust_out();
+    let f = fade_frames(s);
     let mut v = 0;
     while v < voices() {
         s.voices[v].stolen = false;
-        if s.voices[v].cur == LEGATO {
+        if s.voices[v].stealing && s.voices[v].cur == FREE {
+            s.voices[v].stealing = false;
+        }
+        if s.voices[v].stealing {
             s.voices[v].stolen = true;
             let dsp = s.voices[v].dsp;
-            set_one(dsp, 44, 0.0);
-            pointers(ptr::addr_of_mut!(s.temp_ptrs), &s.temp, 0);
-            voice_compute(dsp, half as i32, ptr::addr_of!(s.in_ptrs) as u32, ptr::addr_of!(s.temp_ptrs) as u32);
-            key_on(s, v, s.voices[v].next_key, s.voices[v].next_vel);
-            pointers(ptr::addr_of_mut!(s.temp_ptrs), &s.temp, half);
-            voice_compute(dsp, (frames - half) as i32, ptr::addr_of!(s.in_ptrs) as u32, ptr::addr_of!(s.temp_ptrs) as u32);
-            let mut c = 0;
-            while c < ch {
-                let t = s.temp[c] as *mut S;
-                let mut factor: S = 1.0;
-                let step = factor / half as S;
-                let mut i = 0;
-                while i < half {
-                    *t.add(i) *= factor;
-                    factor -= step;
-                    i += 1;
+            let mut at = 0usize;
+            while at < frames {
+                let fade = s.voices[v].fade;
+                // this part: the rest of a fade, or (both done) the rest of the block
+                let n = if !s.voices[v].stealing { frames - at } else if fade < f { ((f - fade) as usize).min(frames - at) } else { ((2 * f - fade) as usize).min(frames - at) };
+                if s.voices[v].stealing && fade == 0 {
+                    set_one(dsp, 44, 0.0);
                 }
-                let rest = frames - half;
-                i = 0;
-                while i < rest {
-                    *t.add(half + i) *= (i + 1) as S / rest as S;
-                    i += 1;
+                pointers(ptr::addr_of_mut!(s.temp_ptrs), &s.temp, at);
+                voice_compute(dsp, n as i32, ptr::addr_of!(s.in_ptrs) as u32, ptr::addr_of!(s.temp_ptrs) as u32);
+                if s.voices[v].stealing {
+                    let out = fade < f;
+                    let mut i = 0;
+                    while i < n {
+                        let g = if out { fade_gain(fade + i as u32, f, true) } else { fade_gain(fade - f + i as u32, f, false) };
+                        let mut c = 0;
+                        while c < ch {
+                            *(s.temp[c] as *mut S).add(at + i) *= g;
+                            c += 1;
+                        }
+                        i += 1;
+                    }
+                    s.voices[v].fade = fade + n as u32;
+                    if s.voices[v].fade == f {
+                        if s.voices[v].cur == LEGATO {
+                            key_on(s, v, s.voices[v].next_key, s.voices[v].next_vel);
+                        } else {
+                            // (its next note let go before it started: silent from here, free)
+                            s.voices[v].stealing = false;
+                            s.voices[v].cur = FREE;
+                            let mut c = 0;
+                            while c < ch {
+                                ptr::write_bytes((s.temp[c] as *mut S).add(at + n), 0, frames - at - n);
+                                c += 1;
+                            }
+                            at = frames;
+                            continue;
+                        }
+                    } else if s.voices[v].fade == 2 * f {
+                        s.voices[v].stealing = false;
+                    }
                 }
-                c += 1;
+                at += n;
             }
             s.voices[v].level = mix_in(s, frames, 0, 0);
         }
