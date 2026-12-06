@@ -52,6 +52,10 @@ interface FaustUiItem {
 export interface FaustPart {
   code: Uint8Array;
   json: FaustJson;
+  /** Of the module's outputs, the first ones that carry sound — fewer than `json.outputs` for an instrument's effect
+   *  whose voice has more channels than the effect gives back: faustwasm widens both to the widest bus, the channels
+   *  past the effect's own are silence. Not set: all of them. */
+  sounding?: number;
 }
 
 /** Whether a Faust module is compiled in double precision — as Faust's own JSON says (compile_options: libfaust writes
@@ -343,13 +347,15 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
 }
 
 /** The adapter with the patch's facts written into its config block (a copy). */
-export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJson, info: PluginInfo): Uint8Array {
+/** (`outputs`: the channels of the plugin's port — the effect's sounding ones) */
+export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJson, info: PluginInfo, outputs = effect.outputs): Uint8Array {
   const magic = new TextEncoder().encode(MAGIC);
   const at = indexOf(adapter, magic);
   if (at < 0) throw new Error(`the adapter has no config block ${MAGIC}`);
   const instrument = info.voices !== undefined;
   for (const [what, n] of [['inputs', faust.inputs], ['outputs', faust.outputs], ["effect's inputs", effect.inputs], ["effect's outputs", effect.outputs]] as const)
     if (n > MAX_CHANNELS) throw new Error(`${n} ${what} — a plugin has at most ${MAX_CHANNELS} channels a side`);
+  if (!(outputs >= 1 && outputs <= effect.outputs)) throw new Error(`${outputs} outputs of the effect's ${effect.outputs} — a plugin sounds on 1 to all of them`);
   if (instrument && !(Number.isInteger(info.voices) && info.voices! >= 1 && info.voices! <= MAX_VOICES))
     throw new Error(`${info.voices} voices — an instrument has 1 to ${MAX_VOICES}`);
   const { roles, params, ids } = controlsOf(faust, effect, instrument);
@@ -390,7 +396,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     info.voices ?? 1,
     faust.inputs,
     faust.outputs,
-    effect.outputs,
+    outputs,
     roles.freq,
     roles.gain,
     roles.gate,
@@ -467,7 +473,7 @@ export function pluginModule(adapter: Uint8Array, faust: FaustPart, effect: Faus
   if (isDouble(effect) !== double) throw new Error('the patch and its effect are compiled in different precisions');
   if (adapterIsSingle(adapter) === double) throw new Error(`the patch is compiled in ${double ? 'double' : 'single'} precision, the adapter is the ${double ? 'single' : 'double'} one (faustwasm-webclap${double ? '-double' : ''}.wasm takes it)`);
   const merged = mergeWasm([
-    ['env', configure(adapter, faust.json, effect.json, info)],
+    ['env', configure(adapter, faust.json, effect.json, info, effect.sounding)],
     // (libfaust's JSON, a data segment at address 0, stays behind: the config block says what the adapter needs of it)
     ['faust', faust.code, { data: false }],
     ['effect', effect.code, { data: false }],

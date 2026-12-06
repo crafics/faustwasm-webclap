@@ -62,8 +62,9 @@ export function declaredOf(json: FaustJson): Declared {
 
 
 /** Does the source define a top-level `effect` (Faust's poly convention: one effect over the voices' sum)? A look before
- *  compiling it. A definition inside an environment matches too — then the effect fails to compile and the patch
- *  plays without it, as in faustwasm. Not seen: an `effect` that only an imported library defines — such an instrument
+ *  compiling it. One inside a comment matches too — the compiler then finds none, and the patch plays without; one
+ *  inside a `with` or an environment fails the patch (faustParts: Faust does not say "there is none" of it). Not seen:
+ *  an `effect` that only an imported library defines — such an instrument
  *  plays without it (a known limit: asking the compiler instead aborts libfaust uncatchably on a patch without one). */
 export function definesEffect(source: string): boolean {
   return /^[ \t]*effect[ \t]*(\(|=)/m.test(source);
@@ -73,6 +74,8 @@ export function definesEffect(source: string): boolean {
  * A patch's two Faust modules: an instrument's voice and its effect (as faustwasm adapts them to each other), or the
  * patch and a module passing its output through. `voices` undefined: as the patch declares (`[nvoices:N]`), none: an
  * effect. Returns the voices it plays with (undefined: an effect) and what the patch declares of itself.
+ * An effect the patch defines and that does not compile fails the patch (faustwasm would play it without: an
+ * instrument whose sound IS its effect was built silent, without a word).
  */
 export async function faustParts(
   faustwasm: Faustwasm,
@@ -93,10 +96,35 @@ export async function faustParts(
   // fails it with an exception it cannot catch, "Aborted(…exception catching…)" — and then compile just the patch,
   // which is `patch` already)
   if (!voices || !definesEffect(source)) return { faust: patch, effect: await through(patch.json.outputs), voices: voices || undefined, declared };
+  // (the generator compiles three times — the effect alone, as the patch wrote it; the voice on the bus both share;
+  // the effect on that bus — and goes on without the effect when one of them fails, with a warning on the console:
+  // what each made and why it failed is kept here. The first one's outputs are the effect's own.)
+  const tries: { made?: Factory | null; failed?: unknown }[] = [];
+  const seen: Compiler = Object.create(compiler);
+  seen.createPolyDSPFactory = async (name, code, a) => {
+    const t: (typeof tries)[number] = {};
+    tries.push(t);
+    try {
+      return (t.made = await compiler.createPolyDSPFactory(name, code, a));
+    } catch (e) {
+      t.failed = e;
+      throw e;
+    }
+  };
   const g = new faustwasm.FaustPolyDspGenerator();
-  await g.compile(compiler, 'patch', source, args);
+  await g.compile(seen, 'patch', source, args);
+  const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const alone = tries[0]?.made;
+  if (!g.effectFactory || !alone) {
+    const at = tries.findIndex((t) => t.failed !== undefined);
+    const why = at < 0 ? compiler.getErrorMessage() : said(tries[at].failed);
+    // (an `effect =` the compiler does not see, in a comment: there is no effect)
+    if (at === 0 && why.includes('undefined symbol : effect')) return { faust: patch, effect: await through(patch.json.outputs), voices, declared };
+    throw new Error(`${at === 1 ? 'the patch does not compile with its effect' : "the patch's effect does not compile"}${why ? `: ${why}` : ''}`);
+  }
+  // (never 0: Faust does not compile a program without an output)
   const faust = partOf(g.voiceFactory);
-  return { faust, effect: g.effectFactory ? partOf(g.effectFactory) : await through(faust.json.outputs), voices, declared };
+  return { faust, effect: { ...partOf(g.effectFactory), sounding: (JSON.parse(alone.json) as FaustJson).outputs }, voices, declared };
 }
 
 /** A patch's decoded sounds by the names its soundfiles' urls give (`soundfile("s[url:{'a.wav'}]", 2)`: `a.wav`). */

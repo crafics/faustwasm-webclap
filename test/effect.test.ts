@@ -8,7 +8,9 @@
 // catching…)" on the console) — and then compiles the patch alone, which faustParts has compiled already.
 
 import { describe, expect, it } from 'vitest';
+import { ClapHost } from '@faustwave/webclap-host';
 import { definesEffect, faustParts } from '../src/compile.js';
+import { pluginModule } from '../src/plugin.js';
 import { faustTools } from './faust.js';
 
 const ARGS = '-ftz 2 -double';
@@ -49,5 +51,32 @@ describe("an instrument's effect", () => {
     const parts = await faustParts(fw, rec, `${VOICE}effect = _, _ : par(i, 2, fi.lowpass(1, 2000));\n`, { voices: 4, args: ARGS });
     expect(sources.some((s) => s.includes('dsp_code.effect'))).toBe(true);
     expect(parts.effect.json.name).toBeDefined();
+  }, 180_000);
+
+  it('that does not compile fails the patch — it is not played without it', async () => {
+    const { fw, compiler } = await faustTools();
+    await expect(faustParts(fw, compiler, `${VOICE}effect = _, _ : notThere;\n`, { voices: 4, args: ARGS })).rejects.toThrow(/effect does not compile/);
+  }, 180_000);
+
+  it('that only a comment writes is none: the patch plays without', async () => {
+    const { fw, compiler } = await faustTools();
+    const parts = await faustParts(fw, compiler, `${VOICE}/*\n  effect = _, _ : notThere;\n*/\n`, { voices: 4, args: ARGS });
+    expect(parts.voices).toBe(4);
+    expect(parts.effect.sounding).toBeUndefined();
+    expect(parts.effect.json.outputs).toBe(parts.faust.json.outputs);
+  }, 180_000);
+
+  it("gives the plugin its own channels, not the voice's wider bus: a voice of three channels into an effect that gives back two is a stereo plugin", async () => {
+    const { fw, compiler, adapter } = await faustTools();
+    const wide = 'import("stdfaust.lib");\nfreq = hslider("freq", 440, 20, 8000, 0.01);\ngate = button("gate");\nprocess = os.osc(freq) * gate <: _, _, _;\neffect = _, _, _ :> _ <: _, _;\n';
+    const { faust, effect } = await faustParts(fw, compiler, wide, { voices: 2, args: ARGS });
+    // (faustwasm widens both modules to the widest bus)
+    expect([faust.json.outputs, effect.json.outputs, effect.sounding]).toEqual([3, 3, 2]);
+    const host = await ClapHost.load(pluginModule(adapter, faust, effect, { id: 'com.example.wide', name: 'Wide', vendor: 'E', version: '1', voices: 2 }));
+    expect(host.audioOut).toBe(2);
+    host.activate(48000, 128);
+    const out = host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }], []);
+    expect(out.length).toBe(2);
+    expect(out.every((ch) => ch.some((v) => v !== 0))).toBe(true);
   }, 180_000);
 });
