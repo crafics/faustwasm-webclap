@@ -58,6 +58,14 @@ describe("an instrument's effect", () => {
     await expect(faustParts(fw, compiler, `${VOICE}effect = _, _ : notThere;\n`, { voices: 4, args: ARGS })).rejects.toThrow(/effect does not compile/);
   }, 180_000);
 
+  it('that only a comment writes is none: the patch plays without', async () => {
+    const { fw, compiler } = await faustTools();
+    const parts = await faustParts(fw, compiler, `${VOICE}/*\n  effect = _, _ : notThere;\n*/\n`, { voices: 4, args: ARGS });
+    expect(parts.voices).toBe(4);
+    expect(parts.effect.sounding).toBeUndefined();
+    expect(parts.effect.json.outputs).toBe(parts.faust.json.outputs);
+  }, 180_000);
+
   it("gives the plugin its own channels, not the voice's wider bus: a voice of three channels into an effect that gives back two is a stereo plugin", async () => {
     const { fw, compiler, adapter } = await faustTools();
     const wide = 'import("stdfaust.lib");\nfreq = hslider("freq", 440, 20, 8000, 0.01);\ngate = button("gate");\nprocess = os.osc(freq) * gate <: _, _, _;\neffect = _, _, _ :> _ <: _, _;\n';

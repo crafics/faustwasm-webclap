@@ -355,6 +355,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   const instrument = info.voices !== undefined;
   for (const [what, n] of [['inputs', faust.inputs], ['outputs', faust.outputs], ["effect's inputs", effect.inputs], ["effect's outputs", effect.outputs]] as const)
     if (n > MAX_CHANNELS) throw new Error(`${n} ${what} — a plugin has at most ${MAX_CHANNELS} channels a side`);
+  if (!(outputs >= 1 && outputs <= effect.outputs)) throw new Error(`${outputs} outputs of the effect's ${effect.outputs} — a plugin sounds on 1 to all of them`);
   if (instrument && !(Number.isInteger(info.voices) && info.voices! >= 1 && info.voices! <= MAX_VOICES))
     throw new Error(`${info.voices} voices — an instrument has 1 to ${MAX_VOICES}`);
   const { roles, params, ids } = controlsOf(faust, effect, instrument);

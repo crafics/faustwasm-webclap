@@ -62,8 +62,9 @@ export function declaredOf(json: FaustJson): Declared {
 
 
 /** Does the source define a top-level `effect` (Faust's poly convention: one effect over the voices' sum)? A look before
- *  compiling it. A definition inside an environment matches too — then the effect fails to compile, and so does the
- *  patch (faustParts). Not seen: an `effect` that only an imported library defines — such an instrument
+ *  compiling it. One inside a comment matches too — the compiler then finds none, and the patch plays without; one
+ *  inside a `with` or an environment fails the patch (faustParts: Faust does not say "there is none" of it). Not seen:
+ *  an `effect` that only an imported library defines — such an instrument
  *  plays without it (a known limit: asking the compiler instead aborts libfaust uncatchably on a patch without one). */
 export function definesEffect(source: string): boolean {
   return /^[ \t]*effect[ \t]*(\(|=)/m.test(source);
@@ -95,34 +96,33 @@ export async function faustParts(
   // fails it with an exception it cannot catch, "Aborted(…exception catching…)" — and then compile just the patch,
   // which is `patch` already)
   if (!voices || !definesEffect(source)) return { faust: patch, effect: await through(patch.json.outputs), voices: voices || undefined, declared };
-  // (the generator's first compile is the effect alone, as the patch wrote it: its outputs are the effect's own — the
-  // module it hands back is widened to the voice's bus — and its failure is why there is no effect)
-  let alone: Factory | null | undefined;
-  let failure: unknown;
+  // (the generator compiles three times — the effect alone, as the patch wrote it; the voice on the bus both share;
+  // the effect on that bus — and goes on without the effect when one of them fails, with a warning on the console:
+  // what each made and why it failed is kept here. The first one's outputs are the effect's own.)
+  const tries: { made?: Factory | null; failed?: unknown }[] = [];
   const seen: Compiler = Object.create(compiler);
   seen.createPolyDSPFactory = async (name, code, a) => {
-    if (alone !== undefined || failure !== undefined) return compiler.createPolyDSPFactory(name, code, a);
+    const t: (typeof tries)[number] = {};
+    tries.push(t);
     try {
-      return (alone = await compiler.createPolyDSPFactory(name, code, a));
+      return (t.made = await compiler.createPolyDSPFactory(name, code, a));
     } catch (e) {
-      failure = e;
+      t.failed = e;
       throw e;
     }
   };
   const g = new faustwasm.FaustPolyDspGenerator();
-  // (the generator warns of the failure on the console, with its stack, and goes on without the effect: here it is
-  // the error thrown below — said once)
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    await g.compile(seen, 'patch', source, args);
-  } finally {
-    console.warn = warn;
-  }
+  await g.compile(seen, 'patch', source, args);
+  const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const alone = tries[0]?.made;
   if (!g.effectFactory || !alone) {
-    const why = failure instanceof Error ? failure.message : failure !== undefined ? String(failure) : compiler.getErrorMessage();
-    throw new Error(`the patch's effect does not compile${why ? `: ${why}` : ''}`);
+    const at = tries.findIndex((t) => t.failed !== undefined);
+    const why = at < 0 ? compiler.getErrorMessage() : said(tries[at].failed);
+    // (an `effect =` the compiler does not see, in a comment: there is no effect)
+    if (at === 0 && why.includes('undefined symbol : effect')) return { faust: patch, effect: await through(patch.json.outputs), voices, declared };
+    throw new Error(`${at === 1 ? 'the patch does not compile with its effect' : "the patch's effect does not compile"}${why ? `: ${why}` : ''}`);
   }
+  // (never 0: Faust does not compile a program without an output)
   const faust = partOf(g.voiceFactory);
   return { faust, effect: { ...partOf(g.effectFactory), sounding: (JSON.parse(alone.json) as FaustJson).outputs }, voices, declared };
 }
