@@ -567,6 +567,10 @@ describe('what a host asks of the plugin', () => {
     expect(effect.descriptorFields('factory').description).toBe('');
     const said = await pluginOf('import("stdfaust.lib");' + String.fromCharCode(10) + 'declare description "A tone, ünd sö on.";' + String.fromCharCode(10) + 'process = os.osc(440);');
     expect(said.descriptorFields('factory').description).toBe('A tone, ünd sö on.');
+    // (after its presets' table: the description and the presets both read as written)
+    const both = await pluginOf(EFFECT.replace('process', 'declare description "With presets.";' + String.fromCharCode(10) + 'process'), 0, { presets: [{ name: 'A', values: {} }, { name: 'B', values: {} }] });
+    expect(both.descriptorFields('factory').description).toBe('With presets.');
+    expect(both.presets()?.presets.map((p) => p.name)).toEqual(['A', 'B']);
   }, 30_000);
 
   it("the params: the patch's controls (not those the notes and the transport play), with unit and steps", async () => {
