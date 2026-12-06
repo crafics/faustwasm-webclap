@@ -1,6 +1,6 @@
 {
   "name": "@faustwave/faustwasm-webclap",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "A Faust patch as a WebCLAP plugin: an adapter (Rust → wasm) merged with the patch's Faust modules into one module without imports.",
   "keywords": [
     "faust",
@@ -62,7 +62,7 @@
   "scripts": {
     "build:adapter": "node scripts/build-adapter.mjs",
     "build:ts": "tsc -p tsconfig.json && node scripts/build-examples.mjs",
-    "build": "npm run build:adapter && npm run build:ts",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && npm run build:adapter && npm run build:ts",
     "test": "vitest run",
     "validate": "node scripts/validator.mjs",
     "prepublishOnly": "npm run build && npm test"
