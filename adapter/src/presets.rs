@@ -257,7 +257,9 @@ pub(crate) unsafe extern "C" fn entry_init(path: *const c_char) -> bool {
     DESCRIPTOR.manual_url = EMPTY.as_ptr().cast();
     DESCRIPTOR.support_url = EMPTY.as_ptr().cast();
     DESCRIPTOR.version = cfg(260).cast();
-    DESCRIPTOR.description = EMPTY.as_ptr().cast();
+    // (what the patch declares: a text in the block at 304's offset, NUL-terminated; 0: it declares none)
+    let at = cfg_u32(304) as usize;
+    DESCRIPTOR.description = if at != 0 && at < CFG_LEN { cfg(at).cast() } else { EMPTY.as_ptr().cast() };
     DESCRIPTOR.features = ptr::addr_of!(FEATURES).cast();
     // its presets' provider: the plugin's id with ".presets" after it, its name and vendor
     let pid = ptr::addr_of_mut!(PROVIDER_ID).cast::<c_char>();
