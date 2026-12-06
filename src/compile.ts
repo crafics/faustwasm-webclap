@@ -11,7 +11,7 @@
  * faustwasm is the caller's — its module and a compiler of it are handed in, so this package loads none (it runs in a
  * browser as in Node).
  */
-import { pluginDescription, type FaustJson, type FaustPart, type PluginInfo, isDouble } from './plugin.js';
+import { declaredOf, pluginDescription, type Declared, type FaustJson, type FaustPart, type PluginInfo, isDouble } from './plugin.js';
 import { buildPlugin, samplesFor, type Sounds } from './build.js';
 import type { PluginDescription } from './ui.js';
 
@@ -44,21 +44,6 @@ export function voicesOf(json: FaustJson): number {
   return 0;
 }
 
-/** What a patch says of itself: `declare name "…";`, `author`, `version`, `license` — those it declares. */
-export interface Declared {
-  name?: string;
-  author?: string;
-  version?: string;
-  license?: string;
-}
-export function declaredOf(json: FaustJson): Declared {
-  const out: Declared = {};
-  for (const m of json.meta ?? []) for (const key of ['name', 'author', 'version', 'license'] as const) if (typeof m[key] === 'string' && m[key].trim()) out[key] = m[key].trim();
-  // (a patch that declares no name is given its file's by the compiler: not its own word)
-  const fileName = json.meta?.find((m) => typeof m.filename === 'string')?.filename.replace(/[.]dsp$/, '');
-  if (out.name === fileName) delete out.name;
-  return out;
-}
 
 
 /** Does the source define a top-level `effect` (Faust's poly convention: one effect over the voices' sum)? A look before

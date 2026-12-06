@@ -98,10 +98,15 @@ const adapter = { single: read('adapter.wasm'), double: read('adapter-double.was
 
 const { module, info, description, tail } = await compilePlugin(faustwasm, compiler, adapter, source, {
   id: 'com.example.warm-keys', // what is left out the patch's own `declare name / author / version` fill
+  // (its `declare description` is the CLAP descriptor's description)
 }, { args: '-ftz 2' }); // Faust's own arguments; `sounds` for its soundfiles
 const files = pluginPackage(module, licenseText); // a page of its own: pluginPackage(module, licenseText, pageFiles)
 const archive = tar(files); // gzip it: zlib, or a browser's CompressionStream
 ```
+
+A control's CLAP param id by its Faust address — the address a presets file names; a host's module and name are
+only its innermost group's: `paramIdOf(files, '/Patch/filter/cutoff')`, `files` the bundle's (webclap-host's
+`bundleOf`), read from its plugin.json.
 
 Its presets: `presets` beside `id` — see *Presets*. Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
 Playing a plugin — the tail measurement, the tests — goes through

@@ -563,6 +563,10 @@ describe('what a host asks of the plugin', () => {
     // a patch that takes no sound in is an instrument, with voices or without (as faust2clap tells a host)
     expect((await pluginOf('import("stdfaust.lib");' + String.fromCharCode(10) + 'process = os.osc(440);')).descriptor.features).toEqual(['instrument']);
     expect(effect.notes).toBe(false);
+    // its description: what the patch declares (clap_plugin_descriptor.description), else empty
+    expect(effect.descriptorFields('factory').description).toBe('');
+    const said = await pluginOf('import("stdfaust.lib");' + String.fromCharCode(10) + 'declare description "A tone, ünd sö on.";' + String.fromCharCode(10) + 'process = os.osc(440);');
+    expect(said.descriptorFields('factory').description).toBe('A tone, ünd sö on.');
   }, 30_000);
 
   it("the params: the patch's controls (not those the notes and the transport play), with unit and steps", async () => {

@@ -346,6 +346,36 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
   };
 }
 
+/** What a patch says of itself: `declare name "…";`, `author`, `version`, `license`, `description` — those it
+ *  declares (Faust's own metadata, in its JSON's meta). */
+export interface Declared {
+  name?: string;
+  author?: string;
+  version?: string;
+  license?: string;
+  description?: string;
+}
+export function declaredOf(json: FaustJson): Declared {
+  const out: Declared = {};
+  for (const m of json.meta ?? []) for (const key of ['name', 'author', 'version', 'license', 'description'] as const) if (typeof m[key] === 'string' && m[key].trim()) out[key] = m[key].trim();
+  // (a patch that declares no name is given its file's by the compiler: not its own word)
+  const fileName = json.meta?.find((m) => typeof m.filename === 'string')?.filename.replace(/[.]dsp$/, '');
+  if (out.name === fileName) delete out.name;
+  return out;
+}
+
+/** A control's CLAP param id by its Faust address (`/Patch/filter/cutoff`), as the package's plugin.json says it (its
+ *  PluginDescription, the bundle's files as webclap-host's bundleOf gives them) — the address a presets file names; a
+ *  host's module and name are only its innermost group's. An address the plugin has no control at: an error naming it. */
+export function paramIdOf(files: ReadonlyMap<string, Uint8Array>, address: string): number {
+  const raw = files.get('plugin.json');
+  if (!raw) throw new Error('the bundle has no plugin.json — the addresses are said there (faustwave build plugin writes it)');
+  const description = JSON.parse(new TextDecoder().decode(raw)) as PluginDescription;
+  const p = description.params.find((q) => q.address === address);
+  if (!p) throw new Error(`no control at ${address} — it has ${description.params.map((q) => q.address).join(', ') || 'none'}`);
+  return p.id;
+}
+
 /** The adapter with the patch's facts written into its config block (a copy). */
 /** (`outputs`: the channels of the plugin's port — the effect's sounding ones) */
 export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJson, info: PluginInfo, outputs = effect.outputs): Uint8Array {
@@ -376,6 +406,10 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     if (unknown.length) throw new Error(`preset "${p.name}": the patch has no control ${unknown.join(', ')}`);
   }
   if (new Set(presets.map((p) => p.name)).size !== presets.length) throw new Error('two presets share a name');
+  // its description (clap_plugin_descriptor.description): what the patch declares, a text after the presets
+  const description = declaredOf(faust).description ?? '';
+  const descriptionAt = presetsAt + presets.length * presetSize;
+  if (description && descriptionAt + new TextEncoder().encode(description).length + 1 > CFG_LEN) throw new Error('its description does not fit beside its controls and presets — a shorter one');
 
   const cfg = new Uint8Array(CFG_LEN);
   const d = new DataView(cfg.buffer);
@@ -416,6 +450,8 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   d.setFloat64(288, -1, true);
   d.setUint32(296, info.ui?.width ?? 0, true);
   d.setUint32(300, info.ui?.height ?? 0, true);
+  d.setUint32(304, description ? descriptionAt : 0, true);
+  if (description) text(description, descriptionAt, CFG_LEN - descriptionAt);
   d.setUint32(316, midiChannelOf(faust), true);
   // each key's frequency as faustwasm computes it (FaustWebAudioDspVoice.midiToFreq), to the last bit
   for (let key = 0; key < 128; key++) d.setFloat64(CFG_FREQ + 8 * key, 440 * 2 ** ((key - 69) / 12), true);
