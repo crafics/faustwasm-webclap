@@ -13,7 +13,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compilePlugin, faustParts, voicesOf } from '../src/compile.js';
-import { ClapHost, conformance, type ClapEvent } from '@faustwave/webclap-host';
+import { ClapHost, validate, type ClapEvent } from '@faustwave/webclap-host';
 import { isDouble, paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
 import { faustTools } from './faust.js';
 import { measureTail } from '../src/tail.js';
@@ -683,7 +683,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     paged.process();
     expect(paged.value(brightId)).toBe(400);
     // the validator's three preset tests
-    const results = await conformance(await bytesOf(SYNTH, 2, { presets }), { only: ['preset-discovery-crawl', 'preset-discovery-descriptor-consistency', 'preset-discovery-load'] });
+    const results = await validate(await bytesOf(SYNTH, 2, { presets }), { only: ['preset-discovery-crawl', 'preset-discovery-descriptor-consistency', 'preset-discovery-load'] });
     expect(results.map((r) => [r.test, r.status, r.details])).toEqual([
       ['preset-discovery-crawl', 'passed', undefined],
       ['preset-discovery-descriptor-consistency', 'passed', undefined],
@@ -697,7 +697,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect(synced.loadPreset(synced.presets()!.presets[0])).toBe(true);
     expect(synced.value(run.id)).toBe(1);
     // a plugin without presets offers no factory: the tests skip
-    expect((await conformance(await bytesOf(SYNTH, 2), { only: ['preset-discovery-crawl'] }))[0].status).toBe('skipped');
+    expect((await validate(await bytesOf(SYNTH, 2), { only: ['preset-discovery-crawl'] }))[0].status).toBe('skipped');
     expect((await pluginOf(SYNTH, 2)).presets()).toBeNull();
     // a preset naming a control the patch lacks, or two of one name: refused at the build
     await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'X', values: { '/nope': 1 } }] })).rejects.toThrow('the patch has no control /nope');
@@ -1302,12 +1302,12 @@ describe("the memory: a module's own, no maximum declared - it grows as its inst
   }, 120_000);
 });
 
-describe("clap-validator's tests, carried over (src/conformance.ts): each patch kind passes them", () => {
+describe("clap-validator's tests, carried over (webclap-host's validate): each patch kind passes them", () => {
   // (a patch with bargraphs: read-only params, which the validator sets none of)
   const METERED = 'import("stdfaust.lib");\nprocess = _ <: attach(_, an.amp_follower(0.1) : hbargraph("level", 0, 1));';
   for (const [kind, source, voices] of [['an effect', EFFECT, undefined], ['an instrument with its effect', SYNTH, 2], ['an instrument without', PLAIN, 4], ['an effect with a bargraph', METERED, undefined]] as const) {
     it(kind, async () => {
-      const results = await conformance(await bytesOf(source, voices));
+      const results = await validate(await bytesOf(source, voices));
       const failed = results.filter((x) => x.status === 'failed').map((x) => x.test);
       // (the patch with a bargraph failed param-set-wrong-namespace while a bargraph was a read-only param - P0; since
       // E2 a bargraph is no param, told the page only)

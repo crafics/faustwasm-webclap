@@ -78,7 +78,7 @@ description, gestures. It speaks the page messages the adapter defines.
 | T0 | the plugins of the starting point (`5de043b`) as reference: the same input through old and new, the same output — a change of sound only when named |
 | T1 | the lifecycle by clap-helpers' rules on every way this package plays a plugin (`test/lifecycle.ts`) |
 | T2 | each kind of patch through the native clap-validator and the wclap-bridge (`npm run validate`, `test/native.test.ts`) |
-| T3 | the carried-over validator tests (`conformance`) say what the native one says |
+| T3 | the carried-over validator tests (webclap-host's `validate`) say what the native one says |
 | T4 | the plugins in other hosts: the wclap-bridge (native), WebCLAP's browser-test-host, openDAW |
 | T5 | (webclap-host's) WCLAPs of other toolchains through the host |
 | T6 | the same patch, sample for sample, as faustwasm plays it |
