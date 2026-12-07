@@ -23,17 +23,21 @@ export function soundOf(buffer: { sampleRate: number; numberOfChannels: number; 
   return { sampleRate: buffer.sampleRate, channels: Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c).slice()) };
 }
 
-/** The samples of a patch: each soundfile at its zone, its parts by the names its url gives, from `sounds`. Throws for a
- *  name `sounds` does not have. */
-export function samplesFor(faust: FaustJson, sounds: Sounds): PluginSample[] {
-  return soundfilesOf(faust).map((sf) => ({
-    index: sf.index,
-    parts: sf.names.map((n) => {
-      const s = sounds[n];
-      if (!s) throw new Error(`the patch plays "${n}" — no such sound was given`);
-      return s;
-    }),
-  }));
+/** The samples of a patch: each soundfile at its zone, its parts by the names its url gives, from `sounds` — the
+ *  "faust" module's (the voices'), then an instrument's `effect`'s, each in its own module. Throws for a name `sounds`
+ *  does not have. */
+export function samplesFor(faust: FaustJson, sounds: Sounds, effect?: FaustJson): PluginSample[] {
+  const of = (json: FaustJson, inEffect: boolean): PluginSample[] =>
+    soundfilesOf(json).map((sf) => ({
+      index: sf.index,
+      ...(inEffect ? { effect: true } : {}),
+      parts: sf.names.map((n) => {
+        const s = sounds[n];
+        if (!s) throw new Error(`the patch plays "${n}" — no such sound was given`);
+        return s;
+      }),
+    }));
+  return [...of(faust, false), ...(effect ? of(effect, true) : [])];
 }
 
 /** The plugin of `faust` and `effect` as `info` names it, its `samples` in it, its tail measured (`silent`: it went

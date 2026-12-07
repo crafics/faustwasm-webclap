@@ -7,21 +7,24 @@
  * A patch's samples carried in its plugin: a host need have no file system (a web host
  * has none), so the decoded samples lie in the module itself — one data segment above the memory the module had, its
  * place written into the config block (308 at, 312 length). The adapter makes faustwasm's soundfile structures from it
- * as it starts (adapter/src/samples.rs) and gives each voice the pointer, as faustwasm does after `init`.
+ * as it starts (adapter/src/samples.rs) and gives each the pointer after its `init`, as faustwasm does: a soundfile of
+ * the "faust" module to every voice, one of an instrument's effect to its effect (faustwasm gives the voices alone).
  *
  * The segment's layout (little endian; the adapter reads it):
- *   0 count u32 | count × { 0 index u32 (the soundfile's zone in the "faust" module's DSP), 4 parts u32, 8 channels u32
- *                           (the most of its parts, at least 1), 12 table u32 (where its parts' entries are, from 0) }
+ *   0 count u32 | count × { 0 index u32 (the soundfile's zone in its module's DSP), 4 parts u32, 8 channels u32
+ *                           (the most of its parts, at least 1), 12 table u32 (where its parts' entries are, from 0),
+ *                           16 module u32 (0 the "faust" module's - the voices' -, 1 the effect's) }
  *   each part's entry { 0 length u32 (frames), 4 sample rate u32, 8 channels u32, 12 data u32 (from 0: its channels'
  *   samples one after another, f32) }
  */
 
 import { Reader, sleb32, uleb } from './leb.js';
 
-/** One soundfile of the patch: its zone in the "faust" module's DSP and its parts (`soundfile("x[url:{'a';'b'}]", n)`
+/** One soundfile of the patch: its zone in its module's DSP — the "faust" module's, or the effect's (`effect`) — and its parts (`soundfile("x[url:{'a';'b'}]", n)`
  *  names two), each decoded — what faustwasm's AudioData holds. */
 export interface PluginSample {
   index: number;
+  effect?: boolean;
   parts: { sampleRate: number; channels: Float32Array[] }[];
 }
 
@@ -29,6 +32,9 @@ export interface PluginSample {
 export const MAX_SOUNDFILE_PARTS = 256;
 /** The soundfiles a plugin carries (adapter/src/samples.rs MAX_SOUNDFILES). */
 export const MAX_SOUNDFILES = 16;
+
+/** A soundfile's entry in the segment, in bytes. */
+const ENTRY = 20;
 
 /** The samples as the segment the adapter reads. */
 export function samplesBlob(samples: PluginSample[]): Uint8Array<ArrayBuffer> {
@@ -39,7 +45,7 @@ export function samplesBlob(samples: PluginSample[]): Uint8Array<ArrayBuffer> {
     if (!s.parts.length) throw new Error('a soundfile without parts');
     if (s.parts.length > MAX_SOUNDFILE_PARTS) throw new Error(`a soundfile of ${s.parts.length} parts — faustwasm holds ${MAX_SOUNDFILE_PARTS}`);
   }
-  const head = 4 + samples.length * 16;
+  const head = 4 + samples.length * ENTRY;
   const tables = samples.reduce((n, s) => n + s.parts.length * 16, 0);
   const data = samples.reduce((n, s) => n + s.parts.reduce((m, p) => m + p.channels.reduce((k, c) => k + c.length * 4, 0), 0), 0);
   const out = new Uint8Array(head + tables + data);
@@ -48,10 +54,12 @@ export function samplesBlob(samples: PluginSample[]): Uint8Array<ArrayBuffer> {
   let table = head;
   let at = head + tables;
   samples.forEach((s, k) => {
-    d.setUint32(4 + k * 16, s.index, true);
-    d.setUint32(8 + k * 16, s.parts.length, true);
-    d.setUint32(12 + k * 16, Math.max(1, ...s.parts.map((p) => p.channels.length)), true);
-    d.setUint32(16 + k * 16, table, true);
+    const e = 4 + k * ENTRY;
+    d.setUint32(e, s.index, true);
+    d.setUint32(e + 4, s.parts.length, true);
+    d.setUint32(e + 8, Math.max(1, ...s.parts.map((p) => p.channels.length)), true);
+    d.setUint32(e + 12, table, true);
+    d.setUint32(e + 16, s.effect ? 1 : 0, true);
     for (const p of s.parts) {
       const frames = p.channels[0]?.length ?? 0;
       d.setUint32(table, frames, true);

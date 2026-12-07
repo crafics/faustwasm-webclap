@@ -19,6 +19,16 @@ describe('the samples of a patch', () => {
     const snare = sound(48000);
     expect(samplesFor(json, { 'snare.wav': snare, 'kick.wav': kick })).toEqual([{ index: 4, parts: [kick, snare] }]);
   });
+  it("an instrument's effect's soundfiles after the voices', each said to be the effect's (its zone is in the effect's module)", () => {
+    const kick = sound(44100);
+    const snare = sound(48000);
+    const room = sound(48000);
+    const effect = { ui: [{ type: 'vgroup', label: 'p', items: [{ type: 'soundfile', label: 'ir', url: "{'room.wav'}", address: '/p/ir', index: 8 }] }] } as never;
+    expect(samplesFor(json, { 'kick.wav': kick, 'snare.wav': snare, 'room.wav': room }, effect)).toEqual([
+      { index: 4, parts: [kick, snare] },
+      { index: 8, effect: true, parts: [room] },
+    ]);
+  });
   it('a name it was not given: said, with the name', () => {
     expect(() => samplesFor(json, { 'kick.wav': sound(44100) })).toThrow('the patch plays "snare.wav" — no such sound was given');
   });

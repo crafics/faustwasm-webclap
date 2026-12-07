@@ -18,6 +18,7 @@ import { isDouble, nameLabel, paramId, pluginDescription, pluginModule, soundfil
 import { faustTools } from './faust.js';
 import { measureTail } from '../src/tail.js';
 import { samplesBlob } from '../src/samples.js';
+import { samplesFor } from '../src/build.js';
 import { presetMessage, readState, valueMessage } from '../src/gui.js';
 import { numberText, valueTextOf } from '../src/text.js';
 
@@ -65,10 +66,7 @@ type Sounds = Record<string, { sampleRate: number; audioBuffer: Float32Array[] }
 
 async function bytesOf(source: string, voices?: number, extra: Partial<PluginInfo> = {}, sounds: Sounds = {}): Promise<Uint8Array<ArrayBuffer>> {
   const { faust, effect } = await partsOf(source, voices);
-  const samples = soundfilesOf(faust.json).map((sf) => ({
-    index: sf.index,
-    parts: sf.names.map((n) => ({ sampleRate: sounds[n].sampleRate, channels: sounds[n].audioBuffer })),
-  }));
+  const samples = samplesFor(faust.json, Object.fromEntries(Object.entries(sounds).map(([n, x]) => [n, { sampleRate: x.sampleRate, channels: x.audioBuffer }])), effect.json);
   const bytes = pluginModule(adapter, faust, effect, {
     id: 'com.example.test.patch',
     name: 'Patch',
@@ -205,6 +203,28 @@ process = part, at : soundfile("smp[url:{'a.wav';'b.wav'}]", 2) : !, !, *(gain *
     const { worst, peak } = await compare(host, SAMPLER, 140, 2, notes, sounds);
     expect(peak).toBeGreaterThan(0.05);
     expect(worst).toBe(0);
+  }, 30_000);
+
+  it("an instrument whose effect plays a sample: the effect's soundfile carried and given to the effect (faustwasm gives it to the voices alone)", async () => {
+    // (the voices silent - no note; what sounds is the effect's sample, from its first frame, then its last frame held)
+    const EFFECT_SAMPLER = `declare options "[nvoices:2]";
+import("stdfaust.lib");
+freq = hslider("freq", 440, 20, 8000, 0.01);
+gain = hslider("gain", 0.5, 0, 1, 0.01);
+gate = button("gate");
+process = os.osc(freq) * gain * gate <: _, _;
+play = 0, ba.time : soundfile("fx[url:{'e.wav'}]", 1) : !, !, _;
+effect = +(play), +(play);
+`;
+    const frames = 3000;
+    const sample = Float32Array.from({ length: frames }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 330 * i) / 48000));
+    const host = await pluginOf(EFFECT_SAMPLER, 2, {}, { 'e.wav': { sampleRate: 48000, audioBuffer: [sample] } });
+    const blocks = Math.ceil((frames + 2 * BLOCK) / BLOCK);
+    const out: number[] = [];
+    for (let b = 0; b < blocks; b++) out.push(...host.process([], [])[0]);
+    let worst = 0;
+    out.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - sample[Math.min(i, frames - 1)]))));
+    expect(worst).toBeLessThan(1e-6);
   }, 30_000);
 
   it("the maths faustwasm gives a patch, as it computes them — abs of an int, isnan, round (half up), remainder (by that round)", async () => {
@@ -500,6 +520,10 @@ ${EFFECT}`;
     expect(voicesOf({ size: 0, inputs: 0, outputs: 1, ui: [], meta: [{ nvoices: '8' }] })).toBe(8);
     // a patch that plays a sample it was not given: said, not built silent
     await expect(compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, `process = 0, 0 : soundfile("s[url:{'x.wav'}]", 1) : !, !, _;`, { id: 'a.b', name: 'S', vendor: 'E', version: '1' })).rejects.toThrow('the patch plays "x.wav"');
+    // (and one its instrument's effect plays: the effect's samples are the plugin's too)
+    const N = String.fromCharCode(10);
+    const effectPlays = ['declare options "[nvoices:2]";', 'import("stdfaust.lib");', 'freq = hslider("freq", 440, 20, 8000, 0.01);', 'gain = hslider("gain", 0.5, 0, 1, 0.01);', 'gate = button("gate");', 'process = os.osc(freq) * gain * gate <: _, _;', `play = 0, ba.time : soundfile("fx[url:{'e.wav'}]", 1) : !, !, _;`, 'effect = +(play), _;'].join(N);
+    await expect(compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, effectPlays, { id: 'a.b', name: 'S', vendor: 'E', version: '1' })).rejects.toThrow('the patch plays "e.wav"');
   }, 60_000);
 });
 

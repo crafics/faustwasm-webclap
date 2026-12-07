@@ -11,8 +11,10 @@ pub(crate) const MAX_SOUNDFILES: usize = 16;
 pub(crate) const SF_PARTS: usize = 256;
 pub(crate) const SF_EMPTY_FRAMES: usize = 1024;
 pub(crate) const SF_EMPTY_RATE: i64 = 44100;
-/** Each soundfile: its zone in the "faust" module's DSP, and its structure. */
-pub(crate) static mut SOUNDFILES: [(u32, u32); MAX_SOUNDFILES] = [(0, 0); MAX_SOUNDFILES];
+/** Each soundfile: its zone in its module's DSP, its structure, and whether that module is the effect (else the voices'). */
+pub(crate) static mut SOUNDFILES: [(u32, u32, bool); MAX_SOUNDFILES] = [(0, 0, false); MAX_SOUNDFILES];
+/** A soundfile's entry in the segment, in bytes (faustwasm-webclap samples.ts). */
+const ENTRY: usize = 20;
 pub(crate) static mut N_SOUNDFILES: usize = 0;
 /** The soundfiles are the module's (read only): made by the first instance, every voice of every instance points at them. */
 pub(crate) static mut SOUNDFILES_MADE: bool = false;
@@ -36,7 +38,7 @@ pub(crate) unsafe fn make_soundfiles() -> bool {
     let n = (rd(base) as usize).min(MAX_SOUNDFILES);
     let mut k = 0;
     while k < n {
-        let e = base + 4 + k * 16;
+        let e = base + 4 + k * ENTRY;
         let parts = (rd(e + 4) as usize).min(SF_PARTS);
         let chans = (rd(e + 8) as usize).max(1);
         let table = base + rd(e + 12) as usize;
@@ -95,12 +97,24 @@ pub(crate) unsafe fn make_soundfiles() -> bool {
             offset += frames;
             p += 1;
         }
-        SOUNDFILES[k] = (rd(e), head as u32);
+        SOUNDFILES[k] = (rd(e), head as u32, rd(e + 16) == 1);
         k += 1;
     }
     N_SOUNDFILES = n;
     SOUNDFILES_MADE = true;
     true
+}
+
+/** The soundfiles of one module — the voices' or the effect's — written into a DSP of it at their zones. */
+unsafe fn give_soundfiles(dsp: u32, effect: bool) {
+    let mut k = 0;
+    while k < N_SOUNDFILES {
+        let (zone, head, of_effect) = SOUNDFILES[k];
+        if of_effect == effect {
+            ptr::write_unaligned((dsp + zone) as *mut u32, head);
+        }
+        k += 1;
+    }
 }
 
 pub(crate) unsafe fn start(s: &mut Inst, sample_rate: i32, fresh: bool) {
@@ -111,14 +125,12 @@ pub(crate) unsafe fn start(s: &mut Inst, sample_rate: i32, fresh: bool) {
         let dsp = s.voices[v].dsp;
         s.voices[v] = Voice { dsp, ..SILENT };
         // (its soundfiles after its init, as faustwasm gives them — all voices the same)
-        let mut k = 0;
-        while k < N_SOUNDFILES {
-            ptr::write_unaligned((dsp + SOUNDFILES[k].0) as *mut u32, SOUNDFILES[k].1);
-            k += 1;
-        }
+        give_soundfiles(dsp, false);
         v += 1;
     }
     effect_init(s.effect, sample_rate);
+    // (an instrument's effect its own, after its init — faustwasm gives the voices alone, the effect's zone stayed empty)
+    give_soundfiles(s.effect, true);
     let mut i = 0;
     while i < params() {
         apply(s, i, if fresh { cfg_f64(param(i) + 24) } else { s.values[i] });
