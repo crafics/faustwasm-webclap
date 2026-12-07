@@ -9,8 +9,8 @@ use crate::*;
 // 0 magic[8] | 8 flags (1: an instrument) | 12 faust_size | 16 effect_size | 20 voices | 24 faust_in | 28 faust_out | 32 out
 // 36 freq | 40 gain | 44 gate | 48 menus u32, 52 their table u32 | 56 key | 60 vel  (indices in the "faust" module, NONE when absent)
 // 64 params | 68 id[64] | 132 name[64] | 196 vendor[64] | 260 version[16] | 276 presets u32, 280 their table u32
-// 284 ui u32 (1: the package carries a page — clap.gui + clap.webview) | 288 tail f64 (seconds; < 0: endless)
-// 296 ui width u32 | 300 ui height u32 | 304 the description u32 (its text's offset, after the presets' table; 0: none)
+// 284 gui u32 (1: the package carries a GUI — clap.gui + clap.webview) | 288 tail f64 (seconds; < 0: endless)
+// 296 gui width u32 | 300 gui height u32 | 304 the description u32 (its text's offset, after the presets' table; 0: none)
 // 308 samples u32, 312 their length u32 — the segment of the patch's soundfiles (faustwasm-webclap samples.ts; 0, 0 without)
 // 316 the patch's MIDI channel u32 ([midichannel:N]: 1..16; 0 every channel)
 // 320 freq[128] f64 — each MIDI key's frequency as faustwasm computes it (its pow, not ours: the same last bit)
@@ -97,6 +97,6 @@ pub(crate) unsafe fn index_of(id: u32) -> usize {
     }
     usize::MAX
 }
-pub(crate) unsafe fn has_ui() -> bool {
+pub(crate) unsafe fn has_gui() -> bool {
     cfg_u32(284) & 1 != 0
 }

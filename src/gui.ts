@@ -6,9 +6,9 @@
 /**
  * The page's side of a plugin: what a page (the plugin's `index.html`, in the host's webview) needs to show the plugin
  * and to play its controls. One module without imports — the command puts it into the bundle as
- * `faustwasm-webclap-ui.js`, beside `plugin.json` (the plugin's description):
+ * `@faustwave/faustwasm-webclap/gui` bundled into it, beside `plugin.json` (the plugin's description):
  *
- *   import { connect } from './faustwasm-webclap-ui.js';
+ *   import { connect } from '@faustwave/faustwasm-webclap/gui';
  *   const plugin = await connect();
  *   plugin.host;                           // the host's own name: a page may look at home in it
  *   plugin.onState((state) => …);          // every picture: the params' values (the bargraphs' too), the transport
@@ -173,7 +173,7 @@ export function readState(bytes: ArrayBuffer | ArrayBufferView, description?: Pi
 export type ParamRef = ParamDescription | number | string;
 
 /** The plugin, from its page. */
-export class PluginUi {
+export class PluginGui {
   /** The host the plugin is in, by the name the host gives itself ("openDAW", "Bitwig Studio" …) — '' when it was not
    *  told. A page may look at home by it. */
   host = '';
@@ -268,9 +268,9 @@ export class PluginUi {
 
 /** The plugin this page belongs to: its description read (`plugin.json` beside the page), the talk with it begun, the
  *  host it is in asked for. */
-export async function connect(): Promise<PluginUi> {
+export async function connect(): Promise<PluginGui> {
   const description = (await (await fetch(new URL('plugin.json', document.baseURI))).json()) as PluginDescription;
-  const plugin = new PluginUi(description, (message) => window.parent.postMessage(message.buffer, '*'));
+  const plugin = new PluginGui(description, (message) => window.parent.postMessage(message.buffer, '*'));
   await plugin.whichHost();
   return plugin;
 }

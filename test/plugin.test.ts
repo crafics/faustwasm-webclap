@@ -18,7 +18,7 @@ import { isDouble, paramId, pluginDescription, pluginModule, soundfilesOf, withT
 import { faustTools } from './faust.js';
 import { measureTail } from '../src/tail.js';
 import { samplesBlob } from '../src/samples.js';
-import { presetMessage, readState, valueMessage } from '../src/ui.js';
+import { presetMessage, readState, valueMessage } from '../src/gui.js';
 import { numberText, valueTextOf } from '../src/text.js';
 
 const SR = 48000;
@@ -674,7 +674,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect(host.toldHost.presetErrors).toEqual(['OS error code 0: faustwasm-webclap: no such preset of this plugin']);
     // its page's preset bar loads one the same way — every value at once, the host told (a rescan) — in a host that
     // never asks for its presets too; one it does not have, dropped
-    const paged = await pluginOf(SYNTH, 2, { presets, ui: { width: 400, height: 300 } });
+    const paged = await pluginOf(SYNTH, 2, { presets, gui: { width: 400, height: 300 } });
     expect(paged.fromPage(presetMessage(1))).toBe(true);
     expect([paged.value(brightId), paged.value(echoId)]).toEqual([400, 0.8]);
     expect(paged.rescansAsked).toBe(1);
@@ -856,7 +856,7 @@ process = _ * level * fs * att * hid : hbargraph("meter", 0, 1);`);
 
   it('the page: clap.gui with the webview API and clap.webview/3 when the package carries one — its values and gestures reach the host', async () => {
     expect((await pluginOf(SYNTH, 2)).page).toBe(false);
-    const host = await pluginOf(SYNTH, 2, { ui: { width: 640, height: 360 } });
+    const host = await pluginOf(SYNTH, 2, { gui: { width: 640, height: 360 } });
     expect(host.page).toBe(true);
     // a file: URI under the bundle's path the host gave at init — a host maps it to where the bundle's files are
     expect(host.pageUri()).toBe('file:///plugin.wclap/index.html');
@@ -1082,7 +1082,7 @@ effect = _, _ : attach(_, 0.75 : hbargraph("fxout", 0, 1)), _;`;
     // page is told them; the effect's, then the voice's
     expect(described.bargraphs.map((b) => b.label)).toEqual(['fxout', 'lfo']);
     expect([...described.params, ...described.bargraphs].every((p) => p.address.startsWith('/') && p.address.endsWith('/' + p.label))).toBe(true);
-    const host = await pluginOf(source, 2, { ui: { width: 640, height: 360 } });
+    const host = await pluginOf(source, 2, { gui: { width: 640, height: 360 } });
     expect(host.params.map((p) => p.id)).toEqual(described.params.map((p) => p.id));
     expect(host.params.some((p) => p.readonly)).toBe(false);
     const [fx, lfo] = described.bargraphs;
@@ -1119,7 +1119,7 @@ process = os.osc(2) : hbargraph("lfo", -1, 1);`);
   }, 30_000);
 
   it("a hand's long drag while the host does not process: its begin, its last value and its end reach the host, a flush asked", async () => {
-    const host = await pluginOf(SYNTH, 2, { ui: { width: 640, height: 360 } });
+    const host = await pluginOf(SYNTH, 2, { gui: { width: 640, height: 360 } });
     const id = host.params[0].id;
     const message = (kind: number, value?: number) => {
       const b = new Uint8Array(value === undefined ? 5 : 13);
@@ -1143,7 +1143,7 @@ process = os.osc(2) : hbargraph("lfo", -1, 1);`);
   }, 30_000);
 
   it('the page asks how things stand (a message of kind 0) and is told at once: playing, tempo, beat, every value', async () => {
-    const host = await pluginOf(SYNTH, 2, { ui: { width: 640, height: 360 } });
+    const host = await pluginOf(SYNTH, 2, { gui: { width: 640, height: 360 } });
     const told = () => {
       expect(host.fromPage(new Uint8Array([0]))).toBe(true);
       const b = host.toPage.at(-1)!;

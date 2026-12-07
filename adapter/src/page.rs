@@ -205,10 +205,10 @@ pub(crate) unsafe extern "C" fn plugin_get_extension(_p: *const clap_plugin, id:
     if streq(id, b"clap.remote-controls/2\0") && page_at(0).is_some() {
         return ptr::addr_of!(REMOTE_CONTROLS).cast();
     }
-    if has_ui() && streq(id, b"clap.gui\0") {
+    if has_gui() && streq(id, b"clap.gui\0") {
         return ptr::addr_of!(GUI).cast();
     }
-    if has_ui() && streq(id, b"clap.webview/3\0") {
+    if has_gui() && streq(id, b"clap.webview/3\0") {
         return ptr::addr_of!(WEBVIEW).cast();
     }
     // its own presets loaded by a host (ext/preset-load.h; the draft id as hosts of CLAP 1.1 ask for it)

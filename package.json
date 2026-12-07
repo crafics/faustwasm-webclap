@@ -1,6 +1,6 @@
 {
   "name": "@faustwave/faustwasm-webclap",
-  "version": "0.2.8",
+  "version": "1.0.0",
   "description": "A Faust patch as a WebCLAP plugin: an adapter (Rust → wasm) merged with the patch's Faust modules into one module without imports.",
   "keywords": [
     "faust",
@@ -28,9 +28,9 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./ui": {
-      "types": "./dist/ui.d.ts",
-      "default": "./dist/ui.js"
+    "./gui": {
+      "types": "./dist/gui.d.ts",
+      "default": "./dist/gui.js"
     },
     "./examples": {
       "types": "./dist/examples.d.ts",
