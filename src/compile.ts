@@ -60,12 +60,14 @@ export function definesEffect(source: string): boolean {
  * group already, so a patch whose controls lie in one group of their own (`/space/size`) had no name in front, and one
  * without `declare name` the compiler's (`/patch/…`). In the group every address starts with the name
  * (`/Wander_Ring/space/size`) — Faust's own top group, said outright; a part already in it is left as it is (`wrap`).
- * The patch in an environment, as faustwasm's poly generator puts it: its declarations and imports hold there.
+ * The patch in an environment, as faustwasm's poly generator puts it: its declarations and imports hold there. A patch
+ * that declares no name is given it (`declared: false`): a module's name is then its own whatever the compiler's name is
+ * (an IDE's is an identifier of its own) — the name a control's path leaves out (plugin.ts itemsOf).
  */
-export function namedSource(source: string, name: string, wrap: { process: boolean; effect?: boolean }): string {
+export function namedSource(source: string, name: string, wrap: { process: boolean; effect?: boolean }, declared = true): string {
   const label = nameLabel(name);
   const part = (symbol: string, wrapped: boolean) => `${symbol} = ${wrapped ? `vgroup("${label}", faustwave_patch.${symbol})` : `faustwave_patch.${symbol}`};\n`;
-  return `faustwave_patch = environment {\n${source}\n};\n` + part('process', wrap.process) + (wrap.effect === undefined ? '' : part('effect', wrap.effect));
+  return (declared ? '' : `declare name "${label}";\n`) + `faustwave_patch = environment {\n${source}\n};\n` + part('process', wrap.process) + (wrap.effect === undefined ? '' : part('effect', wrap.effect));
 }
 
 /** Whether a module's controls already lie in a group of `label` (its top, one group of that name). */
@@ -96,18 +98,18 @@ export async function faustParts(
   const voices = options.voices ?? voicesOf(patch.json);
   const declared = declaredOf(patch.json);
   const label = nameLabel(declared.name ?? options.name ?? 'patch');
-  // (the patch alone — in its name's group, unless it is there already; compiled under the name: a module's name is its
-  // top group's, where the patch declares none — what a control's path leaves out, plugin.ts itemsOf)
-  const alone = async () => (namedAs(patch.json, label) ? patch : partOf(await compiler.createPolyDSPFactory(label, namedSource(source, label, { process: true }), args)));
+  // (the patch alone — in its name's group, unless it is there already)
+  const own = declared.name !== undefined;
+  const alone = async () => (namedAs(patch.json, label) ? patch : partOf(await compiler.createPolyDSPFactory('patch', namedSource(source, label, { process: true }, own), args)));
   // (an effect, or an instrument without an `effect`: faustwasm's poly generator would try the effect anyway — libfaust
   // fails it with an exception it cannot catch, "Aborted(…exception catching…)" — and then compile just the patch,
   // which is `patch` already)
   if (!voices || !definesEffect(source)) return { faust: await alone(), effect: await through(patch.json.outputs), voices: voices || undefined, declared };
-  const first = await generated(faustwasm, compiler, 'patch', source, args);
+  const first = await generated(faustwasm, compiler, source, args);
   // (an `effect =` the compiler does not see, in a comment: there is no effect)
   if (!first) return { faust: await alone(), effect: await through(patch.json.outputs), voices, declared };
   const wrap = { process: !namedAs(first.faust.json, label), effect: !namedAs(first.effect.json, label) };
-  const made = wrap.process || wrap.effect ? (await generated(faustwasm, compiler, label, namedSource(source, label, wrap), args))! : first;
+  const made = wrap.process || wrap.effect ? (await generated(faustwasm, compiler, namedSource(source, label, wrap, own), args))! : first;
   return { ...made, voices, declared };
 }
 
@@ -115,7 +117,7 @@ export async function faustParts(
  *  (The generator compiles three times — the effect alone, as the patch wrote it; the voice on the bus both share; the
  *  effect on that bus — and goes on without the effect when one of them fails, with a warning on the console: what each
  *  made and why it failed is kept here. The first one's outputs are the effect's own.) */
-async function generated(faustwasm: Faustwasm, compiler: Compiler, name: string, source: string, args: string): Promise<{ faust: FaustPart; effect: FaustPart } | null> {
+async function generated(faustwasm: Faustwasm, compiler: Compiler, source: string, args: string): Promise<{ faust: FaustPart; effect: FaustPart } | null> {
   const partOf = (f: Factory | null): FaustPart => {
     if (!f) throw new Error(compiler.getErrorMessage() || 'the patch did not compile');
     return { code: new Uint8Array(f.code), json: JSON.parse(f.json) as FaustJson };
@@ -133,7 +135,7 @@ async function generated(faustwasm: Faustwasm, compiler: Compiler, name: string,
     }
   };
   const g = new faustwasm.FaustPolyDspGenerator();
-  await g.compile(seen, name, source, args);
+  await g.compile(seen, 'patch', source, args);
   const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const alone = tries[0]?.made;
   if (!g.effectFactory || !alone) {
