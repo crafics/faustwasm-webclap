@@ -67,11 +67,13 @@ export function definesEffect(source: string): boolean {
 export function namedSource(source: string, name: string, wrap: { process: boolean; effect?: boolean }, declared = true): string {
   const label = nameLabel(name);
   const part = (symbol: string, wrapped: boolean) => `${symbol} = ${wrapped ? `vgroup("${label}", faustwave_patch.${symbol})` : `faustwave_patch.${symbol}`};\n`;
-  return (declared ? '' : `declare name "${label}";\n`) + `faustwave_patch = environment {\n${source}\n};\n` + part('process', wrap.process) + (wrap.effect === undefined ? '' : part('effect', wrap.effect));
+  // (all of it before the patch's first line, on that line: libfaust's errors name the patch's own lines)
+  return (declared ? '' : `declare name "${label}"; `) + `faustwave_patch = environment { ${source}\n};\n` + part('process', wrap.process) + (wrap.effect === undefined ? '' : part('effect', wrap.effect));
 }
 
-/** Whether a module's controls already lie in a group of `label` (its top, one group of that name). */
-const namedAs = (json: FaustJson, label: string) => json.ui.length === 1 && json.ui[0].label === label;
+/** Whether a module's controls already lie in a group of `label` (its top, one group of that name): a part `namedSource`
+ *  leaves as it is. */
+export const namedAs = (json: FaustJson, label: string) => json.ui.length === 1 && json.ui[0].label === label;
 
 /**
  * A patch's two Faust modules: an instrument's voice and its effect (as faustwasm adapts them to each other), or the

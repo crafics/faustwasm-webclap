@@ -545,11 +545,19 @@ describe("every address starts with the patch's name — in its voice and its ef
     // a patch without a declared name: its file's name in front, its id of the path without it
     const plain = await compilePlugin(fw, compiler, adapter, ONE_GROUP, { id: 'com.example.plain' }, { args: ARGS, name: 'Tremolo' });
     expect(plain.description.params.map((p) => [p.address, p.id])).toEqual([['/Tremolo/fx/g', paramId(0, 'fx/g')]]);
+    // an instrument without a declared name: the name given, in its voice and its effect, its ids of the paths without it
+    const unnamed = await compilePlugin(fw, compiler, adapter, VOICE_AND_EFFECT.replace('declare name "Wander Ring";', ''), { id: 'com.example.ring' }, { args: ARGS, name: 'Ring' });
+    expect(Object.fromEntries(unnamed.description.params.map((p) => [p.address, p.id]))).toMatchObject({ '/Ring/voice/tone': paramId(0, 'voice/tone'), '/Ring/space/size': paramId(1, 'space/size') });
     // a presets file names the address with the name; the one without is no control of the patch
     const preset = (address: string) => ({ presets: [{ name: 'P', values: { [address]: 0.7 } }] });
     await expect(compilePlugin(fw, compiler, adapter, VOICE_AND_EFFECT, { id: 'com.example.ring', ...preset('/Wander_Ring/space/size') }, { args: ARGS })).resolves.toBeTruthy();
     await expect(compilePlugin(fw, compiler, adapter, VOICE_AND_EFFECT, { id: 'com.example.ring', ...preset('/space/size') }, { args: ARGS })).rejects.toThrow('the patch has no control /space/size');
   }, 120_000);
+
+  it("an error names the patch's own line, in a patch the name group is put around", async () => {
+    const said = await faustParts(fw, compiler, namedSource(`process = hgroup("fx",${N}*(nope));`, 'A', { process: true }, false), { args: ARGS }).catch((e: Error) => e.message);
+    expect(said).toMatch(/^patch:2 : ERROR : undefined symbol : nope/);
+  }, 60_000);
 
   it('a name Faust could not take as a label: its quotes, brackets, slashes and backslashes left out', () => {
     expect(nameLabel('My "Big" [Pad]/2')).toBe('My Big Pad2');
