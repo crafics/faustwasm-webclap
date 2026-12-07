@@ -10,8 +10,10 @@
  * 90 dB below the loudest it was for SILENCE seconds. Relative, so a quiet setting does not shorten it — a level knob
  * scales the sound, not how long it rings. Still sounding after LIMIT seconds: endless (a feedback it keeps up). Silent at
  * its defaults (a level at zero): nothing to measure — endless too, said as such (`silent`).
+ * Measured too with each of its presets, the longest said: one tail for the plugin (clap.tail), and a preset with a
+ * longer release or a bigger room rings on past what its defaults do (CANTUS: 3.92 s at its defaults, 8.77 s with a preset).
  */
-import { ClapHost } from '@faustwave/webclap-host';
+import { ClapHost, type ClapPreset } from '@faustwave/webclap-host';
 
 const SR = 48000;
 const BLOCK = 128;
@@ -23,8 +25,18 @@ const LIMIT = 60;
 
 /** Seconds it sounds on (a block's precision, rounded up); −1: endless; `silent`: it made no sound at its defaults. */
 export async function measureTail(module: Uint8Array<ArrayBuffer>): Promise<{ seconds: number; silent: boolean }> {
+  const tails = [await tailOf(module)];
+  for (const preset of (await ClapHost.load(module)).presets()?.presets ?? []) tails.push(await tailOf(module, preset));
+  const sounding = tails.filter((t) => !t.silent);
+  if (!sounding.length) return { seconds: -1, silent: true };
+  return { seconds: sounding.some((t) => t.seconds < 0) ? -1 : Math.max(...sounding.map((t) => t.seconds)), silent: false };
+}
+
+/** The tail at the defaults, or with a preset loaded. */
+async function tailOf(module: Uint8Array<ArrayBuffer>, preset?: ClapPreset): Promise<{ seconds: number; silent: boolean }> {
   const host = await ClapHost.load(module);
   host.activate(SR, BLOCK);
+  if (preset && !host.loadPreset(preset)) throw new Error(`its preset "${preset.name}" did not load`);
   const holdBlocks = Math.ceil((HOLD * SR) / BLOCK);
   let seed = 1;
   const noise = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 31 - 1) * 0.5;
