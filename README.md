@@ -57,7 +57,7 @@ needed to make a plugin — the built adapter ships with the package.
   `[midi:stop]` 0 as it ends, `[midi:clock]` toggles 24 times a quarter note at the host's tempo, on its sample. No hand turns
   them, so they are `CLAP_PARAM_IS_HIDDEN` params (as Faust's `[hidden:1]`): a host shows them to no one.
 - **Soundfiles**: the decoded samples are carried in the module (a web host has no file system).
-- **State** (`clap.state`), **latency** (none), **tail** (`clap.tail`, measured on the built plugin).
+- **State** (`clap.state`), **latency** (none), **tail** (`clap.tail`, measured on the built plugin — at its defaults and with each preset, the longest).
 - **Presets of its own** (factory content): found through `clap.preset-discovery-factory/2` (one provider, its
   presets in the plugin — `CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN`, each its number as its load key) and loaded through
   `clap.preset-load/2`, the values set as a state's are. A preset leaves what the transport plays. See *Presets* below.

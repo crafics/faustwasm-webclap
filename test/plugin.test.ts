@@ -751,6 +751,21 @@ process = *(a * b) <: attach(_, (_ <: par(i, 300, abs : hbargraph("h:m/m%i", 0, 
     expect(unmeasured.tail()).toBe(0xffffffff);
   }, 60_000);
 
+  it('the tail: the longest of its defaults and its presets — a preset with a long release rings on past the defaults', async () => {
+    const LONG = SYNTH.replace('en.adsr(0.005, 0.1, 0.6, 0.15, gate)', 'en.adsr(0.005, 0.1, 0.6, hslider("release", 0.15, 0.01, 5, 0.01), gate)');
+    const plain = await measureTail(await bytesOf(LONG, 2));
+    // (the release's Faust address, as a .presets.json names it)
+    const { faust } = await partsOf(LONG, 2);
+    const address = (faust.json.ui as any[]).flatMap(function walk(it: any): string[] { return it.items ? it.items.flatMap(walk) : [it.address]; }).find((a) => a.endsWith('/release'))!;
+    const release = (v: number) => ({ name: `release ${v}`, values: { [address]: v } });
+    const long = await measureTail(await bytesOf(LONG, 2, { presets: [release(0.05), release(3)] }));
+    expect(long.silent).toBe(false);
+    expect(long.seconds).toBeGreaterThan(plain.seconds + 2);
+    // a preset shorter than the defaults: the defaults' tail
+    const short = await measureTail(await bytesOf(LONG, 2, { presets: [release(0.05)] }));
+    expect(short.seconds).toBe(plain.seconds);
+  }, 120_000);
+
   it("clap.voice-info: an instrument's voices, all usable, overlapping notes not claimed; an effect offers none", async () => {
     const synth = await pluginOf(SYNTH, 2);
     synth.activate(SR, BLOCK);
