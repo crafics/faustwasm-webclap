@@ -94,7 +94,7 @@ faustwasm (Faust's compiler as WebAssembly, LGPL) is a peer dependency: you brin
 ## The library
 
 ```js
-// build.mjs — Node; examples/keys.dsp of this repository beside it
+// build.mjs — Node, run where examples/keys.dsp of this repository lies (it reads keys.dsp from there)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
