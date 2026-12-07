@@ -122,7 +122,9 @@ depends on it, never the other way).
 A control's Faust address starts with the patch's name, always — `declare name`, else the name the build is given (a
 file's), blanks as `_`: `/Wander_Ring/space/size`, in its voice and its effect alike. (libfaust names a program's top
 only when it is not one group already; `faustParts` puts a part that lies in one group of its own into a group of the
-name — `namedSource`. Since 2.0.0; its CLAP ids are of the path without the name, they stayed.)
+name — `namedSource`. Since 2.0.0; its CLAP ids are of the path without the name, they stayed. Since 2.0.1 that group
+says so, `[fw:name]` — in the JSON its meta, in no address: a page draws it as what it holds, the patch as that one
+group, as Faust drew it before.)
 
 A patch's presets lie beside it, `<patch>.presets.json` — values in the control's units, by its Faust address; what a
 preset does not name stands at its start:
