@@ -11,7 +11,7 @@
  * faustwasm is the caller's — its module and a compiler of it are handed in, so this package loads none (it runs in a
  * browser as in Node).
  */
-import { declaredOf, pluginDescription, type Declared, type FaustJson, type FaustPart, type PluginInfo, isDouble } from './plugin.js';
+import { declaredOf, nameLabel, pluginDescription, type Declared, type FaustJson, type FaustPart, type PluginInfo, isDouble } from './plugin.js';
 import { buildPlugin, samplesFor, type Sounds } from './build.js';
 import type { PluginDescription } from './gui.js';
 
@@ -56,9 +56,30 @@ export function definesEffect(source: string): boolean {
 }
 
 /**
+ * The patch with its voice and its effect in a group of its name: Faust names a program's top only when it is not one
+ * group already, so a patch whose controls lie in one group of their own (`/space/size`) had no name in front, and one
+ * without `declare name` the compiler's (`/patch/…`). In the group every address starts with the name
+ * (`/Wander_Ring/space/size`) — Faust's own top group, said outright; a part already in it is left as it is (`wrap`).
+ * The patch in an environment, as faustwasm's poly generator puts it: its declarations and imports hold there. A patch
+ * that declares no name is given it (`declared: false`): a module's name is then its own whatever the compiler's name is
+ * (an IDE's is an identifier of its own) — the name a control's path leaves out (plugin.ts itemsOf).
+ */
+export function namedSource(source: string, name: string, wrap: { process: boolean; effect?: boolean }, declared = true): string {
+  const label = nameLabel(name);
+  const part = (symbol: string, wrapped: boolean) => `${symbol} = ${wrapped ? `vgroup("${label}", faustwave_patch.${symbol})` : `faustwave_patch.${symbol}`};\n`;
+  // (all of it before the patch's first line, on that line: libfaust's errors name the patch's own lines)
+  return (declared ? '' : `declare name "${label}"; `) + `faustwave_patch = environment { ${source}\n};\n` + part('process', wrap.process) + (wrap.effect === undefined ? '' : part('effect', wrap.effect));
+}
+
+/** Whether a module's controls already lie in a group of `label` (its top, one group of that name): a part `namedSource`
+ *  leaves as it is. */
+export const namedAs = (json: FaustJson, label: string) => json.ui.length === 1 && json.ui[0].label === label;
+
+/**
  * A patch's two Faust modules: an instrument's voice and its effect (as faustwasm adapts them to each other), or the
  * patch and a module passing its output through. `voices` undefined: as the patch declares (`[nvoices:N]`), none: an
  * effect. Returns the voices it plays with (undefined: an effect) and what the patch declares of itself.
+ * Every address starts with the patch's name — `declare name`, else `name` (a file's), else "patch" (`namedSource`).
  * An effect the patch defines and that does not compile fails the patch (faustwasm would play it without: an
  * instrument whose sound IS its effect was built silent, without a word).
  */
@@ -66,7 +87,7 @@ export async function faustParts(
   faustwasm: Faustwasm,
   compiler: Compiler,
   source: string,
-  options: { voices?: number; args?: string } = {},
+  options: { voices?: number; args?: string; name?: string } = {},
 ): Promise<{ faust: FaustPart; effect: FaustPart; voices: number | undefined; declared: Declared }> {
   const args = options.args ?? '-ftz 2';
   const partOf = (f: Factory | null): FaustPart => {
@@ -74,16 +95,35 @@ export async function faustParts(
     return { code: new Uint8Array(f.code), json: JSON.parse(f.json) as FaustJson };
   };
   const through = async (n: number) => partOf(await compiler.createPolyDSPFactory('through', `process = ${Array(n).fill('_').join(',')};`, args));
+  // (the patch as it is first: what libfaust says of it is about its own lines)
   const patch = partOf(await compiler.createPolyDSPFactory('patch', source, args));
   const voices = options.voices ?? voicesOf(patch.json);
   const declared = declaredOf(patch.json);
+  const label = nameLabel(declared.name ?? options.name ?? 'patch');
+  // (the patch alone — in its name's group, unless it is there already)
+  const own = declared.name !== undefined;
+  const alone = async () => (namedAs(patch.json, label) ? patch : partOf(await compiler.createPolyDSPFactory('patch', namedSource(source, label, { process: true }, own), args)));
   // (an effect, or an instrument without an `effect`: faustwasm's poly generator would try the effect anyway — libfaust
   // fails it with an exception it cannot catch, "Aborted(…exception catching…)" — and then compile just the patch,
   // which is `patch` already)
-  if (!voices || !definesEffect(source)) return { faust: patch, effect: await through(patch.json.outputs), voices: voices || undefined, declared };
-  // (the generator compiles three times — the effect alone, as the patch wrote it; the voice on the bus both share;
-  // the effect on that bus — and goes on without the effect when one of them fails, with a warning on the console:
-  // what each made and why it failed is kept here. The first one's outputs are the effect's own.)
+  if (!voices || !definesEffect(source)) return { faust: await alone(), effect: await through(patch.json.outputs), voices: voices || undefined, declared };
+  const first = await generated(faustwasm, compiler, source, args);
+  // (an `effect =` the compiler does not see, in a comment: there is no effect)
+  if (!first) return { faust: await alone(), effect: await through(patch.json.outputs), voices, declared };
+  const wrap = { process: !namedAs(first.faust.json, label), effect: !namedAs(first.effect.json, label) };
+  const made = wrap.process || wrap.effect ? (await generated(faustwasm, compiler, namedSource(source, label, wrap, own), args))! : first;
+  return { ...made, voices, declared };
+}
+
+/** An instrument's voice and effect as faustwasm's poly generator makes them; null: the effect is none the compiler sees.
+ *  (The generator compiles three times — the effect alone, as the patch wrote it; the voice on the bus both share; the
+ *  effect on that bus — and goes on without the effect when one of them fails, with a warning on the console: what each
+ *  made and why it failed is kept here. The first one's outputs are the effect's own.) */
+async function generated(faustwasm: Faustwasm, compiler: Compiler, source: string, args: string): Promise<{ faust: FaustPart; effect: FaustPart } | null> {
+  const partOf = (f: Factory | null): FaustPart => {
+    if (!f) throw new Error(compiler.getErrorMessage() || 'the patch did not compile');
+    return { code: new Uint8Array(f.code), json: JSON.parse(f.json) as FaustJson };
+  };
   const tries: { made?: Factory | null; failed?: unknown }[] = [];
   const seen: Compiler = Object.create(compiler);
   seen.createPolyDSPFactory = async (name, code, a) => {
@@ -103,13 +143,11 @@ export async function faustParts(
   if (!g.effectFactory || !alone) {
     const at = tries.findIndex((t) => t.failed !== undefined);
     const why = at < 0 ? compiler.getErrorMessage() : said(tries[at].failed);
-    // (an `effect =` the compiler does not see, in a comment: there is no effect)
-    if (at === 0 && why.includes('undefined symbol : effect')) return { faust: patch, effect: await through(patch.json.outputs), voices, declared };
+    if (at === 0 && why.includes('undefined symbol : effect')) return null;
     throw new Error(`${at === 1 ? 'the patch does not compile with its effect' : "the patch's effect does not compile"}${why ? `: ${why}` : ''}`);
   }
   // (never 0: Faust does not compile a program without an output)
-  const faust = partOf(g.voiceFactory);
-  return { faust, effect: { ...partOf(g.effectFactory), sounding: (JSON.parse(alone.json) as FaustJson).outputs }, voices, declared };
+  return { faust: partOf(g.voiceFactory), effect: { ...partOf(g.effectFactory), sounding: (JSON.parse(alone.json) as FaustJson).outputs } };
 }
 
 /** A patch's decoded sounds by the names its soundfiles' urls give (`soundfile("s[url:{'a.wav'}]", 2)`: `a.wav`). */
@@ -146,7 +184,7 @@ export async function compilePlugin(
   voices: number | undefined;
   tail: number;
 }> {
-  const { faust, effect, voices, declared } = await faustParts(faustwasm, compiler, source, { voices: info.voices, args: options.args });
+  const { faust, effect, voices, declared } = await faustParts(faustwasm, compiler, source, { voices: info.voices, args: options.args, name: options.name || info.name });
   const name = info.name || declared.name || options.name || 'Plugin';
   // the id is its maker's to give: a reverse URI (CLAP plugin.h: "eg: com.u-he.diva") — Faust declares none, and one
   // made of the name collides with another maker's plugin of that name
