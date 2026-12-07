@@ -8,7 +8,8 @@ in the browser. On the command line, the [FaustWave CLI](https://faustwave.io/cl
 
 ```
 faustwave build plugin keys.dsp
-→ Keys.wclap.tar.gz    module.wasm, LICENSE, THIRD-PARTY-NOTICES.md — as a web host takes it
+→ faust-keys.wclap.tar.gz    the plugin (module.wasm, plugin.json), its page, LICENSE, THIRD-PARTY-NOTICES.md
+                             — named after the patch's declare name "Faust Keys"; a web host takes it as it is
 ```
 
 It plays **as the patch plays in [faustwasm](https://github.com/grame-cncm/faustwasm), sample for sample** — the tests
@@ -92,28 +93,36 @@ faustwasm (Faust's compiler as WebAssembly, LGPL) is a peer dependency: you brin
 
 ## The library
 
-```ts
-import { readFileSync } from 'node:fs';
+```js
+// build.mjs — Node; examples/keys.dsp of this repository beside it
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { compilePlugin, pluginPackage, tar } from '@faustwave/faustwasm-webclap';
-import * as faustwasm from '@grame/faustwasm';
+// faustwasm's ES module build, by its path: its package's `main` names its CommonJS build, which Node imports empty
+import * as faustwasm from '@grame/faustwasm/dist/esm/index.js';
 
-// faustwasm and a FaustCompiler of it — in Node from its libfaust-wasm.js, in a browser as faustwasm describes
-const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(await faustwasm.instantiateFaustModuleFromFile(libfaustJs)));
-const read = (p: string) => new Uint8Array(readFileSync(new URL(import.meta.resolve(`@faustwave/faustwasm-webclap/${p}`))));
+// a FaustCompiler of faustwasm — in Node from its libfaust-wasm.js, in a browser as faustwasm describes
+const libfaust = await faustwasm.instantiateFaustModuleFromFile(fileURLToPath(import.meta.resolve('@grame/faustwasm/libfaust-wasm/libfaust-wasm.js')));
+const compiler = new faustwasm.FaustCompiler(new faustwasm.LibFaust(libfaust));
+// the adapter, in single and double precision
+const read = (p) => new Uint8Array(readFileSync(new URL(import.meta.resolve(`@faustwave/faustwasm-webclap/${p}`))));
 const adapter = { single: read('adapter.wasm'), double: read('adapter-double.wasm') };
 
+const source = readFileSync('keys.dsp', 'utf8');
 const { module, info, description, tail } = await compilePlugin(faustwasm, compiler, adapter, source, {
-  id: 'com.example.warm-keys', // what is left out the patch's own `declare name / author / version` fill
+  id: 'com.example.keys', // what is left out, the patch's own `declare name / author / version` fill
   // (its `declare description` is the CLAP descriptor's description — as Faust's JSON gives it: Faust writes an
   // apostrophe in a declare as a hyphen, "LFO's" comes out "LFO-s")
 }, { args: '-ftz 2' }); // Faust's own arguments; `sounds` for its soundfiles
-const files = pluginPackage(module, licenseText); // a page of its own: pluginPackage(module, licenseText, pageFiles)
-const archive = tar(files); // gzip it: zlib, or a browser's CompressionStream
+const files = pluginPackage(module, 'MIT'); // its LICENSE's text; a page of its own: pluginPackage(module, licence, pageFiles)
+writeFileSync('keys.wclap.tar.gz', gzipSync(tar(files))); // in a browser: CompressionStream('gzip')
+console.log(`${info.name} ${info.version} by ${info.vendor}`); // Faust Keys 1.0.0 by faustwasm-webclap
 ```
 
 A control's CLAP param id by its Faust address — the address a presets file names; a host's module and name are
 only its innermost group's: `paramIdOf(files, '/Patch/filter/cutoff')`, `files` the bundle's (webclap-host's
-`bundleOf`), read from its plugin.json.
+`(await bundleOf(tarGz)).files`), read from its plugin.json.
 
 Its presets: `presets` beside `id` — see *Presets*. Step by step instead: `faustParts` (the two Faust modules), `pluginModule` (the merge), `measureTail` and `withTail`.
 Playing a plugin — the tail measurement, the tests — goes through
