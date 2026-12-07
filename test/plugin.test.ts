@@ -12,9 +12,9 @@
 // The adapter is built here (cargo, the wasm32 target; a build that is fresh takes a moment).
 
 import { beforeAll, describe, expect, it } from 'vitest';
-import { compilePlugin, faustParts, voicesOf } from '../src/compile.js';
+import { compilePlugin, faustParts, namedSource, voicesOf } from '../src/compile.js';
 import { ClapHost, validate, type ClapEvent } from '@faustwave/webclap-host';
-import { isDouble, paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
+import { isDouble, nameLabel, paramId, pluginDescription, pluginModule, soundfilesOf, withTail, type FaustPart, type PluginInfo } from '../src/plugin.js';
 import { faustTools } from './faust.js';
 import { measureTail } from '../src/tail.js';
 import { samplesBlob } from '../src/samples.js';
@@ -501,6 +501,62 @@ ${EFFECT}`;
     // a patch that plays a sample it was not given: said, not built silent
     await expect(compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, `process = 0, 0 : soundfile("s[url:{'x.wav'}]", 1) : !, !, _;`, { id: 'a.b', name: 'S', vendor: 'E', version: '1' })).rejects.toThrow('the patch plays "x.wav"');
   }, 60_000);
+});
+
+describe("every address starts with the patch's name — in its voice and its effect (Faust names a lone top group by itself)", () => {
+  const addresses = (part: FaustPart) => {
+    const out: string[] = [];
+    const walk = (items: any[]) => items.forEach((it) => (it.items ? walk(it.items) : it.address && out.push(it.address)));
+    walk(part.json.ui);
+    return out;
+  };
+  const named = (source: string, name?: string) => faustParts(fw, compiler, source, { args: ARGS, ...(name ? { name } : {}) });
+  const N = String.fromCharCode(10);
+  const ONE_GROUP = `process = hgroup("fx", *(hslider("g", 0.5, 0, 1, 0.01)));`;
+  const VOICE_AND_EFFECT = `declare name "Wander Ring";${N}declare options "[nvoices:2]";${N}import("stdfaust.lib");${N}process = hgroup("voice", os.osc(hslider("freq", 440, 20, 2000, 1)) * hslider("gain", 0.5, 0, 1, 0.01) * button("gate") * hslider("tone", 0.5, 0, 1, 0.01));${N}effect = hgroup("space", *(hslider("size", 0.5, 0, 1, 0.01)));`;
+
+  it("a patch in one top group: its declared name in front, else the name given (a file's), else patch", async () => {
+    expect(addresses((await named(`declare name "Space Box";${N}${ONE_GROUP}`)).faust)).toEqual(['/Space_Box/fx/g']);
+    expect(addresses((await named(ONE_GROUP, 'Tremolo')).faust)).toEqual(['/Tremolo/fx/g']);
+    expect(addresses((await named(ONE_GROUP)).faust)).toEqual(['/patch/fx/g']);
+    // (the declared name wins over the one given, as Faust's own top group has it)
+    expect(addresses((await named(`declare name "Space Box";${N}${ONE_GROUP}`, 'file-name')).faust)).toEqual(['/Space_Box/fx/g']);
+  }, 60_000);
+
+  it("an instrument: its voice and its effect, each in one group of its own, both under the name; its voices kept", async () => {
+    const parts = await named(VOICE_AND_EFFECT);
+    expect(parts.voices).toBe(2);
+    expect(addresses(parts.faust)).toEqual(['/Wander_Ring/voice/freq', '/Wander_Ring/voice/gain', '/Wander_Ring/voice/gate', '/Wander_Ring/voice/tone']);
+    expect(addresses(parts.effect)).toEqual(['/Wander_Ring/space/size']);
+  }, 60_000);
+
+  it('a part already under the name is left as it is — no name twice (an effect grouped as v:Name/…, as the Wavetable example does)', async () => {
+    const own = VOICE_AND_EFFECT.replace('effect = hgroup("space", *(hslider("size", 0.5, 0, 1, 0.01)));', 'effect = *(hslider("v:Wander Ring/h:space/size", 0.5, 0, 1, 0.01));');
+    expect(addresses((await named(own)).effect)).toEqual(['/Wander_Ring/space/size']);
+    const flat = `declare name "Space Box";${N}process = *(hslider("a", 0.5, 0, 1, 0.01)) : *(hslider("b", 0.5, 0, 1, 0.01));`;
+    expect(addresses((await named(flat)).faust)).toEqual(['/Space_Box/a', '/Space_Box/b']);
+  }, 60_000);
+
+  it("the CLAP ids stay: a control's id is of its path without the name — automation in a DAW finds it again", async () => {
+    const built = await compilePlugin(fw, compiler, { single: adapterSingle, double: adapter }, VOICE_AND_EFFECT, { id: 'com.example.ring' }, { args: ARGS });
+    const ids = Object.fromEntries(built.description.params.map((p) => [p.address, p.id]));
+    expect(ids['/Wander_Ring/voice/tone']).toBe(paramId(0, 'voice/tone'));
+    expect(ids['/Wander_Ring/space/size']).toBe(paramId(1, 'space/size'));
+    // a patch without a declared name: its file's name in front, its id of the path without it
+    const plain = await compilePlugin(fw, compiler, adapter, ONE_GROUP, { id: 'com.example.plain' }, { args: ARGS, name: 'Tremolo' });
+    expect(plain.description.params.map((p) => [p.address, p.id])).toEqual([['/Tremolo/fx/g', paramId(0, 'fx/g')]]);
+    // a presets file names the address with the name; the one without is no control of the patch
+    const preset = (address: string) => ({ presets: [{ name: 'P', values: { [address]: 0.7 } }] });
+    await expect(compilePlugin(fw, compiler, adapter, VOICE_AND_EFFECT, { id: 'com.example.ring', ...preset('/Wander_Ring/space/size') }, { args: ARGS })).resolves.toBeTruthy();
+    await expect(compilePlugin(fw, compiler, adapter, VOICE_AND_EFFECT, { id: 'com.example.ring', ...preset('/space/size') }, { args: ARGS })).rejects.toThrow('the patch has no control /space/size');
+  }, 120_000);
+
+  it('a name Faust could not take as a label: its quotes, brackets, slashes and backslashes left out', () => {
+    expect(nameLabel('My "Big" [Pad]/2')).toBe('My Big Pad2');
+    expect(nameLabel('[]')).toBe('patch');
+    expect(namedSource('process = _;', 'A', { process: true })).toContain('process = vgroup("A", faustwave_patch.process);');
+    expect(namedSource('process = _;', 'A', { process: false, effect: true })).toContain('effect = vgroup("A", faustwave_patch.effect);');
+  });
 });
 
 describe('the build refuses what the adapter cannot hold (review 2026-11-20, R1)', () => {

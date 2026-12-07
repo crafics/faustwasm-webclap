@@ -113,11 +113,12 @@ const BARGRAPHS = new Set(['hbargraph', 'vbargraph']);
 
 /**
  * A module's items of these widgets, each with its path: its groups and its label, `filter/cutoff`. That is its Faust
- * address without the patch's own name — libfaust wraps a patch's controls in a root group of that name. A patch whose
- * controls all lie in one group of their own has no such wrapper (that group is its root): its paths are whole.
+ * address without the patch's own name — every part is in a top group of that name (faustParts: libfaust's own, or
+ * namedSource's where a part lay in one group of its own). A module not compiled so, whose top is a group of another
+ * name, keeps it in its paths.
  */
 function itemsOf(json: FaustJson, widgets: Set<string>): FaustUiItem[] {
-  const wrapped = json.ui.length === 1 && json.ui[0].label === json.name;
+  const wrapped = json.ui.length === 1 && json.ui[0].label === nameLabel(json.name ?? '');
   const out: FaustUiItem[] = [];
   // (trail: an item's groups as the patch names them, the patch's own wrapper not among them)
   const walk = (items: FaustUiItem[], section: string, trail: string[]) => {
@@ -145,6 +146,13 @@ function itemsOf(json: FaustJson, widgets: Set<string>): FaustUiItem[] {
   return sectioned.map((it) => (it.section && paths.get(it.section)!.size > 1 ? { ...it, section: it.trail } : it));
 }
 const inputsOf = (json: FaustJson) => itemsOf(json, INPUTS);
+
+/** The label a patch's name is in Faust: what a string literal and a group's label can hold — no quote, no backslash, no
+ *  `[`/`]` (they would open metadata), no `/` (a path in a label). Faust writes its blanks as `_` in an address. */
+export function nameLabel(name: string): string {
+  return name.replace(/["\\[\]\/]/g, '').trim() || 'patch';
+}
+
 /** The soundfiles a Faust module names: their zone in its DSP and their parts' names, as faustwasm splits them
  *  (FaustBaseWebAudioDsp.splitSoundfileNames). */
 export function soundfilesOf(json: FaustJson): { label: string; index: number; names: string[] }[] {
