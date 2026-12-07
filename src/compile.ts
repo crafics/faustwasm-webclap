@@ -64,9 +64,12 @@ export function definesEffect(source: string): boolean {
  * that declares no name is given it (`declared: false`): a module's name is then its own whatever the compiler's name is
  * (an IDE's is an identifier of its own) — the name a control's path leaves out (plugin.ts itemsOf).
  */
-export function namedSource(source: string, name: string, wrap: { process: boolean; effect?: boolean }, declared = true): string {
+export function namedSource(source: string, name: string, wrap: { process: Wrap; effect?: Wrap }, declared = true): string {
   const label = nameLabel(name);
-  const part = (symbol: string, wrapped: boolean) => `${symbol} = ${wrapped ? `vgroup("${label}", faustwave_patch.${symbol})` : `faustwave_patch.${symbol}`};\n`;
+  // (round a lone group of the patch's own, the group says so — [fw:name], in the JSON its meta, never in an address:
+  // a page draws the patch as that group, as Faust drew it before)
+  const part = (symbol: string, wrapped: Wrap) =>
+    `${symbol} = ${wrapped ? `vgroup("${label}${wrapped === 'lone' ? '[fw:name]' : ''}", faustwave_patch.${symbol})` : `faustwave_patch.${symbol}`};\n`;
   // (all of it before the patch's first line, on that line: libfaust's errors name the patch's own lines)
   return (declared ? '' : `declare name "${label}"; `) + `faustwave_patch = environment { ${source}\n};\n` + part('process', wrap.process) + (wrap.effect === undefined ? '' : part('effect', wrap.effect));
 }
@@ -74,6 +77,13 @@ export function namedSource(source: string, name: string, wrap: { process: boole
 /** Whether a module's controls already lie in a group of `label` (its top, one group of that name): a part `namedSource`
  *  leaves as it is. */
 export const namedAs = (json: FaustJson, label: string) => json.ui.length === 1 && json.ui[0].label === label;
+
+/** How a part goes in its name's group: not (it lies in it, `namedAs`); `'lone'`: its top is one group of its own,
+ *  which libfaust leaves unnamed — the group round it is marked (`[fw:name]`), a page draws the patch as that group as
+ *  before; `true`: its top is the group libfaust put round more than one thing, named as the compile (`json.name`). */
+export type Wrap = boolean | 'lone';
+export const wrapOf = (json: FaustJson, label: string): Wrap =>
+  namedAs(json, label) ? false : json.ui.length === 1 && json.ui[0].label !== json.name ? 'lone' : true;
 
 /**
  * A patch's two Faust modules: an instrument's voice and its effect (as faustwasm adapts them to each other), or the
@@ -102,7 +112,10 @@ export async function faustParts(
   const label = nameLabel(declared.name ?? options.name ?? 'patch');
   // (the patch alone — in its name's group, unless it is there already)
   const own = declared.name !== undefined;
-  const alone = async () => (namedAs(patch.json, label) ? patch : partOf(await compiler.createPolyDSPFactory('patch', namedSource(source, label, { process: true }, own), args)));
+  const alone = async () => {
+    const wrap = wrapOf(patch.json, label);
+    return wrap ? partOf(await compiler.createPolyDSPFactory('patch', namedSource(source, label, { process: wrap }, own), args)) : patch;
+  };
   // (an effect, or an instrument without an `effect`: faustwasm's poly generator would try the effect anyway — libfaust
   // fails it with an exception it cannot catch, "Aborted(…exception catching…)" — and then compile just the patch,
   // which is `patch` already)
@@ -110,7 +123,7 @@ export async function faustParts(
   const first = await generated(faustwasm, compiler, source, args);
   // (an `effect =` the compiler does not see, in a comment: there is no effect)
   if (!first) return { faust: await alone(), effect: await through(patch.json.outputs), voices, declared };
-  const wrap = { process: !namedAs(first.faust.json, label), effect: !namedAs(first.effect.json, label) };
+  const wrap = { process: wrapOf(first.faust.json, label), effect: wrapOf(first.effect.json, label) };
   const made = wrap.process || wrap.effect ? (await generated(faustwasm, compiler, namedSource(source, label, wrap, own), args))! : first;
   return { ...made, voices, declared };
 }

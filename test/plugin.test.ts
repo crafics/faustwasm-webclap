@@ -523,6 +523,20 @@ describe("every address starts with the patch's name — in its voice and its ef
     expect(addresses((await named(`declare name "Space Box";${N}${ONE_GROUP}`, 'file-name')).faust)).toEqual(['/Space_Box/fx/g']);
   }, 60_000);
 
+  it("the group put round a lone group of the patch's own says so ([fw:name] - its meta, no address's): a page draws the patch as that group, as before; round more than one thing, or a patch in its name already, nothing said", async () => {
+    const marked = (part: FaustPart) => (part.json.ui[0] as any).meta?.some((m: Record<string, string>) => m.fw === 'name') ?? false;
+    const lone = await named(ONE_GROUP, 'Tremolo');
+    expect(lone.faust.json.ui[0].label).toBe('Tremolo');
+    expect(marked(lone.faust)).toBe(true);
+    // (libfaust names a top of more than one thing itself: the name's group is the patch's as ever)
+    expect(marked((await named(`process = *(hslider("a", 0.5, 0, 1, 0.01)) : *(hslider("b", 0.5, 0, 1, 0.01));`, 'Two')).faust)).toBe(false);
+    // (the patch writes its own name's group: left as it is)
+    expect(marked((await named(`declare name "Fx";${N}process = hgroup("Fx", *(hslider("g", 0.5, 0, 1, 0.01)));`)).faust)).toBe(false);
+    // an instrument's voice (freq, gain and gate beside its group: libfaust named it) unmarked; its effect, one group, marked
+    const parts = await named(VOICE_AND_EFFECT.replace('process = hgroup("voice", os.osc(hslider("freq", 440, 20, 2000, 1)) * hslider("gain", 0.5, 0, 1, 0.01) * button("gate") * hslider("tone", 0.5, 0, 1, 0.01));', 'process = os.osc(hslider("freq", 440, 20, 2000, 1)) * hslider("gain", 0.5, 0, 1, 0.01) * button("gate") * hgroup("voice", hslider("tone", 0.5, 0, 1, 0.01));'));
+    expect([marked(parts.faust), marked(parts.effect)]).toEqual([false, true]);
+  }, 60_000);
+
   it("an instrument: its voice and its effect, each in one group of its own, both under the name; its voices kept", async () => {
     const parts = await named(VOICE_AND_EFFECT);
     expect(parts.voices).toBe(2);
