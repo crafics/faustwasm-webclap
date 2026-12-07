@@ -141,10 +141,11 @@ A plugin's interface is a web page — any page: its files go into the package (
 
 - `plugin.json` — what the plugin is: its controls (their CLAP id, path, Faust address, groups, label, widget, range, step, unit,
   `[scale:log]`, `[style:…]` and a menu's named values) and its bargraphs (path, label, Faust address, range);
-- `faustwasm-webclap-ui.js` — one small module without dependencies that talks to the plugin.
+- `@faustwave/faustwasm-webclap/gui` — one small module without dependencies that talks to the plugin, bundled into
+  the page (a host loads the page from the plugin: no npm names, nothing from outside).
 
 ```js
-import { connect } from './faustwasm-webclap-ui.js';
+import { connect } from '@faustwave/faustwasm-webclap/gui';
 
 const plugin = await connect();
 plugin.description.params; // every control of the patch

@@ -13,7 +13,7 @@
  */
 import { mergeWasm, exportNames } from './merge.js';
 import { samplesBlob, withData, type PluginSample } from './samples.js';
-import type { PluginDescription } from './ui.js';
+import type { PluginDescription } from './gui.js';
 import { presetValue, type PluginPreset } from './presets.js';
 
 /** What the adapter reads of a Faust module's JSON. */
@@ -75,8 +75,8 @@ export interface PluginInfo {
   version: string;
   /** An instrument's voices; absent: an effect. */
   voices?: number;
-  /** The package carries a page (its `index.html`): the plugin offers clap.gui (webview) and clap.webview/3, this size. */
-  ui?: { width: number; height: number };
+  /** The package carries a GUI (its `index.html`): the plugin offers clap.gui (webview) and clap.webview/3, this size. */
+  gui?: { width: number; height: number };
   /** Its own presets (factory content): each a name and its controls' values by their Faust address, in the control's
    *  units — a control a preset does not name stands at its start. A host finds them through the preset-discovery factory
    *  and loads one through clap.preset-load. */
@@ -450,11 +450,11 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   text(info.name, 132, 64);
   text(info.vendor, 196, 64);
   text(info.version, 260, 16);
-  d.setUint32(284, info.ui ? 1 : 0, true);
+  d.setUint32(284, info.gui ? 1 : 0, true);
   // (the tail is measured on the built plugin — withTail; until then: endless)
   d.setFloat64(288, -1, true);
-  d.setUint32(296, info.ui?.width ?? 0, true);
-  d.setUint32(300, info.ui?.height ?? 0, true);
+  d.setUint32(296, info.gui?.width ?? 0, true);
+  d.setUint32(300, info.gui?.height ?? 0, true);
   d.setUint32(304, description ? descriptionAt : 0, true);
   if (description) text(description, descriptionAt, CFG_LEN - descriptionAt);
   d.setUint32(316, midiChannelOf(faust), true);

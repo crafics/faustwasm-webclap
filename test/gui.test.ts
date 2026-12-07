@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-// A plugin's page and the plugin understand each other: the page's messages (src/ui.ts) given to the built plugin as a
+// A plugin's page and the plugin understand each other: the page's messages (src/gui.ts) given to the built plugin as a
 // host hands them over, the plugin's answer read by the page's own reader — and plugin.json names what the plugin has.
 
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -11,7 +11,7 @@ import { faustParts } from '../src/compile.js';
 import { ClapHost } from '@faustwave/webclap-host';
 import { faustTools } from './faust.js';
 import { pluginDescription, pluginModule, type PluginInfo } from '../src/plugin.js';
-import { askMessage, gestureMessage, hostMessage, readHost, readState, resizeMessage, valueMessage, type PluginDescription } from '../src/ui.js';
+import { askMessage, gestureMessage, hostMessage, readHost, readState, resizeMessage, valueMessage, type PluginDescription } from '../src/gui.js';
 
 const SOURCE = `declare options "[nvoices:2]";
 import("stdfaust.lib");
@@ -25,7 +25,7 @@ lfo = os.osc(3) : hbargraph("lfo", -1, 1);
 process = os.sawtooth(freq) * (1 - wave * 0.5) : fi.lowpass(2, cut * (1 + lfo * 0.01)) : *(gate * gain * (1 + hard)) <: _, _;
 effect = _, _ : attach(_, 0.75 : vbargraph("level", 0, 1)), _;`;
 
-const INFO: PluginInfo = { id: 'com.example.ui', name: 'Ui', vendor: 'Example', version: '1.0.0', voices: 2, ui: { width: 640, height: 400 } };
+const INFO: PluginInfo = { id: 'com.example.ui', name: 'Ui', vendor: 'Example', version: '1.0.0', voices: 2, gui: { width: 640, height: 400 } };
 let host: ClapHost;
 let description: PluginDescription;
 

@@ -20,9 +20,9 @@ const PATCHES = [
   // (its presets: the validator's preset-discovery tests crawl and load them)
   { name: 'an effect with presets', id: 'com.example.native.presets', voices: 0, source: 'declare name "presets";\nprocess = *(hslider("level", 0.5, 0, 1, 0.01));\n', more: { presets: [{ name: 'Quiet', values: { '/presets/level': 0.1 } }, { name: 'Loud', values: { '/presets/level': 1 } }] } },
   // (both, as every plugin `faustwave build plugin` makes with presets)
-  { name: 'an effect with presets and a page', id: 'com.example.native.both', voices: 0, source: 'declare name "both";\nprocess = *(hslider("level", 0.5, 0, 1, 0.01));\n', more: { ui: { width: 360, height: 200 }, presets: [{ name: 'Quiet', values: { '/both/level': 0.1 } }, { name: 'Loud', values: { '/both/level': 1 } }] } },
+  { name: 'an effect with presets and a page', id: 'com.example.native.both', voices: 0, source: 'declare name "both";\nprocess = *(hslider("level", 0.5, 0, 1, 0.01));\n', more: { gui: { width: 360, height: 200 }, presets: [{ name: 'Quiet', values: { '/both/level': 0.1 } }, { name: 'Loud', values: { '/both/level': 1 } }] } },
   // (a page: clap.gui with the webview API, resizable, and clap.webview/3)
-  { name: 'an instrument with a page', id: 'com.example.native.paged', voices: 4, source: 'declare options "[nvoices:4]";\nimport("stdfaust.lib");\nfreq = hslider("freq", 440, 20, 8000, 0.01);\ngain = hslider("gain", 0.5, 0, 1, 0.01);\ngate = button("gate");\nprocess = os.osc(freq) * en.ar(0.01, 0.2, gate) * gain <: _, _;\n', more: { ui: { width: 480, height: 240 } } },
+  { name: 'an instrument with a page', id: 'com.example.native.paged', voices: 4, source: 'declare options "[nvoices:4]";\nimport("stdfaust.lib");\nfreq = hslider("freq", 440, 20, 8000, 0.01);\ngain = hslider("gain", 0.5, 0, 1, 0.01);\ngate = button("gate");\nprocess = os.osc(freq) * en.ar(0.01, 0.2, gate) * gain <: _, _;\n', more: { gui: { width: 480, height: 240 } } },
 ];
 
 /** What the validator fails, by patch — none. (Measured 26.11., P1: the patch with a bargraph failed
