@@ -215,7 +215,7 @@ export async function compilePlugin(
   if (gui) resolved.gui = gui;
   // (one adapter: it must be the patch's precision's; both: the one it takes)
   const own = adapter instanceof Uint8Array ? adapter : isDouble(faust) ? adapter.double : adapter.single;
-  const { module, tail } = await buildPlugin(own, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}));
+  const { module, tail } = await buildPlugin(own, faust, effect, resolved, samplesFor(faust.json, options.sounds ?? {}, effect.json));
   return {
     module,
     info: resolved,

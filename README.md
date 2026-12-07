@@ -12,7 +12,9 @@ faustwave build plugin keys.dsp
 ```
 
 It plays **as the patch plays in [faustwasm](https://github.com/grame-cncm/faustwasm), sample for sample** — the tests
-render every case through both and expect a difference of 0. One place differs, on purpose: a stolen voice (below).
+render every case through both and expect a difference of 0. Two places differ, on purpose: a stolen voice (below),
+and an instrument's effect that plays a soundfile — faustwasm gives soundfiles to the voices alone, the effect's stays
+empty; here the effect has its own.
 
 Not to be confused with Faust's own `faust2clap`, which builds a native CLAP plugin through C++ and CMake. This
 package makes the WebAssembly kind (WCLAP) — for hosts in a browser, and for a CLAP DAW through a wclap bridge — and
@@ -56,7 +58,8 @@ needed to make a plugin — the built adapter ships with the package.
 - **Transport** through Faust's own MIDI sync metadata: `[midi:start]` is 1 as the host's transport begins,
   `[midi:stop]` 0 as it ends, `[midi:clock]` toggles 24 times a quarter note at the host's tempo, on its sample. No hand turns
   them, so they are `CLAP_PARAM_IS_HIDDEN` params (as Faust's `[hidden:1]`): a host shows them to no one.
-- **Soundfiles**: the decoded samples are carried in the module (a web host has no file system).
+- **Soundfiles**: the decoded samples are carried in the module (a web host has no file system) — the voices' and an
+  instrument's effect's alike.
 - **State** (`clap.state`), **latency** (none), **tail** (`clap.tail`, measured on the built plugin — at its defaults and with each preset, the longest).
 - **Presets of its own** (factory content): found through `clap.preset-discovery-factory/2` (one provider, its
   presets in the plugin — `CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN`, each its number as its load key) and loaded through
