@@ -57,6 +57,9 @@ ${MIRROR}`, { voices: 0, args: '-ftz 2 -double' });
     expect(pluginDescription(named.faust.json, named.effect.json, info).instrumentAfter).toBe('warm-keys');
     const parts = await faustParts(fw, compiler, MIRROR, { voices: 0, args: '-ftz 2 -double' });
     expect('instrumentAfter' in pluginDescription(parts.faust.json, parts.effect.json, info)).toBe(false);
+    // (one that sends no notes says none — its build is refused: an instrument after it would hear nothing)
+    const silent = await faustParts(fw, compiler, 'declare instrument "warm-keys";\nimport("stdfaust.lib");\nprocess = os.osc(440);', { voices: 0, args: '-ftz 2 -double' });
+    expect('instrumentAfter' in pluginDescription(silent.faust.json, silent.effect?.json, info)).toBe(false);
   }, 180_000);
 
   it('is a note effect: the feature, a note output port, no audio ports', async () => {
@@ -160,7 +163,8 @@ describe('what cannot send notes is no plugin', () => {
   }, 180_000);
   it("an instrument named by a patch that sends no notes, or a name that is none of the catalog's", async () => {
     expect(await build('declare instrument "warm-keys";\nimport("stdfaust.lib");\nprocess = os.osc(440);')).toThrow(/names the instrument after a note effect — this patch sends no notes/);
-    expect(await build('declare instrument "Warm Keys";\nprocess = attach(0, 1 : hbargraph("n[midi:keyon 60]", 0, 1));')).toThrow(/declare instrument "Warm Keys" — an instrument's name in the catalog/);
+    for (const name of ['Warm Keys', '-warm', 'warm_keys', ''])
+      expect(await build(`declare instrument "${name}";\nprocess = attach(0, 1 : hbargraph("n[midi:keyon 60]", 0, 1));`)).toThrow(`declare instrument "${name}" — an instrument's name in the catalog`);
   }, 180_000);
   it('a patch that hears sound', async () => {
     expect(await build('process = _ <: attach(_, _ : abs : hbargraph("n[midi:keyon 60]", 0, 1));')).toThrow(/hears no sound — it has 1 inputs/);
