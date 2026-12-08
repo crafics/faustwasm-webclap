@@ -62,7 +62,7 @@ pub struct clap_plugin_note_name {
 }
 /** The key and channel (flags' bits 8..15 key + 1, 16..23 channel 0 any / 1..16) a param is bound to by a key tag. */
 pub(crate) unsafe fn key_binding(i: usize) -> Option<(u32, u32)> {
-    let flags = cfg_u32(param(i) + 88);
+    let flags = heard_flags(i);
     let (n, ch, which) = ((flags >> 8) & 0xFF, (flags >> 16) & 0xFF, (flags >> 24) & 3);
     if which != CTRL && n != 0 { Some((n - 1, ch)) } else { None }
 }

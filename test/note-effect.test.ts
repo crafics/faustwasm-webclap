@@ -1,0 +1,176 @@
+/*
+ * Copyright (c) 2026 Mani Weber
+ * SPDX-License-Identifier: MIT
+ */
+
+// A patch that sends notes — Faust's own MIDI output, a bargraph tagged `[midi:keyon N]`, `[midi:key N]` or
+// `[midi:keyoff N]` (MidiUI.h) — is a CLAP note effect: the feature `note-effect` (plugin-features.h), a note output
+// port, no audio ports. Its bargraphs' changes are its notes, sent as MidiUI sends them: on a change of the value, the
+// velocity the value laid onto 0..127, a key-on of velocity 0 the note's end (CLAP's NOTE_OFF: events.h has no off in a
+// NOTE_ON of velocity 0).
+
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { ClapHost, validate, type ClapEvent } from '@faustwave/webclap-host';
+import { faustTools, moduleOf } from './faust.js';
+import { faustParts } from '../src/compile.js';
+import { pluginModule } from '../src/plugin.js';
+
+const SR = 48000;
+const BLOCK = 128;
+
+/** A patch whose bargraphs show what its sliders are set to: each slider's value is a bargraph's. */
+const MIRROR = `import("stdfaust.lib");
+a = hslider("a", 0, 0, 1, 0.001) : hbargraph("c4[midi:keyon 60]", 0, 1);
+b = hslider("b", 0, 0, 1, 0.001) : hbargraph("e4 on channel 3[midi:keyon 64 3]", 0, 1);
+c = hslider("c", 0, 0, 1, 0.001) : hbargraph("f4 off[midi:keyoff 65]", 0, 1);
+d = hslider("d", 0, 0, 2, 0.001) : hbargraph("g4 held[midi:key 67]", 0, 2);
+process = attach(0, a + b + c + d);
+`;
+
+async function hostOf(source: string): Promise<ClapHost> {
+  const host = await ClapHost.load(await moduleOf(source, 'com.example.test.notes'));
+  host.activate(SR, BLOCK);
+  host.startProcessing();
+  return host;
+}
+const set = (host: ClapHost, name: string, value: number): ClapEvent => ({ time: 0, type: 'param', id: host.params.find((p) => p.name === name)!.id, value });
+
+describe('a patch that sends notes', () => {
+  it('is a note effect: the feature, a note output port, no audio ports', async () => {
+    const host = await hostOf(MIRROR);
+    expect(host.descriptor.features).toEqual(['note-effect']);
+    expect(host.inPorts).toEqual([]);
+    expect(host.outPorts).toEqual([]);
+    expect(host.noteOutPorts).toEqual([{ supported: 1, preferred: 1 }]);
+    // (it hears no notes: none of its controls listens to MIDI — its bargraphs' tags are what it sends — and names
+    // no key: clap.note-name names the keys it hears)
+    expect(host.notePorts).toEqual([]);
+    expect(host.noteNames() ?? []).toEqual([]);
+  }, 180_000);
+
+  it("sends a bargraph's change as MidiUI sends it: a key-on of the velocity, at the block's last sample", async () => {
+    const host = await hostOf(MIRROR);
+    host.process();
+    expect(host.sentNotes()).toEqual([]);
+    host.process([set(host, 'a', 1)]);
+    expect(host.sentNotes()).toEqual([{ time: BLOCK - 1, type: 'on', key: 60, velocity: 1, channel: 0, port: 0, noteId: -1 }]);
+    // (no change, no note)
+    host.process();
+    expect(host.sentNotes()).toEqual([]);
+    // a key-on of velocity 0 is MIDI's note off — CLAP's NOTE_OFF
+    host.process([set(host, 'a', 0)]);
+    expect(host.sentNotes()).toEqual([{ time: BLOCK - 1, type: 'off', key: 60, velocity: 0, channel: 0, port: 0, noteId: -1 }]);
+  }, 180_000);
+
+  it('lays the value onto 0..127 as MidiUI does (clipped to the range, rounded): the velocity is a MIDI one', async () => {
+    const host = await hostOf(MIRROR);
+    host.process([set(host, 'a', 0.5)]);
+    expect(host.sentNotes().map((n) => n.velocity)).toEqual([64 / 127]); // 63.5, rounded away from 0
+    host.process([set(host, 'a', 0.002)]);
+    // (0.254: 0 — the note's end)
+    expect(host.sentNotes().map((n) => [n.type, n.velocity])).toEqual([['off', 0]]);
+    // a value over the range: clipped to its top (the slider of d reaches 2, its bargraph's range is 0..2 — a's is 0..1)
+    host.process([set(host, 'd', 2)]);
+    expect(host.sentNotes().map((n) => [n.type, n.key, n.velocity])).toEqual([['on', 67, 1]]);
+  }, 180_000);
+
+  it("sends on its tag's channel — on the first without one (a CLAP note on names one)", async () => {
+    const host = await hostOf(MIRROR);
+    host.process([set(host, 'a', 1), set(host, 'b', 1)]);
+    expect(host.sentNotes().map((n) => [n.key, n.channel])).toEqual([[60, 0], [64, 2]]);
+  }, 180_000);
+
+  it('a reset while a note sounds does not send it again', async () => {
+    // (g4's bargraph is tagged [midi:key 67]: a reset sets what a held key holds back — a control's, not a bargraph's)
+    const host = await hostOf(MIRROR.replace('hslider("d", 0,', 'hslider("d", 2,'));
+    host.process();
+    expect(host.sentNotes().map((n) => [n.type, n.key])).toEqual([['on', 67]]);
+    host.reset();
+    host.process();
+    // (the slider stays at 2: after the reset its bargraph is 2 again — no change, no note)
+    expect(host.sentNotes()).toEqual([]);
+  }, 180_000);
+
+  it('[midi:keyoff N] sends a key-off on every change, its value the release velocity', async () => {
+    const host = await hostOf(MIRROR);
+    host.process([set(host, 'c', 1)]);
+    expect(host.sentNotes().map((n) => [n.type, n.key, n.velocity])).toEqual([['off', 65, 1]]);
+    host.process([set(host, 'c', 0)]);
+    expect(host.sentNotes().map((n) => [n.type, n.key, n.velocity])).toEqual([['off', 65, 0]]);
+  }, 180_000);
+
+  it('hears notes only by its controls: a note in does not move a bargraph that sends one', async () => {
+    const source = MIRROR.replace('process =', 'hear = checkbox("held[midi:key 48]");\nprocess = attach(hear,');
+    const host = await hostOf(source.replace(/;\n$/, ');\n'));
+    // (a control that listens to a key: a note input beside the output)
+    expect(host.notePorts.length).toBe(1);
+    host.process([{ time: 0, type: 'on', key: 60, velocity: 1 }]);
+    expect(host.sentNotes()).toEqual([]);
+  }, 180_000);
+
+  it("passes clap-validator's tests as webclap-host carries them", async () => {
+    const failed = (await validate(await moduleOf(MIRROR, 'com.example.test.notes'))).filter((r) => r.status === 'failed');
+    expect(failed.map((r) => `${r.test}: ${r.details}`)).toEqual([]);
+  }, 180_000);
+});
+
+describe('what cannot send notes is no plugin', () => {
+  const build = async (source: string, voices = 0) => {
+    const { fw, compiler, adapter } = await faustTools();
+    const parts = await faustParts(fw, compiler, source, { voices, args: '-ftz 2 -double' });
+    return () => pluginModule(adapter, parts.faust, parts.effect, { id: 'com.example.test.no', name: 'No', vendor: 'Example', version: '1.0.0', ...(voices ? { voices } : {}) }, []);
+  };
+  it('a patch with voices (its notes would be one voice\'s)', async () => {
+    const voice = 'freq = hslider("freq", 440, 20, 8000, 1);\ngate = button("gate");\nprocess = attach(gate * 0, gate : hbargraph("n[midi:keyon 60]", 0, 1)) <: _, _;\n';
+    expect(await build(voice, 2)).toThrow(/a patch with voices sends no notes/);
+  }, 180_000);
+  it('a patch that hears sound', async () => {
+    expect(await build('process = _ <: attach(_, _ : abs : hbargraph("n[midi:keyon 60]", 0, 1));')).toThrow(/hears no sound — it has 1 inputs/);
+  }, 180_000);
+  it('a key past 127', async () => {
+    expect(await build('process = attach(0, 1 : hbargraph("n[midi:keyon 200]", 0, 1));')).toThrow(/a note is key 0..127/);
+  }, 180_000);
+});
+
+describe('test/patches/arp.dsp — an arpeggiator', () => {
+  it('plays the keys held upwards, a sixteenth each, in time with the host', async () => {
+    const source = readFileSync(path.join(import.meta.dirname, 'patches', 'arp.dsp'), 'utf8');
+    const host = await hostOf(source);
+    expect(host.descriptor.features).toEqual(['note-effect']);
+    expect(host.notePorts.length).toBe(1);
+    // 120 BPM: a sixteenth is 6000 samples; three keys held from the start, the transport running for 16 sixteenths
+    const sent: { at: number; type: string; key: number }[] = [];
+    const blocks = Math.ceil((16 * 6000) / BLOCK);
+    for (let b = 0; b < blocks; b++) {
+      host.setTransport(true, 120, (b * BLOCK * 120) / (60 * SR));
+      host.process(b === 0 ? [60, 64, 67].map((key) => ({ time: 0, type: 'on' as const, key, velocity: 0.8 })) : []);
+      for (const n of host.sentNotes()) sent.push({ at: b * BLOCK + n.time, type: n.type, key: n.key });
+    }
+    const ons = sent.filter((n) => n.type === 'on');
+    // upwards, from the lowest again past the highest: C E G C E G …
+    expect(ons.map((n) => n.key)).toEqual(Array.from({ length: ons.length }, (_, i) => [60, 64, 67][i % 3]));
+    expect(ons.length).toBeGreaterThanOrEqual(15);
+    // a sixteenth apart (to the block: a note is sent at the end of the block it began in)
+    for (let i = 1; i < ons.length; i++) expect(Math.abs(ons[i].at - ons[i - 1].at - 6000)).toBeLessThan(BLOCK);
+    // each note ends before the next begins: half a step later
+    const offs = sent.filter((n) => n.type === 'off');
+    for (const on of ons.slice(0, -1)) {
+      const off = offs.find((o) => o.key === on.key && o.at > on.at)!;
+      expect(Math.abs(off.at - on.at - 3000)).toBeLessThan(2 * BLOCK);
+    }
+    // the transport stands: no note begins, and every one that began has ended
+    const standing: string[] = [];
+    for (let b = 0; b < 100; b++) {
+      host.setTransport(false, 120, (blocks * BLOCK * 120) / (60 * SR));
+      host.process();
+      for (const n of host.sentNotes()) {
+        standing.push(n.type);
+        sent.push({ at: (blocks + b) * BLOCK + n.time, type: n.type, key: n.key });
+      }
+    }
+    expect(standing.filter((t) => t === 'on')).toEqual([]);
+    expect(sent.filter((n) => n.type === 'off').length).toBe(ons.length);
+  }, 180_000);
+});

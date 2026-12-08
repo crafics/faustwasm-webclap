@@ -251,8 +251,11 @@ pub(crate) unsafe extern "C" fn entry_init(path: *const c_char) -> bool {
     if !path.is_null() {
         copy_text(ptr::addr_of_mut!(BUNDLE).cast(), 1024, path.cast(), 1023);
     }
+    // a note effect: a patch whose bargraphs send notes (plugin-features.h: "a note effect or a note generator/sequencer");
     // an instrument: a patch with voices (a synthesizer), or one that takes no sound in — as faust2clap tells a host
-    if instrument() {
+    if sends_notes() {
+        FEATURES[0] = FEATURE_NOTE_EFFECT.as_ptr().cast();
+    } else if instrument() {
         FEATURES[0] = FEATURE_INSTRUMENT.as_ptr().cast();
         FEATURES[1] = FEATURE_SYNTH.as_ptr().cast();
     } else if faust_in() == 0 {

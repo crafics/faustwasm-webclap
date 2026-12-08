@@ -56,6 +56,13 @@ needed to make a plugin — the built adapter ships with the package.
   block's start).
 - **MIDI as faustwasm maps it**: `[midi:ctrl N]`, `[midi:ctrl N M]`, `[midi:pitchwheel]`, `[midi:key N]`,
   `[midi:keyon N]`, `[midi:keyoff N]`, `[midichannel:N]`; CC 120 / 123.
+- **Notes out — a note effect**: a bargraph tagged `[midi:key N]`, `[midi:keyon N]` or `[midi:keyoff N]` (with a channel
+  `M` or not) sends notes, as Faust's MidiUI sends them: a key-on of key `N` as its value changes, its velocity the value
+  laid onto 0..127 (0: the note's end), `[midi:keyoff N]` a key-off. The patch is then a CLAP note effect (the feature
+  `note-effect`, a note output port, no audio ports — its sound is no one's), its notes sent at the end of the block
+  (MidiUI reads a bargraph after the patch ran, too). Without a channel on the first (MidiUI sends on all sixteen; a CLAP
+  note on names one). A patch with voices, or one that hears sound, sends none: the build fails. `%i` in a `par` names a
+  key a bargraph — `par(k, 128, … hbargraph("note %k[midi:keyon %k]", 0, 1))`; `test/patches/arp.dsp` is an arpeggiator.
 - **Transport** through Faust's own MIDI sync metadata: `[midi:start]` is 1 as the host's transport begins,
   `[midi:stop]` 0 as it ends, `[midi:clock]` toggles 24 times a quarter note at the host's tempo, on its sample. No hand turns
   them, so they are `CLAP_PARAM_IS_HIDDEN` params (as Faust's `[hidden:1]`): a host shows them to no one.

@@ -117,6 +117,7 @@ pub(crate) unsafe fn inst<'a>(p: *const clap_plugin) -> &'a mut Inst {
 pub(crate) static FEATURE_INSTRUMENT: &[u8] = b"instrument\0";
 pub(crate) static FEATURE_SYNTH: &[u8] = b"synthesizer\0";
 pub(crate) static FEATURE_EFFECT: &[u8] = b"audio-effect\0";
+pub(crate) static FEATURE_NOTE_EFFECT: &[u8] = b"note-effect\0";
 pub(crate) static mut FEATURES: [*const c_char; 3] = [ptr::null(), ptr::null(), ptr::null()];
 pub(crate) static EMPTY: &[u8] = b"\0";
 pub(crate) static STEREO: &[u8] = b"stereo\0";

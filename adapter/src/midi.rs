@@ -14,6 +14,71 @@ pub(crate) const CTRL: u32 = 0;
 pub(crate) const KEY: u32 = 1;
 pub(crate) const KEY_ON: u32 = 2;
 pub(crate) const KEY_OFF: u32 = 3;
+/** A param's flags as the MIDI it listens to: a bargraph listens to none — its key tags are the notes it sends
+ *  (sent_key), as Faust's MidiUI binds a passive widget's tags to its MIDI output. (What a key moves goes through
+ *  apply, which leaves a bargraph alone; this is for what asks whether the patch hears a key: its note input, its
+ *  note names, a reset.) */
+pub(crate) unsafe fn heard_flags(i: usize) -> u32 {
+    if is_output(i) { 0 } else { cfg_u32(param(i) + 88) }
+}
+/** The note a bargraph sends (Faust's MidiUI: a bargraph tagged `[midi:key N]` or `[midi:keyon N]` sends a key-on of key
+ *  N as its value changes, `[midi:keyoff N]` a key-off; with a channel M or not): its key, its CLAP channel and the tag
+ *  (KEY, KEY_ON, KEY_OFF); None for a control or an untagged bargraph. Without a channel MidiUI sends on all sixteen;
+ *  here on the first (CLAP's 0, MIDI's 1): a CLAP note on names one channel (events.h: -1 in a note on is invalid), and a
+ *  host that reads no channel (openDAW) played sixteen notes. */
+pub(crate) unsafe fn sent_key(i: usize) -> Option<(i16, i16, u32)> {
+    if !is_output(i) {
+        return None;
+    }
+    let flags = cfg_u32(param(i) + 88);
+    let (n, ch, which) = ((flags >> 8) & 0xFF, (flags >> 16) & 0xFF, (flags >> 24) & 3);
+    if which == CTRL || n == 0 {
+        return None;
+    }
+    Some(((n - 1) as i16, if ch == 0 { 0 } else { (ch - 1) as i16 }, which))
+}
+/** Whether the patch sends notes — a bargraph with a key tag: a note effect (CLAP's `note-effect`, a note output port,
+ *  no audio ports). */
+pub(crate) unsafe fn sends_notes() -> bool {
+    let mut i = 0;
+    while i < params() {
+        if sent_key(i).is_some() {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+/** The notes the bargraphs send after a block: each tagged bargraph whose value changed since the block before (the
+ *  value of its last sample — MidiUI sends as the value changes, read after the patch ran), at the block's last sample.
+ *  Its velocity as MidiUI's: the value clipped to the bargraph's range, laid linearly onto 0..127 and rounded
+ *  (uiConverter, LinearValueConverter) — a key-on of velocity 0 is MIDI's note off, CLAP's NOTE_OFF (events.h: a CLAP
+ *  NOTE_ON of velocity 0 is no off). Port 0, no note id. */
+pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, time: u32) {
+    let mut i = 0;
+    while i < params() {
+        if let Some((key, channel, which)) = sent_key(i) {
+            let v = output_value(s, i);
+            if v != s.values[i] && !out.is_null() {
+                let at = param(i);
+                let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
+                let ui = if hi != lo { (v.clamp(lo.min(hi), lo.max(hi)) - lo) / (hi - lo) * 127.0 } else { 63.5 };
+                let velocity = libm::round(ui);
+                let type_ = if which != KEY_OFF && velocity > 0.0 { EV_NOTE_ON } else { EV_NOTE_OFF };
+                let e = clap_event_note {
+                    header: clap_event_header { size: 40, time, space_id: 0, type_, flags: 0 },
+                    note_id: -1,
+                    port_index: 0,
+                    channel,
+                    key,
+                    velocity: velocity / 127.0,
+                };
+                ((*out).try_push)(out, ptr::addr_of!(e).cast());
+            }
+        }
+        i += 1;
+    }
+}
 /** The patch's channel (`[midichannel:N]`, config 316): 0 hears every channel, else only N (1..16) — faustwasm's
  *  acceptMidiStatus, for notes and every channel message. */
 pub(crate) unsafe fn hears_channel(chan: i32) -> bool {
@@ -85,7 +150,7 @@ pub(crate) unsafe fn pitch_wheel(s: &mut Inst, chan: i32, wheel: f64) {
 pub(crate) unsafe fn hears_midi() -> bool {
     let mut i = 0;
     while i < params() {
-        if cfg_u32(param(i) + 88) & (PITCHWHEEL | 0xFF00) != 0 {
+        if heard_flags(i) & (PITCHWHEEL | 0xFF00) != 0 {
             return true;
         }
         i += 1;

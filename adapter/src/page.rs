@@ -181,7 +181,7 @@ pub(crate) unsafe extern "C" fn plugin_get_extension(_p: *const clap_plugin, id:
     if streq(id, b"clap.audio-ports\0") {
         return ptr::addr_of!(AUDIO_PORTS).cast();
     }
-    if streq(id, b"clap.note-ports\0") && (instrument() || hears_midi()) {
+    if streq(id, b"clap.note-ports\0") && (instrument() || hears_midi() || sends_notes()) {
         return ptr::addr_of!(NOTE_PORTS).cast();
     }
     if streq(id, b"clap.params\0") {

@@ -229,7 +229,7 @@ pub(crate) unsafe extern "C" fn plugin_reset(p: *const clap_plugin) {
     // note-off follows a reset to let it go. `[midi:keyon]`/`[midi:keyoff]` hold a velocity, not a sounding key.)
     let mut i = 0;
     while i < params() {
-        let flags = cfg_u32(param(i) + 88);
+        let flags = heard_flags(i);
         let held_key = (flags >> 24) & 3 == KEY && (flags >> 8) & 0xFF != 0;
         if flags & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) != 0 || held_key {
             s.values[i] = cfg_f64(param(i) + 24);

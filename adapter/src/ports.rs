@@ -7,10 +7,11 @@
 use crate::*;
 
 pub(crate) unsafe extern "C" fn ports_count(_p: *const clap_plugin, is_input: bool) -> u32 {
-    if is_input { (faust_in() > 0 && !instrument()) as u32 } else { 1 }
+    // (a note effect has none: it sends notes, its sound is no one's — nih-plug's midi_inverter, a note effect, has none)
+    if is_input { (faust_in() > 0 && !instrument()) as u32 } else { !sends_notes() as u32 }
 }
 pub(crate) unsafe extern "C" fn ports_get(_p: *const clap_plugin, index: u32, is_input: bool, info: *mut clap_audio_port_info) -> bool {
-    if index != 0 || (is_input && (instrument() || faust_in() == 0)) {
+    if index != 0 || (is_input && (instrument() || faust_in() == 0)) || (!is_input && sends_notes()) {
         return false;
     }
     let channels = if is_input { faust_in() } else { out_channels() };
@@ -26,11 +27,20 @@ pub(crate) unsafe extern "C" fn ports_get(_p: *const clap_plugin, index: u32, is
 pub(crate) static AUDIO_PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports { count: ports_count, get: ports_get };
 
 pub(crate) unsafe extern "C" fn notes_count(_p: *const clap_plugin, is_input: bool) -> u32 {
-    (is_input && (instrument() || hears_midi())) as u32
+    (if is_input { instrument() || hears_midi() } else { sends_notes() }) as u32
 }
 pub(crate) unsafe extern "C" fn notes_get(_p: *const clap_plugin, index: u32, is_input: bool, info: *mut clap_note_port_info) -> bool {
-    if index != 0 || !is_input || !(instrument() || hears_midi()) {
+    if index != 0 || notes_count(_p, is_input) == 0 {
         return false;
+    }
+    // the output (a note effect's): CLAP's notes, the only dialect it sends (send_notes)
+    if !is_input {
+        (*info).id = 0;
+        (*info).supported_dialects = 1; // CLAP
+        (*info).preferred_dialect = 1;
+        let name: &[u8] = b"notes out\0";
+        copy_text((*info).name.as_mut_ptr(), 256, name.as_ptr(), name.len());
+        return true;
     }
     (*info).id = 0;
     (*info).supported_dialects = 1 | 2; // CLAP, MIDI

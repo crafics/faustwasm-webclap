@@ -1,6 +1,6 @@
 // Each kind of patch through the NATIVE clap-validator (through the
 // wclap-bridge, scripts/validator.mjs) — and the carried-over tests (webclap-host's validate) must say the same: the same
-// tests, the same failures. Each kind a plugin is built as: an effect, an instrument, a bargraph, presets (the validator's
+// tests, the same failures. Each kind a plugin is built as: an effect, an instrument, a bargraph, a note effect, presets (the validator's
 // preset-discovery tests), a page (clap.gui, clap.webview/3). Runs where the validator and the bridge are named
 // (CLAP_VALIDATOR, WCLAP_BRIDGE, or validator.local.json — scripts/validator.mjs); skipped elsewhere, and says so. The validator to use is the one webclap-host's validate follows (built from its
 // commit, 5bc2ef3727).
@@ -21,6 +21,9 @@ const PATCHES = [
   { name: 'an effect with presets', id: 'com.example.native.presets', voices: 0, source: 'declare name "presets";\nprocess = *(hslider("level", 0.5, 0, 1, 0.01));\n', more: { presets: [{ name: 'Quiet', values: { '/presets/level': 0.1 } }, { name: 'Loud', values: { '/presets/level': 1 } }] } },
   // (both, as every plugin `faustwave build plugin` makes with presets)
   { name: 'an effect with presets and a page', id: 'com.example.native.both', voices: 0, source: 'declare name "both";\nprocess = *(hslider("level", 0.5, 0, 1, 0.01));\n', more: { gui: { width: 360, height: 200 }, presets: [{ name: 'Quiet', values: { '/both/level': 0.1 } }, { name: 'Loud', values: { '/both/level': 1 } }] } },
+  // (a note effect: a bargraph tagged [midi:keyon N] sends notes — a note output port, no audio ports; a control that hears a
+  // key, a note input beside it)
+  { name: 'a note effect', id: 'com.example.native.notes', voices: 0, source: 'held = checkbox("held[midi:key 48]");\nnote = hslider("note", 0, 0, 1, 0.01) * held : hbargraph("c4[midi:keyon 60]", 0, 1);\nprocess = attach(0, note);\n' },
   // (a page: clap.gui with the webview API, resizable, and clap.webview/3)
   { name: 'an instrument with a page', id: 'com.example.native.paged', voices: 4, source: 'declare options "[nvoices:4]";\nimport("stdfaust.lib");\nfreq = hslider("freq", 440, 20, 8000, 0.01);\ngain = hslider("gain", 0.5, 0, 1, 0.01);\ngate = button("gate");\nprocess = os.osc(freq) * en.ar(0.01, 0.2, gate) * gain <: _, _;\n', more: { gui: { width: 480, height: 240 } } },
 ];
