@@ -72,6 +72,9 @@ export interface PluginDescription {
   instrument: boolean;
   /** A note effect: it sends notes (a bargraph tagged `[midi:keyon N]`, …) and sounds nothing — CLAP's `note-effect`. */
   noteEffect?: true;
+  /** The instrument a note effect names to play its notes (`declare instrument "<slug>"`): its name in faustwave.io's
+   *  plugin catalog. */
+  instrumentAfter?: string;
   /** A polyphonic instrument's voices. */
   voices?: number;
   params: ParamDescription[];

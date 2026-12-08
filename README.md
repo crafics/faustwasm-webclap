@@ -67,6 +67,9 @@ needed to make a plugin — the built adapter ships with the package.
   would send those otherwise). A reset or a deactivate sends no note off: a note ends when its bargraph changes (CLAP
   headers ask for none there). `%i` in a `par` names a
   key a bargraph — `par(k, 128, … hbargraph("note %k[midi:keyon %k]", 0, 1))`; `test/patches/arp.dsp` is an arpeggiator.
+  `declare instrument "<slug>"` names the instrument to play its notes — its name in faustwave.io's plugin catalog
+  (CLAP has no field for it): `plugin.json` says it as `instrumentAfter`, for a host to put it after the note effect.
+  Only a note effect names one, and only a slug (a-z, 0-9, -): otherwise the build fails.
 - **Transport** through Faust's own MIDI sync metadata: `[midi:start]` is 1 as the host's transport begins,
   `[midi:stop]` 0 as it ends, `[midi:clock]` toggles 24 times a quarter note at the host's tempo, on its sample. No hand turns
   them, so they are `CLAP_PARAM_IS_HIDDEN` params (as Faust's `[hidden:1]`): a host shows them to no one.
