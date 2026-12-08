@@ -49,6 +49,16 @@ describe('a patch that sends notes', () => {
     expect([p.noteEffect, p.instrument]).toEqual([undefined, true]);
   }, 180_000);
 
+  it('says the instrument it names (declare instrument): plugin.json instrumentAfter — none named, none said', async () => {
+    const { fw, compiler } = await faustTools();
+    const info = { id: 'com.example.test.notes', name: 'Notes', vendor: 'Example', version: '1.0.0' };
+    const named = await faustParts(fw, compiler, `declare instrument " warm-keys ";
+${MIRROR}`, { voices: 0, args: '-ftz 2 -double' });
+    expect(pluginDescription(named.faust.json, named.effect.json, info).instrumentAfter).toBe('warm-keys');
+    const parts = await faustParts(fw, compiler, MIRROR, { voices: 0, args: '-ftz 2 -double' });
+    expect('instrumentAfter' in pluginDescription(parts.faust.json, parts.effect.json, info)).toBe(false);
+  }, 180_000);
+
   it('is a note effect: the feature, a note output port, no audio ports', async () => {
     const host = await hostOf(MIRROR);
     expect(host.descriptor.features).toEqual(['note-effect']);
@@ -147,6 +157,10 @@ describe('what cannot send notes is no plugin', () => {
   it('a patch with voices (its notes would be one voice\'s)', async () => {
     const voice = 'freq = hslider("freq", 440, 20, 8000, 1);\ngate = button("gate");\nprocess = attach(gate * 0, gate : hbargraph("n[midi:keyon 60]", 0, 1)) <: _, _;\n';
     expect(await build(voice, 2)).toThrow(/a patch with voices sends no notes/);
+  }, 180_000);
+  it("an instrument named by a patch that sends no notes, or a name that is none of the catalog's", async () => {
+    expect(await build('declare instrument "warm-keys";\nimport("stdfaust.lib");\nprocess = os.osc(440);')).toThrow(/names the instrument after a note effect — this patch sends no notes/);
+    expect(await build('declare instrument "Warm Keys";\nprocess = attach(0, 1 : hbargraph("n[midi:keyon 60]", 0, 1));')).toThrow(/declare instrument "Warm Keys" — an instrument's name in the catalog/);
   }, 180_000);
   it('a patch that hears sound', async () => {
     expect(await build('process = _ <: attach(_, _ : abs : hbargraph("n[midi:keyon 60]", 0, 1));')).toThrow(/hears no sound — it has 1 inputs/);
