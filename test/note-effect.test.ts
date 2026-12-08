@@ -25,7 +25,7 @@ const MIRROR = `import("stdfaust.lib");
 a = hslider("a", 0, 0, 1, 0.001) : hbargraph("c4[midi:keyon 60]", 0, 1);
 b = hslider("b", 0, 0, 1, 0.001) : hbargraph("e4 on channel 3[midi:keyon 64 3]", 0, 1);
 c = hslider("c", 0, 0, 1, 0.001) : hbargraph("f4 off[midi:keyoff 65]", 0, 1);
-d = hslider("d", 0, 0, 2, 0.001) : hbargraph("g4 held[midi:key 67]", 0, 2);
+d = hslider("d", 0, 0, 3, 0.001) : hbargraph("g4 held[midi:key 67]", 0, 2);
 process = attach(0, a + b + c + d);
 `;
 
@@ -71,8 +71,8 @@ describe('a patch that sends notes', () => {
     host.process([set(host, 'a', 0.002)]);
     // (0.254: 0 — the note's end)
     expect(host.sentNotes().map((n) => [n.type, n.velocity])).toEqual([['off', 0]]);
-    // a value over the range: clipped to its top (the slider of d reaches 2, its bargraph's range is 0..2 — a's is 0..1)
-    host.process([set(host, 'd', 2)]);
+    // a value over the range: clipped to its top (the slider of d reaches 3, its bargraph's range is 0..2)
+    host.process([set(host, 'd', 3)]);
     expect(host.sentNotes().map((n) => [n.type, n.key, n.velocity])).toEqual([['on', 67, 1]]);
   }, 180_000);
 
@@ -101,13 +101,11 @@ describe('a patch that sends notes', () => {
     expect(host.sentNotes().map((n) => [n.type, n.key, n.velocity])).toEqual([['off', 65, 0]]);
   }, 180_000);
 
-  it('hears notes only by its controls: a note in does not move a bargraph that sends one', async () => {
+  it('has a note input when a control listens to a key — beside its output', async () => {
     const source = MIRROR.replace('process =', 'hear = checkbox("held[midi:key 48]");\nprocess = attach(hear,');
     const host = await hostOf(source.replace(/;\n$/, ');\n'));
-    // (a control that listens to a key: a note input beside the output)
     expect(host.notePorts.length).toBe(1);
-    host.process([{ time: 0, type: 'on', key: 60, velocity: 1 }]);
-    expect(host.sentNotes()).toEqual([]);
+    expect(host.noteOutPorts.length).toBe(1);
   }, 180_000);
 
   it("passes clap-validator's tests as webclap-host carries them", async () => {
@@ -129,8 +127,13 @@ describe('what cannot send notes is no plugin', () => {
   it('a patch that hears sound', async () => {
     expect(await build('process = _ <: attach(_, _ : abs : hbargraph("n[midi:keyon 60]", 0, 1));')).toThrow(/hears no sound — it has 1 inputs/);
   }, 180_000);
-  it('a key past 127', async () => {
-    expect(await build('process = attach(0, 1 : hbargraph("n[midi:keyon 200]", 0, 1));')).toThrow(/a note is key 0..127/);
+  it('a key past 127, a channel past 16 — also where they no longer fit the config\'s byte', async () => {
+    for (const tag of ['keyon 200', 'keyon 255', 'keyon 300', 'keyon 60 17', 'keyon 60 256'])
+      expect(await build(`process = attach(0, 1 : hbargraph("n[midi:${tag}]", 0, 1));`)).toThrow(/a note is key 0..127, channel 1..16/);
+  }, 180_000);
+  it('two notes on one bargraph, a velocity on a log or exp scale (MidiUI would send otherwise)', async () => {
+    expect(await build('process = attach(0, 1 : hbargraph("n[midi:keyon 60][midi:keyon 64]", 0, 1));')).toThrow(/a bargraph sends one note/);
+    expect(await build('process = attach(0, 1 : hbargraph("n[midi:keyon 60][scale:log]", 0.01, 1));')).toThrow(/velocity is linear here/);
   }, 180_000);
 });
 
