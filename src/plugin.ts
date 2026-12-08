@@ -339,12 +339,15 @@ export function midiChannelOf(json: FaustJson): number {
  *  the host's) and its bargraphs (told the page only), each in the config block's order. */
 export function pluginDescription(faust: FaustJson, effect: FaustJson, info: PluginInfo): PluginDescription {
   const { params, ids } = controlsOf(faust, effect, info.voices !== undefined);
+  // (a note effect as the adapter makes one: a bargraph that sends a note — adapter/src/midi.rs sends_notes)
+  const noteEffect = params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0);
   return {
     id: info.id,
     name: info.name,
     vendor: info.vendor,
     version: info.version,
-    instrument: info.voices !== undefined || faust.inputs === 0,
+    instrument: !noteEffect && (info.voices !== undefined || faust.inputs === 0),
+    ...(noteEffect ? { noteEffect: true as const } : {}),
     ...(info.voices !== undefined ? { voices: info.voices } : {}),
     params: params.flatMap(({ it }, i) => (isOutput(it) ? [] : [{
       id: ids[i],

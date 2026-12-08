@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 import { ClapHost, validate, type ClapEvent } from '@faustwave/webclap-host';
 import { faustTools, moduleOf } from './faust.js';
 import { faustParts } from '../src/compile.js';
-import { pluginModule } from '../src/plugin.js';
+import { pluginDescription, pluginModule } from '../src/plugin.js';
 
 const SR = 48000;
 const BLOCK = 128;
@@ -38,6 +38,17 @@ async function hostOf(source: string): Promise<ClapHost> {
 const set = (host: ClapHost, name: string, value: number): ClapEvent => ({ time: 0, type: 'param', id: host.params.find((p) => p.name === name)!.id, value });
 
 describe('a patch that sends notes', () => {
+  it('is described as one (plugin.json): a note effect, no instrument', async () => {
+    const { fw, compiler } = await faustTools();
+    const parts = await faustParts(fw, compiler, MIRROR, { voices: 0, args: '-ftz 2 -double' });
+    const d = pluginDescription(parts.faust.json, parts.effect.json, { id: 'com.example.test.notes', name: 'Notes', vendor: 'Example', version: '1.0.0' });
+    expect([d.noteEffect, d.instrument]).toEqual([true, false]);
+    // (a patch that plays by itself and sends none stays an instrument)
+    const plain = await faustParts(fw, compiler, 'import("stdfaust.lib");\nprocess = os.osc(440);', { voices: 0, args: '-ftz 2 -double' });
+    const p = pluginDescription(plain.faust.json, plain.effect.json, { id: 'com.example.test.osc', name: 'Osc', vendor: 'Example', version: '1.0.0' });
+    expect([p.noteEffect, p.instrument]).toEqual([undefined, true]);
+  }, 180_000);
+
   it('is a note effect: the feature, a note output port, no audio ports', async () => {
     const host = await hostOf(MIRROR);
     expect(host.descriptor.features).toEqual(['note-effect']);
