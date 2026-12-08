@@ -299,20 +299,26 @@ export function midiBits(it: FaustControlMeta): number {
 /**
  * The note a bargraph sends, as Faust's MidiUI binds a passive widget's tags to its MIDI output: `[midi:key N]` and
  * `[midi:keyon N]` a key-on of key N as its value changes, `[midi:keyoff N]` a key-off (each with a channel M or not) —
- * midiBits' key bits (N, M, which), 0 for an untagged bargraph. What the adapter would send otherwise than MidiUI is an
- * error, not a different note: a key past MIDI's 0..127 or a channel past 1..16 (checked as written — packed, it ran
- * into the next field), two notes on one bargraph (MidiUI sends both; the adapter sends one a bargraph), a velocity
- * through `[scale:log]` or `[scale:exp]` (MidiUI's converter follows the scale; the adapter's is linear).
+ * the config's key bits (N + 1 in bits 8..15, M in 16..23, which in 24..25: 1 key, 2 keyon, 3 keyoff — as midiBits packs
+ * a control's), 0 for an untagged bargraph. A tag read as MidiUI reads it (`sscanf(tag, "keyon %u %u")`, then
+ * `"keyon %u"`: a space matches none or more, what follows the numbers is not read): `[midi:keyon60]` is key 60 too, M 0
+ * every channel (as none — the adapter sends on the first). What the adapter would send otherwise than MidiUI is an
+ * error, not a different note: a key past MIDI's 0..127 or a channel past 16 (checked before it is packed — packed, it ran
+ * into the next field), two notes on one bargraph, another MIDI tag beside its note (MidiUI sends both; the adapter sends
+ * the note alone), a velocity through `[scale:log]` or `[scale:exp]` (MidiUI's converter follows the scale; the adapter's
+ * is linear).
  */
 export function sentKeyBits(it: FaustControlMeta): number {
-  const tags = (it.meta ?? []).map((m) => m.midi?.trim()).filter((m): m is string => m !== undefined && /^(key|keyon|keyoff)\s/.test(m));
-  if (tags.length === 0) return 0;
-  if (tags.length > 1) throw new Error(`${tags.map((t) => `[midi:${t}]`).join('')} — a bargraph sends one note`);
-  const tag = /^(?:key|keyon|keyoff)\s+(\d+)(?:\s+(\d+))?$/.exec(tags[0]);
-  if (!tag || Number(tag[1]) > 127 || (tag[2] !== undefined && (Number(tag[2]) < 1 || Number(tag[2]) > 16)))
-    throw new Error(`[midi:${tags[0]}] — a note is key 0..127, channel 1..16`);
-  if (scaleOf(it) !== 'linear') throw new Error(`[midi:${tags[0]}] with [scale:${metaOf(it, 'scale').trim()}] — a note's velocity is linear here`);
-  return midiBits(it) & 0x03ffff00;
+  const midi = (it.meta ?? []).map((m) => m.midi?.trim()).filter((m): m is string => m !== undefined);
+  const notes = midi.map((m) => /^(keyon|keyoff|key)\s*\+?(\d+)(?:\s*\+?(\d+))?/.exec(m)).filter((t) => t !== null);
+  if (notes.length === 0) return 0;
+  const tags = midi.map((m) => `[midi:${m}]`).join('');
+  if (notes.length > 1) throw new Error(`${tags} — a bargraph sends one note`);
+  if (midi.length > 1) throw new Error(`${tags} — a bargraph that sends a note sends nothing else`);
+  const [, which, key, channel = '0'] = notes[0];
+  if (Number(key) > 127 || Number(channel) > 16) throw new Error(`${tags} — a note is key 0..127, channel 1..16 (0 or none: the first)`);
+  if (scaleOf(it) !== 'linear') throw new Error(`${tags} with [scale:${metaOf(it, 'scale').trim()}] — a note's velocity is linear here`);
+  return ((Number(key) + 1) << 8) | (Number(channel) << 16) | ({ key: 1, keyon: 2, keyoff: 3 }[which as 'key'] << 24);
 }
 
 /** The patch's MIDI channel as faustwasm reads it (FaustBaseWebAudioDsp.parseMidiChannel): `[midichannel:N]` in its

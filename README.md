@@ -61,8 +61,9 @@ needed to make a plugin — the built adapter ships with the package.
   laid onto 0..127 (0: the note's end), `[midi:keyoff N]` a key-off. The patch is then a CLAP note effect (the feature
   `note-effect`, a note output port, no audio ports — its sound is no one's), its notes sent at the end of the block
   (MidiUI reads a bargraph after the patch ran, too). Without a channel on the first (MidiUI sends on all sixteen; a CLAP
-  note on names one). A patch with voices, or one that hears sound, sends none: the build fails — as do a key past
-  127, a channel past 16, two notes on one bargraph and a velocity on a `[scale:log]`/`[scale:exp]` bargraph (MidiUI
+  note on names one; channel 0 is MidiUI's "every channel", the same). The tag is read as MidiUI reads it. A patch
+  with voices, or one that hears sound, sends none: the build fails — as do a key past 127, a channel past 16, two notes
+  on one bargraph, another MIDI tag beside a note and a velocity on a `[scale:log]`/`[scale:exp]` bargraph (MidiUI
   would send those otherwise). A reset or a deactivate sends no note off: a note ends when its bargraph changes (CLAP
   headers ask for none there). `%i` in a `par` names a
   key a bargraph — `par(k, 128, … hbargraph("note %k[midi:keyon %k]", 0, 1))`; `test/patches/arp.dsp` is an arpeggiator.

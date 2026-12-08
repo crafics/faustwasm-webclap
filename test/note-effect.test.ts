@@ -76,6 +76,19 @@ describe('a patch that sends notes', () => {
     expect(host.sentNotes().map((n) => [n.type, n.key, n.velocity])).toEqual([['on', 67, 1]]);
   }, 180_000);
 
+  it('reads its tag as MidiUI does (sscanf): to the top of the range, no space needed, channel 0 as none', async () => {
+    const source = `import("stdfaust.lib");
+a = hslider("a", 0, 0, 1, 0.01) : hbargraph("top[midi:keyon 127 16]", 0, 1);
+b = hslider("b", 0, 0, 1, 0.01) : hbargraph("tight[midi:keyon61]", 0, 1);
+c = hslider("c", 0, 0, 1, 0.01) : hbargraph("any[midi:keyon 62 0]", 0, 1);
+process = attach(0, a + b + c);
+`;
+    const host = await hostOf(source);
+    host.process([set(host, 'a', 1), set(host, 'b', 1), set(host, 'c', 1)]);
+    // (the notes of one sample in the bargraphs' order, as Faust lists them)
+    expect(host.sentNotes().map((n) => [n.key, n.channel]).sort((x, y) => x[0] - y[0])).toEqual([[61, 0], [62, 0], [127, 15]]);
+  }, 180_000);
+
   it("sends on its tag's channel — on the first without one (a CLAP note on names one)", async () => {
     const host = await hostOf(MIRROR);
     host.process([set(host, 'a', 1), set(host, 'b', 1)]);
@@ -131,9 +144,13 @@ describe('what cannot send notes is no plugin', () => {
     for (const tag of ['keyon 200', 'keyon 255', 'keyon 300', 'keyon 60 17', 'keyon 60 256'])
       expect(await build(`process = attach(0, 1 : hbargraph("n[midi:${tag}]", 0, 1));`)).toThrow(/a note is key 0..127, channel 1..16/);
   }, 180_000);
-  it('two notes on one bargraph, a velocity on a log or exp scale (MidiUI would send otherwise)', async () => {
+  it('two notes on one bargraph, another MIDI tag beside a note — before it or after —, a velocity on a log or exp scale (MidiUI would send otherwise)', async () => {
     expect(await build('process = attach(0, 1 : hbargraph("n[midi:keyon 60][midi:keyon 64]", 0, 1));')).toThrow(/a bargraph sends one note/);
-    expect(await build('process = attach(0, 1 : hbargraph("n[midi:keyon 60][scale:log]", 0.01, 1));')).toThrow(/velocity is linear here/);
+    for (const other of ['ctrl 7', 'pitchwheel 3', 'pitchwheel']) {
+      expect(await build(`process = attach(0, 1 : hbargraph("n[midi:${other}][midi:keyon 60]", 0, 1));`)).toThrow(/sends nothing else/);
+      expect(await build(`process = attach(0, 1 : hbargraph("n[midi:keyon 60][midi:${other}]", 0, 1));`)).toThrow(/sends nothing else/);
+    }
+    for (const scale of ['log', 'exp']) expect(await build(`process = attach(0, 1 : hbargraph("n[midi:keyon 60][scale:${scale}]", 0.01, 1));`)).toThrow(/velocity is linear here/);
   }, 180_000);
 });
 
