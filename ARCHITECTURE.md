@@ -54,7 +54,7 @@ Rust is needed to make a plugin. Its modules (`adapter/src/`), one each:
 | `clap.rs` | CLAP's C ABI, the part used (structs as the headers declare them) |
 | `state.rs` | one instance (`Inst`): its voices, values, buffers, what the page did |
 | `samples.rs`, `notes.rs`, `midi.rs`, `sound.rs`, `transport.rs` | soundfiles; voices (faustwasm's poly-dsp); MIDI onto controls; process; the host's transport onto the sync controls |
-| `ports.rs`, `params.rs`, `save.rs`, `info.rs`, `remote_controls.rs` | the extensions: audio and note ports; params; state; latency, tail, voice-info, note-name; remote controls |
+| `ports.rs`, `params.rs`, `save.rs`, `info.rs`, `remote_controls.rs` | the extensions: audio and note ports (a note effect's output: `midi.rs` send_notes); params; state; latency, tail, voice-info, note-name; remote controls |
 | `gui.rs`, `page.rs` | the page: clap.gui (webview, resizable) and clap.webview/3; what the page is told and asks |
 | `presets.rs` | preset discovery and preset-load |
 | `entry.rs` | the factory and `clap_entry` |

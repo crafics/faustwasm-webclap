@@ -296,6 +296,24 @@ export function midiBits(it: FaustControlMeta): number {
   }
   return sync | bound;
 }
+/**
+ * The note a bargraph sends, as Faust's MidiUI binds a passive widget's tags to its MIDI output: `[midi:key N]` and
+ * `[midi:keyon N]` a key-on of key N as its value changes, `[midi:keyoff N]` a key-off (each with a channel M or not) —
+ * midiBits' key bits (N, M, which), 0 for an untagged bargraph. What the adapter would send otherwise than MidiUI is an
+ * error, not a different note: a key past MIDI's 0..127 or a channel past 1..16 (checked as written — packed, it ran
+ * into the next field), two notes on one bargraph (MidiUI sends both; the adapter sends one a bargraph), a velocity
+ * through `[scale:log]` or `[scale:exp]` (MidiUI's converter follows the scale; the adapter's is linear).
+ */
+export function sentKeyBits(it: FaustControlMeta): number {
+  const tags = (it.meta ?? []).map((m) => m.midi?.trim()).filter((m): m is string => m !== undefined && /^(key|keyon|keyoff)\s/.test(m));
+  if (tags.length === 0) return 0;
+  if (tags.length > 1) throw new Error(`${tags.map((t) => `[midi:${t}]`).join('')} — a bargraph sends one note`);
+  const tag = /^(?:key|keyon|keyoff)\s+(\d+)(?:\s+(\d+))?$/.exec(tags[0]);
+  if (!tag || Number(tag[1]) > 127 || (tag[2] !== undefined && (Number(tag[2]) < 1 || Number(tag[2]) > 16)))
+    throw new Error(`[midi:${tags[0]}] — a note is key 0..127, channel 1..16`);
+  if (scaleOf(it) !== 'linear') throw new Error(`[midi:${tags[0]}] with [scale:${metaOf(it, 'scale').trim()}] — a note's velocity is linear here`);
+  return midiBits(it) & 0x03ffff00;
+}
 
 /** The patch's MIDI channel as faustwasm reads it (FaustBaseWebAudioDsp.parseMidiChannel): `[midichannel:N]` in its
  *  options, else a `midichannel` meta; 1..16, 0 (or anything else) every channel. */
@@ -397,6 +415,12 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   if (instrument && !(Number.isInteger(info.voices) && info.voices! >= 1 && info.voices! <= MAX_VOICES))
     throw new Error(`${info.voices} voices — an instrument has 1 to ${MAX_VOICES}`);
   const { roles, params, ids } = controlsOf(faust, effect, instrument);
+  // a note effect: bargraphs that send notes (sentKeyBits) — of a patch that hears no sound and has no voices (its notes
+  // are its, not a voice's; a note effect has no audio ports, adapter/src/ports.rs)
+  if (params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0)) {
+    if (instrument) throw new Error('a patch with voices sends no notes — its notes come from a patch without voices ([midi:keyon N] on a bargraph)');
+    if (faust.inputs > 0) throw new Error(`a patch that sends notes hears no sound — it has ${faust.inputs} inputs`);
+  }
 
   // the named values, a table after the params
   const menus = params.flatMap(({ it }, i) => menuOf(it).map((entry) => ({ i, ...entry })));
@@ -488,7 +512,8 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     const named = menuOf(it).length > 0;
     const whole = (x: number) => Number.isInteger(x);
     const stepped = toggle || named || (step > 0 && whole(step) && whole(min) && whole(max)) ? 1 : 0;
-    const flags = isOutput(it) ? PARAM_OUTPUT : stepped | midiBits(it) | (named ? 32 : 0);
+    // (a bargraph's key tag is the note it sends — sentKeyBits; adapter/src/midi.rs sent_key)
+    const flags = isOutput(it) ? PARAM_OUTPUT | sentKeyBits(it) : stepped | midiBits(it) | (named ? 32 : 0);
     d.setUint32(o + 88, (flags | (isHidden(it) ? PARAM_HIDDEN : 0)) >>> 0, true);
     d.setUint32(o + 92, ids[i], true);
   });

@@ -187,6 +187,8 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
         }
         b.constant_mask = constant;
     }
+    // the notes the bargraphs send (a note effect's), after what MIDI moved at the same last sample: the events in time order
+    send_notes(s, pr.out_events, frames.saturating_sub(1) as u32);
     read_outputs(s);
     s.samples += frames as f64;
     // quiet: no input and (an instrument) no voice sounding; quiet for longer than the tail, it may sleep
@@ -212,7 +214,8 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
  *  sync tags: it plays while the transport runs, no event needed) and none held by a key (`[midi:key N]` holds its value
  *  while the key is down, between two events). */
 pub(crate) unsafe fn may_sleep(s: &mut Inst) -> bool {
-    cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && named_key(0).is_none()
+    // (a note effect never: it sounds nothing, its tail says nothing of when its notes end)
+    !sends_notes() && cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && named_key(0).is_none()
 }
 
 /** The bargraphs as they stand after the block — what the page is told (tell_page); no event to the host: a bargraph
@@ -221,13 +224,16 @@ pub(crate) unsafe fn read_outputs(s: &mut Inst) {
     let mut i = 0;
     while i < params() {
         if is_output(i) {
-            let at = param(i);
-            let index = cfg_u32(at + 4) as i32;
-            let v = if cfg_u32(at) == 1 { effect_get(s.effect, index) } else { voice_get(s.voices[0].dsp, index) };
-            s.values[i] = v;
+            s.values[i] = output_value(s, i);
         }
         i += 1;
     }
+}
+/** A bargraph's value now, from its module: the effect's, or voice 0's. */
+pub(crate) unsafe fn output_value(s: &Inst, i: usize) -> f64 {
+    let at = param(i);
+    let index = cfg_u32(at + 4) as i32;
+    if cfg_u32(at) == 1 { effect_get(s.effect, index) } else { voice_get(s.voices[0].dsp, index) }
 }
 
 /** A host's sample as the patch's: a subnormal one 0 — WebAssembly has no flush-to-zero mode, and a patch computing
