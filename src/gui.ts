@@ -68,8 +68,10 @@ export interface PluginDescription {
   name: string;
   vendor: string;
   version: string;
-  /** An instrument (it has voices, or takes no sound in) — else an effect. */
+  /** An instrument (it has voices, or takes no sound in) — else an effect; a note effect is neither. */
   instrument: boolean;
+  /** A note effect: it sends notes (a bargraph tagged `[midi:keyon N]`, …) and sounds nothing — CLAP's `note-effect`. */
+  noteEffect?: true;
   /** A polyphonic instrument's voices. */
   voices?: number;
   params: ParamDescription[];
