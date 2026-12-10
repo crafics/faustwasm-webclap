@@ -7,6 +7,8 @@ declare author "faustwasm-webclap";
 declare version "1.0.0";
 declare license "MIT";
 declare description "The keys held, played upwards in sixteenths, in time with the host.";
+// (MIDI on, as Faust names it: its keys heard, its notes sent — MidiUI)
+declare options "[midi:on]";
 import("stdfaust.lib");
 
 KEYS = 128;
@@ -38,8 +40,11 @@ with {
   next(c) = select2(onStep, c, ba.if(above(c) < NONE, above(c), ba.if(above(-1) < NONE, above(-1), -1)));
 };
 
-// each key's note: the velocity while its step's gate is open, 0 (its end) otherwise
-note(k) = (playing == k) * gate * velocity : hbargraph("v:notes/note %k[midi:keyon %k][hidden:1]", 0, 1);
+// the velocity a note begins with, held while it sounds: Faust's MidiUI sends a key-on on every change of a note's
+// value — the slider moved meanwhile would send another one, no key-off between
+held_velocity = velocity : ba.latch(gate);
+// each key's note: its velocity while its step's gate is open, 0 (its end) otherwise
+note(k) = (playing == k) * gate * held_velocity : hbargraph("v:notes/note %k[midi:keyon %k][hidden:1]", 0, 1);
 
 // (no sound: the notes are all it makes — a Faust program has an output, a silent one here)
 process = attach(0, par(k, KEYS, note(k)) :> _);

@@ -7,6 +7,8 @@ declare author "faustwasm-webclap";
 declare version "1.0.0";
 declare license "MIT";
 declare description "Each key held played as a chord: major, minor, sus4 or seventh.";
+// (MIDI on, as Faust names it: its keys heard, its notes sent — MidiUI)
+declare options "[midi:on]";
 import("stdfaust.lib");
 
 KEYS = 128;
@@ -26,8 +28,9 @@ at(j) = ba.selector(max(j, 0), KEYS) : *(j >= 0);
 sounds(k) = si.bus(KEYS) <: (at(k), (at(k - 3) : *(middle == 3)), (at(k - 4) : *(middle == 4)), (at(k - 5) : *(middle == 5)),
   at(k - 7), (at(k - 10) : *(seventh))) :> >(0);
 
-// each key's note: the velocity while it sounds, 0 (its end) otherwise
-note(k) = sounds(k) * velocity : hbargraph("v:notes/note %k[midi:keyon %k][hidden:1]", 0, 1);
+// each key's note: the velocity it began with while it sounds (held: Faust's MidiUI sends a key-on on every change of
+// a note's value — the slider moved meanwhile would send another one, no key-off between), 0 (its end) otherwise
+note(k) = sounds(k) <: _, (_, velocity : ba.latch) : * : hbargraph("v:notes/note %k[midi:keyon %k][hidden:1]", 0, 1);
 
 // (no sound: the notes are all it makes — a Faust program has an output, a silent one here)
 process = attach(0, held <: par(k, KEYS, note(k)) :> _);
