@@ -4,7 +4,8 @@
  */
 
 // Every example patch (examples/*.dsp) — the patches to start from, faustwave.io/webclap's too — builds as a plugin,
-// passes clap-validator's tests as webclap-host carries them, and sounds: an instrument at a chord, an effect at noise.
+// passes clap-validator's tests as webclap-host carries them, and sounds: an instrument at a chord, an effect at noise —
+// a note effect sends notes at a chord, for the instrument after it.
 // One with presets (examples/<name>.presets.json) carries them, and sounds at each of them too.
 // A sequencer (it takes no notes and no input, and reads the host's clock: [midi:clock]) is silent until a step is set —
 // its switches are turned on first, then the running transport plays them.
@@ -42,7 +43,9 @@ describe('the example patches', () => {
         host.startProcessing();
         const sequencer = !voices && host.audioIn === 0 && source.includes('[midi:clock]');
         const steps = sequencer ? host.params.filter((p) => p.stepped && p.min === 0 && p.max === 1 && !p.hidden && !p.readonly) : [];
+        const notes = host.noteOutPorts.length > 0;
         let peak = 0;
+        let sent = 0;
         for (let b = 0; b < 375; b++) {
           // (the transport runs: 120 BPM, the song's place said with every block — a clock is counted from it)
           host.setTransport(true, 120, (b * 128 * 120) / (60 * 48000));
@@ -52,8 +55,13 @@ describe('the example patches', () => {
           ];
           const inputs = Array.from({ length: host.audioIn }, () => Float32Array.from({ length: 128 }, () => Math.random() * 0.5 - 0.25));
           for (const ch of host.process(events, inputs)) for (const v of ch) peak = Math.max(peak, Math.abs(v));
+          sent += host.sentNotes().filter((n) => n.type === 'on').length;
         }
         const at = k < 0 ? 'its defaults' : presets[k].name;
+        if (notes) {
+          expect(sent, `it sends notes — ${at}`).toBeGreaterThan(0);
+          continue;
+        }
         expect(peak, `it sounds — ${at}`).toBeGreaterThan(0.01);
         expect(peak, `under full scale — ${at}`).toBeLessThanOrEqual(1);
       }

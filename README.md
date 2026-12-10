@@ -66,7 +66,7 @@ needed to make a plugin — the built adapter ships with the package.
   on one bargraph, another MIDI tag beside a note and a velocity on a `[scale:log]`/`[scale:exp]` bargraph (MidiUI
   would send those otherwise). A reset or a deactivate sends no note off: a note ends when its bargraph changes (CLAP
   headers ask for none there). `%i` in a `par` names a
-  key a bargraph — `par(k, 128, … hbargraph("note %k[midi:keyon %k]", 0, 1))`; `test/patches/arp.dsp` is an arpeggiator.
+  key a bargraph — `par(k, 128, … hbargraph("note %k[midi:keyon %k]", 0, 1))`; `examples/arp.dsp` is an arpeggiator, `examples/chord.dsp` plays a chord from each key.
   `declare instrument "<slug>"` names the instrument to play its notes — its name in faustwave.io's plugin catalog
   (CLAP has no field for it): `plugin.json` says it as `instrumentAfter`, for a host to put it after the note effect.
   Only a note effect names one, and only a slug (a-z, 0-9, -): otherwise the build fails.
