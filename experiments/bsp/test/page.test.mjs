@@ -123,15 +123,44 @@ test('the running step moves with the transport, and stands when it stops', T, a
   noErrors();
 });
 
-test('the length arrows shorten and lengthen a strip; the steps past it dim', T, async () => {
-  await open('the length arrows shorten and lengthen a strip; the steps past it dim');
-  const drum = frame.locator('.track').nth(2);
-  for (let i = 0; i < 4; i++) await drum.locator('[data-d="-1"]').click();
-  assert.equal((await drum.locator('.lcd b').innerText()).trim(), '12');
+test("LST STEP, then a step: the strip's length; the steps past it dim", T, async () => {
+  await open("LST STEP, then a step: the strip's length; the steps past it dim");
   await strip(2);
+  await frame.locator('#last').click();
+  assert.match(await frame.locator('#last').getAttribute('class'), /\bon\b/);
+  await step(11).click();
   assert.equal(await frame.locator('.step.off').count(), 4);
-  await drum.locator('[data-d="1"]').click();
-  assert.equal((await drum.locator('.lcd b').innerText()).trim(), '13');
+  assert.equal(await frame.locator('.step.on').count(), 0, 'LST STEP sets no step on');
+  assert.doesNotMatch(await frame.locator('#last').getAttribute('class') ?? '', /\bon\b/);
+  await step(11).click();
+  assert.equal(await frame.locator('.step.on').count(), 1, 'after it a step is on/off again');
+  noErrors();
+});
+
+test("PATTERN: ‹ › choose the strip's pattern — each its own steps; the next plays at the end of the one playing", T, async () => {
+  await open("PATTERN: ‹ › choose the strip's pattern — each its own steps; the next plays at the end of the one playing");
+  const seq = frame.locator('.track').nth(0);
+  const lcd = () => seq.locator('.lcd b').innerText().then((x) => x.trim());
+  assert.equal(await lcd(), '1');
+  await step(0).click();
+  await seq.locator('[data-d="1"]').click();
+  assert.equal(await lcd(), '2');
+  assert.equal(await frame.locator('.step.on').count(), 0, 'pattern 2: its own steps');
+  await step(4).click(); await step(5).click();
+  await seq.locator('[data-d="-1"]').click();
+  assert.equal(await lcd(), '1');
+  assert.deepEqual(await frame.locator('.step.on').allInnerTexts(), ['1']);
+  // playing: pattern 2 asked for blinks until pattern 1 has played to its end
+  await transport().click();
+  await page.waitForTimeout(400);
+  await seq.locator('[data-d="1"]').click();
+  assert.match(await seq.locator('.lcd').getAttribute('class'), /\bpending\b/);
+  // (a bar at 122 bpm: under 2 s)
+  let waited = 0;
+  while (/\bpending\b/.test(await seq.locator('.lcd').getAttribute('class')) && waited < 4000) { await page.waitForTimeout(100); waited += 100; }
+  assert.ok(waited > 0 && waited < 4000, `pattern 2 played after ${waited} ms`);
+  assert.deepEqual(await frame.locator('.step.on').allInnerTexts(), ['5', '6']);
+  await transport().click();
   noErrors();
 });
 

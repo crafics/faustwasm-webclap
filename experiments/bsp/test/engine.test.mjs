@@ -15,7 +15,7 @@ async function plugin() {
   const byPath = new Map(host.params.map((p) => [norm(`${p.module}/${p.name}`), p.id]));
   const pending = [];
   const set = (path, value) => {
-    // (a control's module names its last group alone where that is unique: the drum steps' is "T 0", not DRUM/tracks/T 0)
+    // (a control's module names its last group alone where that is unique: the drum steps' is "T 0", not DRUM/P0/tracks/T 0)
     const want = norm(path);
     const id = byPath.get(want) ?? [...byPath].find(([k]) => want.endsWith('/' + k))?.[1];
     assert.ok(id !== undefined, `no control ${path}`);
@@ -47,7 +47,7 @@ test('an empty pattern plays nothing', { timeout: 20000 }, async () => {
 
 test('SEQ1: a step on plays the root on channel 1, on its sixteenth', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ1/steps/on/6', 1);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P0/on/6', 1);
   const n = ons(p.play(16));
   assert.deepEqual(n.map((x) => [x.ch, x.key]), [[1, 48], [1, 48]]);
   near(n[0].at, 0, 'step 1'); near(n[1].at, 6, 'step 7');
@@ -55,8 +55,8 @@ test('SEQ1: a step on plays the root on channel 1, on its sixteenth', { timeout:
 
 test('SEQ1: a step\'s pitch and the root set its key', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ1/steps/pitch/0', 7);
-  p.set('SEQ1/steps/on/1', 1); p.set('SEQ1/steps/pitch/1', -12);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P0/pitch/0', 7);
+  p.set('SEQ1/P0/on/1', 1); p.set('SEQ1/P0/pitch/1', -12);
   assert.deepEqual(ons(p.play(4)).map((x) => x.key), [55, 36]);
   p.set('SEQ1/root', 60);
   assert.deepEqual(ons(p.play(4, { from: 16 })).map((x) => x.key), [67, 48]);
@@ -64,22 +64,22 @@ test('SEQ1: a step\'s pitch and the root set its key', { timeout: 20000 }, async
 
 test('SEQ1: a step\'s velocity is the note\'s', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ1/steps/velocity/0', 64);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P0/velocity/0', 64);
   const [n] = ons(p.play(2));
   assert.ok(Math.abs(n.vel - 64 / 127) < 0.01, `velocity ${n.vel}`);
 });
 
 test('SEQ1: the gate ends the note inside its step', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ1/steps/gate/0', 25);
-  p.set('SEQ1/steps/on/4', 1); p.set('SEQ1/steps/gate/4', 75);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P0/gate/0', 25);
+  p.set('SEQ1/P0/on/4', 1); p.set('SEQ1/P0/gate/4', 75);
   const offs = p.play(8).filter((x) => x.type === 'off').map((x) => x.at);
   near(offs[0], 0.25, 'gate 25%'); near(offs[1], 4.75, 'gate 75%');
 });
 
 test('SEQ1: the length loops the pattern', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ1/steps/on/5', 1); p.set('SEQ1/length', 4);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P0/on/5', 1); p.set('SEQ1/length', 4);
   // step 6 lies past the loop: never heard; step 1 every fourth sixteenth
   ons(p.play(16)).forEach((x, i) => near(x.at, i * 4, `round ${i + 1}`));
   assert.equal(ons(p.play(16, { from: 16 })).length, 4);
@@ -87,13 +87,13 @@ test('SEQ1: the length loops the pattern', { timeout: 20000 }, async () => {
 
 test('SEQ2 plays on channel 2, apart from SEQ1', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ2/steps/on/2', 1); p.set('SEQ2/root', 36);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ2/P0/on/2', 1); p.set('SEQ2/root', 36);
   assert.deepEqual(ons(p.play(4)).map((x) => [x.ch, x.key]), [[1, 48], [2, 36]]);
 });
 
 test('DRUM: each track plays its key on channel 10 — General MIDI\'s 36–51 at first', { timeout: 20000 }, async () => {
   const p = await plugin();
-  for (let t = 0; t < 16; t++) p.set(`DRUM/tracks/T${t}/${t}`, 1);
+  for (let t = 0; t < 16; t++) p.set(`DRUM/P0/tracks/T${t}/${t}`, 1);
   const n = ons(p.play(16));
   assert.deepEqual(n.map((x) => [x.ch, x.key]), Array.from({ length: 16 }, (_, t) => [10, 36 + t]));
   n.forEach((x, t) => near(x.at, t, `track ${t + 1}`));
@@ -101,14 +101,14 @@ test('DRUM: each track plays its key on channel 10 — General MIDI\'s 36–51 a
 
 test('DRUM: a track\'s note knob sets its key', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('DRUM/tracks/T2/0', 1); p.set('DRUM/note/T2', 60);
+  p.set('DRUM/P0/tracks/T2/0', 1); p.set('DRUM/note/T2', 60);
   assert.deepEqual(ons(p.play(2)).map((x) => x.key), [60]);
 });
 
 test('DRUM: two tracks on one key play one note, the louder', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('DRUM/tracks/T0/0', 1); p.set('DRUM/velocity/T0/0', 40);
-  p.set('DRUM/tracks/T1/0', 1); p.set('DRUM/note/T1', 36); p.set('DRUM/velocity/T1/0', 120);
+  p.set('DRUM/P0/tracks/T0/0', 1); p.set('DRUM/P0/velocity/T0/0', 40);
+  p.set('DRUM/P0/tracks/T1/0', 1); p.set('DRUM/note/T1', 36); p.set('DRUM/P0/velocity/T1/0', 120);
   const n = ons(p.play(2));
   assert.equal(n.length, 1);
   assert.ok(Math.abs(n[0].vel - 120 / 127) < 0.01, `velocity ${n[0].vel}`);
@@ -116,7 +116,7 @@ test('DRUM: two tracks on one key play one note, the louder', { timeout: 20000 }
 
 test("DRUM: a step's velocity, and the length looping all tracks", { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('DRUM/tracks/T0/0', 1); p.set('DRUM/velocity/T0/0', 30); p.set('DRUM/length', 8);
+  p.set('DRUM/P0/tracks/T0/0', 1); p.set('DRUM/P0/velocity/T0/0', 30); p.set('DRUM/length', 8);
   const n = ons(p.play(16));
   assert.equal(n.length, 2);
   near(n[1].at, 8, 'second round');
@@ -125,7 +125,7 @@ test("DRUM: a step's velocity, and the length looping all tracks", { timeout: 20
 
 test('a standing transport plays nothing; stopping ends a sounding note', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ1/steps/gate/0', 100);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P0/gate/0', 100);
   assert.deepEqual(p.play(4, { playing: false }), []);
   assert.equal(ons(p.play(0.5)).length, 1);
   const after = p.play(1, { from: 0.5, playing: false });
@@ -134,7 +134,7 @@ test('a standing transport plays nothing; stopping ends a sounding note', { time
 
 test('a jump in the song lands on its step', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/3', 1); p.set('SEQ1/steps/on/11', 1);
+  p.set('SEQ1/P0/on/3', 1); p.set('SEQ1/P0/on/11', 1);
   const n = ons(p.play(4, { from: 10 }));
   assert.equal(n.length, 1);
   near(n[0].at, 11, 'step 12 after a jump to sixteenth 11');
@@ -155,7 +155,7 @@ test('the presets: House and Broken load and play Lino Drum\'s kit', { timeout: 
 // ---- mutes ----------------------------------------------------------------------------------------------------------
 test('MUTE: a muted sequencer is silent, the others play on', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ2/steps/on/0', 1); p.set('DRUM/tracks/T0/0', 1);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ2/P0/on/0', 1); p.set('DRUM/P0/tracks/T0/0', 1);
   p.set('SEQ1/mute', 1);
   assert.deepEqual(ons(p.play(2)).map((x) => x.ch).sort(), [10, 2]);
   p.set('SEQ1/mute', 0); p.set('DRUM/mute', 1);
@@ -164,14 +164,14 @@ test('MUTE: a muted sequencer is silent, the others play on', { timeout: 20000 }
 
 test('MUTE: a muted drum track is silent, the other tracks play on', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('DRUM/tracks/T0/0', 1); p.set('DRUM/tracks/T2/0', 1); p.set('DRUM/mute/T0', 1);
+  p.set('DRUM/P0/tracks/T0/0', 1); p.set('DRUM/P0/tracks/T2/0', 1); p.set('DRUM/mute/T0', 1);
   assert.deepEqual(ons(p.play(2)).map((x) => x.key), [38]);
 });
 
 // ---- swing ----------------------------------------------------------------------------------------------------------
 test('SWING: 75 % sets every second sixteenth half a sixteenth late, the others on time', { timeout: 20000 }, async () => {
   const p = await plugin();
-  for (const s of [0, 1, 2, 3]) p.set(`SEQ1/steps/on/${s}`, 1);
+  for (const s of [0, 1, 2, 3]) p.set(`SEQ1/P0/on/${s}`, 1);
   p.set('global/swing', 75);
   const at = ons(p.play(4)).map((x) => x.at);
   assert.equal(at.length, 4);
@@ -180,7 +180,7 @@ test('SWING: 75 % sets every second sixteenth half a sixteenth late, the others 
 
 test('SWING: 62 % is a quarter of a sixteenth late; the drums swing too', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/1', 1); p.set('DRUM/tracks/T0/3', 1); p.set('global/swing', 62);
+  p.set('SEQ1/P0/on/1', 1); p.set('DRUM/P0/tracks/T0/3', 1); p.set('global/swing', 62);
   const n = ons(p.play(4));
   near(n[0].at, 1.24, 'SEQ1 step 2'); near(n[1].at, 3.24, 'DRUM step 4');
 });
@@ -188,7 +188,7 @@ test('SWING: 62 % is a quarter of a sixteenth late; the drums swing too', { time
 // ---- probability ----------------------------------------------------------------------------------------------------
 test('PROBABILITY: 0 % plays nothing, 50 % some of the steps — not all, not none', { timeout: 20000 }, async () => {
   const p = await plugin();
-  for (let s = 0; s < 16; s++) p.set(`SEQ1/steps/on/${s}`, 1);
+  for (let s = 0; s < 16; s++) p.set(`SEQ1/P0/on/${s}`, 1);
   p.set('global/probability', 0);
   assert.equal(ons(p.play(16)).length, 0);
   p.set('global/probability', 50);
@@ -198,7 +198,7 @@ test('PROBABILITY: 0 % plays nothing, 50 % some of the steps — not all, not no
 
 test('PROBABILITY: each drum track throws its own die', { timeout: 20000 }, async () => {
   const p = await plugin();
-  for (let s = 0; s < 16; s++) { p.set(`DRUM/tracks/T0/${s}`, 1); p.set(`DRUM/tracks/T2/${s}`, 1); }
+  for (let s = 0; s < 16; s++) { p.set(`DRUM/P0/tracks/T0/${s}`, 1); p.set(`DRUM/P0/tracks/T2/${s}`, 1); }
   p.set('global/probability', 50);
   const n = ons(p.play(64));
   const steps = (key) => n.filter((x) => x.key === key).map((x) => Math.round(x.at)).join();
@@ -208,7 +208,7 @@ test('PROBABILITY: each drum track throws its own die', { timeout: 20000 }, asyn
 // ---- randomness -----------------------------------------------------------------------------------------------------
 test('RANDOMNESS: 0 % plays the steps in order, 100 % at random — every one a step of the pattern', { timeout: 20000 }, async () => {
   const p = await plugin();
-  for (let s = 0; s < 16; s++) { p.set(`SEQ1/steps/on/${s}`, 1); p.set(`SEQ1/steps/pitch/${s}`, s); }
+  for (let s = 0; s < 16; s++) { p.set(`SEQ1/P0/on/${s}`, 1); p.set(`SEQ1/P0/pitch/${s}`, s); }
   const inOrder = ons(p.play(16)).map((x) => x.key - 48);
   assert.deepEqual(inOrder, Array.from({ length: 16 }, (_, s) => s));
   p.set('global/randomness', 100);
@@ -220,7 +220,7 @@ test('RANDOMNESS: 0 % plays the steps in order, 100 % at random — every one a 
 
 test('RANDOMNESS keeps within the length', { timeout: 20000 }, async () => {
   const p = await plugin();
-  for (let s = 0; s < 16; s++) { p.set(`SEQ1/steps/on/${s}`, 1); p.set(`SEQ1/steps/pitch/${s}`, s); }
+  for (let s = 0; s < 16; s++) { p.set(`SEQ1/P0/on/${s}`, 1); p.set(`SEQ1/P0/pitch/${s}`, s); }
   p.set('SEQ1/length', 4); p.set('global/randomness', 100);
   const steps = ons(p.play(32)).map((x) => x.key - 48);
   assert.ok(steps.every((s) => s < 4), `steps: ${steps}`);
@@ -229,9 +229,9 @@ test('RANDOMNESS keeps within the length', { timeout: 20000 }, async () => {
 
 test('DRUM: each step its own velocity, each track its own steps\' velocities', { timeout: 20000 }, async () => {
   const p = await plugin();
-  for (const s of [0, 4, 8]) { p.set(`DRUM/tracks/T0/${s}`, 1); p.set(`DRUM/tracks/T2/${s}`, 1); }
-  p.set('DRUM/velocity/T0/0', 127); p.set('DRUM/velocity/T0/4', 64); p.set('DRUM/velocity/T0/8', 20);
-  p.set('DRUM/velocity/T2/4', 10);
+  for (const s of [0, 4, 8]) { p.set(`DRUM/P0/tracks/T0/${s}`, 1); p.set(`DRUM/P0/tracks/T2/${s}`, 1); }
+  p.set('DRUM/P0/velocity/T0/0', 127); p.set('DRUM/P0/velocity/T0/4', 64); p.set('DRUM/P0/velocity/T0/8', 20);
+  p.set('DRUM/P0/velocity/T2/4', 10);
   const n = ons(p.play(12));
   const vel = (key) => n.filter((x) => x.key === key).map((x) => Math.round(x.vel * 127));
   assert.deepEqual(vel(36), [127, 64, 20]);
@@ -242,7 +242,7 @@ test('DRUM: each step its own velocity, each track its own steps\' velocities', 
 /** SEQ1 with all sixteen steps on, each step's pitch its number: the keys played say the steps (48 + step). */
 async function numbered(len = 16) {
   const p = await plugin();
-  for (let s = 0; s < 16; s++) { p.set(`SEQ1/steps/on/${s}`, 1); p.set(`SEQ1/steps/pitch/${s}`, s); }
+  for (let s = 0; s < 16; s++) { p.set(`SEQ1/P0/on/${s}`, 1); p.set(`SEQ1/P0/pitch/${s}`, s); }
   p.set('SEQ1/length', len);
   return p;
 }
@@ -268,14 +268,14 @@ test('RATE: triplets — three steps in the time of two', { timeout: 20000 }, as
 
 test('RATE: the gate is a part of the step at any rate', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ1/steps/gate/0', 50); p.set('SEQ1/rate', 0);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P0/gate/0', 50); p.set('SEQ1/rate', 0);
   const off = p.play(4).find((x) => x.type === 'off');
   near(off.at, 2, 'half of a quarter');
 });
 
 test('RATE: each sequencer its own — SEQ1 in eighths, DRUM in sixteenths', { timeout: 20000 }, async () => {
   const p = await plugin();
-  for (let s = 0; s < 4; s++) { p.set(`SEQ1/steps/on/${s}`, 1); p.set(`DRUM/tracks/T0/${s}`, 1); }
+  for (let s = 0; s < 4; s++) { p.set(`SEQ1/P0/on/${s}`, 1); p.set(`DRUM/P0/tracks/T0/${s}`, 1); }
   p.set('SEQ1/rate', 1);
   const n = ons(p.play(4));
   assert.deepEqual(n.filter((x) => x.ch === 1).map((x) => Math.round(x.at)), [0, 2]);
@@ -306,7 +306,7 @@ test('DIRECTION: random plays steps of the pattern, not in order', { timeout: 20
 
 test('DIRECTION: the drums turn too', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('DRUM/tracks/T0/0', 1); p.set('DRUM/tracks/T2/3', 1); p.set('DRUM/length', 4); p.set('DRUM/direction', 1);
+  p.set('DRUM/P0/tracks/T0/0', 1); p.set('DRUM/P0/tracks/T2/3', 1); p.set('DRUM/length', 4); p.set('DRUM/direction', 1);
   assert.deepEqual(ons(p.play(4)).map((x) => x.key), [38, 36]);
 });
 
@@ -321,7 +321,7 @@ test('SWING at another rate: every second step late, by a part of its own length
 /** The twelve semitones of an octave (and a step below and above it) as SEQ1 plays them in a scale. */
 async function inScale(scale, pitches) {
   const p = await plugin();
-  pitches.forEach((x, s) => { p.set(`SEQ1/steps/on/${s}`, 1); p.set(`SEQ1/steps/pitch/${s}`, x); });
+  pitches.forEach((x, s) => { p.set(`SEQ1/P0/on/${s}`, 1); p.set(`SEQ1/P0/pitch/${s}`, x); });
   p.set('SEQ1/length', pitches.length); p.set('SEQ1/scale', scale);
   return ons(p.play(pitches.length)).map((x) => x.key - 48);
 }
@@ -350,7 +350,7 @@ test('SCALE: below the root and an octave up the scale holds too', { timeout: 20
 
 test('OCTAVE: a sequencer an octave up or two down — the other one stays, the drums too', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ2/steps/on/0', 1); p.set('DRUM/tracks/T0/0', 1);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ2/P0/on/0', 1); p.set('DRUM/P0/tracks/T0/0', 1);
   p.set('SEQ1/octave', 1); p.set('SEQ2/octave', -2);
   const n = ons(p.play(2));
   assert.deepEqual(n.map((x) => [x.ch, x.key]).sort((a, b) => a[0] - b[0]), [[1, 60], [2, 24], [10, 36]]);
@@ -358,8 +358,60 @@ test('OCTAVE: a sequencer an octave up or two down — the other one stays, the 
 
 test('SCALE is a sequencer\'s own: SEQ2 stays chromatic', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('SEQ1/steps/on/0', 1); p.set('SEQ1/steps/pitch/0', 1);
-  p.set('SEQ2/steps/on/0', 1); p.set('SEQ2/steps/pitch/0', 1);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P0/pitch/0', 1);
+  p.set('SEQ2/P0/on/0', 1); p.set('SEQ2/P0/pitch/0', 1);
   p.set('SEQ1/scale', 1);
   assert.deepEqual(ons(p.play(2)).map((x) => [x.ch, x.key]).sort(), [[1, 48], [2, 49]]);
+});
+
+// ---- patterns -------------------------------------------------------------------------------------------------------
+test('PATTERNS: each of the sixteen keeps its own steps; the one asked for plays', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P1/on/4', 1); p.set('SEQ1/P15/on/8', 1); p.set('SEQ1/P15/pitch/8', 12);
+  assert.deepEqual(ons(p.play(16)).map((x) => x.at), [0]);
+  p.set('SEQ1/pattern', 15);
+  const n = ons(p.play(16, { from: 16 }));
+  assert.deepEqual(n.map((x) => [Math.round(x.at), x.key]), [[24, 60]]);
+});
+
+test('PATTERNS: asked for while playing, the next comes in at the end of the one playing', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  for (const s of [0, 4, 8, 12]) p.set(`SEQ1/P0/on/${s}`, 1);
+  p.set('SEQ1/P1/on/2', 1); p.set('SEQ1/P1/pitch/2', 7);
+  const first = ons(p.play(6));                     // P0 plays: steps 1, 5
+  assert.deepEqual(first.map((x) => Math.round(x.at)), [0, 4]);
+  p.set('SEQ1/pattern', 1);                         // asked for at the 7th sixteenth
+  const rest = ons(p.play(26, { from: 6 }));
+  // P0 to its end (steps 9, 13), then P1 from the bar's start: its step 3
+  assert.deepEqual(rest.map((x) => [Math.round(x.at), x.key]), [[8, 48], [12, 48], [18, 55]]);
+});
+
+test('PATTERNS: with a shorter length the change comes at the end of the length', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('SEQ1/length', 4);
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P1/on/1', 1); p.set('SEQ1/P1/pitch/1', 2);
+  ons(p.play(1));
+  p.set('SEQ1/pattern', 1);
+  const n = ons(p.play(7, { from: 1 }));
+  assert.deepEqual(n.map((x) => [Math.round(x.at), x.key]), [[5, 50]]);
+});
+
+test('PATTERNS: while the transport stands the change is at once', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P3/on/0', 1); p.set('SEQ1/P3/pitch/0', 5);
+  p.play(1, { playing: false });
+  p.set('SEQ1/pattern', 3);
+  p.play(1, { playing: false });
+  assert.deepEqual(ons(p.play(2)).map((x) => x.key), [53]);
+});
+
+test('PATTERNS: each sequencer its own — the drums\' patterns too', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P2/on/0', 1); p.set('SEQ1/P2/pitch/0', 1);
+  p.set('DRUM/P0/tracks/T0/0', 1); p.set('DRUM/P2/tracks/T2/0', 1); p.set('DRUM/P2/velocity/T2/0', 50);
+  p.set('DRUM/pattern', 2);
+  p.play(1, { playing: false });
+  const n = ons(p.play(2));
+  assert.deepEqual(n.map((x) => [x.ch, x.key]).sort((a, b) => a[0] - b[0]), [[1, 48], [10, 38]]);
+  assert.equal(Math.round(n.find((x) => x.ch === 10).vel * 127), 50);
 });

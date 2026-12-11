@@ -68,9 +68,13 @@ button:active { transform: translateY(1px); }
 .pad.muted .m { background: var(--red); color: #fff; }
 
 /* SHIFT and its pads; a strip's rate and direction */
-#shift { width: 70px; height: 30px; background: #1b1d20; color: #fff; letter-spacing: 1px; }
-#shift.on { background: #fff; color: #1b1d20; box-shadow: 0 0 0 2px #1b1d20 inset; }
+.keys { display: flex; gap: 8px; }
+#shift, #last { width: 80px; height: 30px; background: #1b1d20; color: #fff; letter-spacing: 1px; }
+#shift.on, #last.on { background: #fff; color: #1b1d20; box-shadow: 0 0 0 2px #1b1d20 inset; }
 .pad.shifted { font-size: 8px; letter-spacing: 0; }
 .pad.shifted.sel { background: #1b1d20; color: #fff; border-color: #1b1d20; }
 .track .len-label { color: #fff; font-size: 9px; }
 .track .info { margin-left: auto; color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; }
+/* a pattern asked for, waiting for the one playing to end */
+.lcd.pending b { animation: blink .4s steps(1) infinite; }
+@keyframes blink { 50% { opacity: .25; } }

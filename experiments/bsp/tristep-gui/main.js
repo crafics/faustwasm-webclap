@@ -23,7 +23,8 @@ for (const t of TRACKS) {
   t.mute = P(`${t.key}/mute`);
   if (t.key !== 'DRUM') { t.scale = P(`${t.key}/scale`); t.octave = P(`${t.key}/octave`); }
   t.rate = P(`${t.key}/rate`); t.triplet = P(`${t.key}/triplet`); t.direction = P(`${t.key}/direction`);
-  t.marker = bgIndex.get(t.key === 'DRUM' ? 'DRUM/tracks/step' : `${t.key}/steps/step`);
+  t.marker = bgIndex.get(`${t.key}/step`);
+  t.pattern = P(`${t.key}/pattern`); t.playing = bgIndex.get(`${t.key}/playing`);
   t.mode = 0;
 }
 
@@ -50,20 +51,23 @@ let drumTrack = 0;    // DRUM: the track the steps show
 const selStep = [0, 0]; // SEQ1, SEQ2: the step a pad sets the note of
 
 // what the steps, knobs and pads of the selected strip are
-const stepParam = (i) => (cur === 2 ? P(`DRUM/tracks/T${drumTrack}/${i}`) : P(`${TRACKS[cur].key}/steps/on/${i}`));
+// the pattern shown: the one asked for — edited while the one before plays to its end
+const pat = (k) => Math.round(val(TRACKS[k].pattern));
+const inPat = (k, rest) => P(`${TRACKS[k].key}/P${pat(k)}/${rest}`);
+const stepParam = (i) => (cur === 2 ? inPat(2, `tracks/T${drumTrack}/${i}`) : inPat(cur, `on/${i}`));
 // (DRUM: VELO — the selected track's sixteen steps, as on the hardware; NOTE — the sixteen tracks' keys)
-const knobParam = (i) => (cur === 2 ? (TRACKS[2].mode === 0 ? P(`DRUM/velocity/T${drumTrack}/${i}`) : P(`DRUM/note/T${i}`)) : P(`${TRACKS[cur].key}/steps/${TRACKS[cur].modes[TRACKS[cur].mode]}/${i}`));
+const knobParam = (i) => (cur === 2 ? (TRACKS[2].mode === 0 ? inPat(2, `velocity/T${drumTrack}/${i}`) : P(`DRUM/note/T${i}`)) : inPat(cur, `${TRACKS[cur].modes[TRACKS[cur].mode]}/${i}`));
 
 // ---------- the strips ----------
 const strips = TRACKS.map((t, k) => {
   const el = document.createElement('div');
   el.className = 'track'; el.style.background = t.color;
   el.innerHTML = `<div class="row"><div class="lcd"><b></b></div><div class="modes">${t.modes.map((m) => `<span data-m="${m}"><i></i>${m === 'velocity' ? 'VELO' : m.toUpperCase()}</span>`).join('')}</div></div>
-    <div class="row"><button class="arrow" data-d="-1">&lsaquo;</button><button class="arrow" data-d="1">&rsaquo;</button><span class="len-label">LENGTH</span><span class="info"></span></div>
+    <div class="row"><button class="arrow" data-d="-1">&lsaquo;</button><button class="arrow" data-d="1">&rsaquo;</button><span class="len-label">PATTERN</span><span class="info"></span></div>
     <div class="row"><button class="name">${t.name}</button><button class="mute">MUTE</button></div>`;
   el.addEventListener('click', (e) => {
     const d = e.target.closest('[data-d]'), m = e.target.closest('[data-m]');
-    if (d) tap(t.len, val(t.len) + Number(d.dataset.d));
+    if (d) tap(t.pattern, val(t.pattern) + Number(d.dataset.d));
     // (MUTE mutes, as on the hardware: the strip shown stays)
     if (e.target.closest('.mute')) { tap(t.mute, val(t.mute) > 0.5 ? 0 : 1); return; }
     if (m) t.mode = t.modes.indexOf(m.dataset.m);
@@ -114,6 +118,8 @@ const steps = Array.from({ length: N }, (_, i) => {
   const el = document.createElement('button');
   el.className = 'step'; el.textContent = i + 1;
   el.addEventListener('click', () => {
+    // LST STEP, then a step: the strip's length ends there
+    if (last) { tap(TRACKS[cur].len, i + 1); last = false; draw(); return; }
     if (cur < 2) selStep[cur] = i;
     const p = stepParam(i); tap(p, val(p) > 0.5 ? 0 : 1);
   });
@@ -139,10 +145,10 @@ const pads = Array.from({ length: N }, (_, k) => {
     const semi = (k < 8 ? TOP : BOTTOM)[k % 8];
     if (semi === null) return;
     const t = TRACKS[cur], root = val(P(`${t.key}/root`));
-    const old = val(P(`${t.key}/steps/pitch/${selStep[cur]}`));
+    const old = val(inPat(cur, `pitch/${selStep[cur]}`));
     // the pad's key in the octave the step is in now
     const oct = Math.floor((root + old) / 12) * 12;
-    tap(P(`${t.key}/steps/pitch/${selStep[cur]}`), oct + semi - root);
+    tap(inPat(cur, `pitch/${selStep[cur]}`), oct + semi - root);
   });
   $('pads').append(el);
   return el;
@@ -173,6 +179,8 @@ function shifted(k) {
   else if (what in SCALE_OF && t.scale) tap(t.scale, SCALE_OF[what]);
 }
 $('shift').onclick = () => { shift = !shift; draw(); };
+let last = false;
+$('last').onclick = () => { last = !last; draw(); };
 const ARROWS = ['▶', '◀', '⇄', '?'];
 const rateText = (t) => `${['1/4', '1/8', '1/16', '1/32'][val(t.rate)]}${val(t.triplet) > 0.5 ? 'T' : ''} ${ARROWS[val(t.direction)]}${t.scale ? SCALE_SHORT[val(t.scale)] : ''}`;
 
@@ -192,6 +200,7 @@ function paint() {
   $('tempo').textContent = tempo > 0 ? Math.round(tempo) : '---';
   $('led-play').className = playing ? 'on' : '';
   $('shift').classList.toggle('on', shift);
+  $('last').classList.toggle('on', last);
   const oct = cur < 2 ? val(t.octave) : 0;
   $('root').textContent = cur < 2 ? noteName(val(P(`${t.key}/root`))) + (oct ? ` ${oct > 0 ? '+' : ''}${oct}` : '') : '--';
   document.documentElement.style.setProperty('--c', t.color);
@@ -199,7 +208,9 @@ function paint() {
   TRACKS.forEach((tr, k) => {
     const el = strips[k];
     el.classList.toggle('sel', k === cur);
-    el.querySelector('.lcd b').textContent = String(Math.round(val(tr.len))).padStart(2, ' ');
+    // the pattern asked for; blinking until it plays
+    el.querySelector('.lcd b').textContent = String(pat(k) + 1).padStart(2, ' ');
+    el.querySelector('.lcd').classList.toggle('pending', playing && Math.round(bars[tr.playing] ?? 0) !== pat(k));
     el.querySelectorAll('[data-m]').forEach((m) => m.classList.toggle('on', m.dataset.m === tr.modes[tr.mode]));
     el.classList.toggle('muted', val(tr.mute) > 0.5);
     el.querySelector('.info').textContent = rateText(tr);
