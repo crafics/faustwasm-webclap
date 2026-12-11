@@ -53,8 +53,16 @@ pub(crate) unsafe fn cfg(off: usize) -> *const u8 {
     if off < CFG_LEN {
         ptr::addr_of!(FAUSTWASM_WEBCLAP_CONFIG).cast::<u8>().add(off)
     } else {
-        (block_u32(CFG_TABLES) as usize + (off - CFG_LEN)) as *const u8
+        (tables_at() + (off - CFG_LEN)) as *const u8
     }
+}
+/** Where the tables begin — read from the block once (its reads are volatile: the build writes them after the compiler). */
+static mut TABLES_AT: usize = 0;
+unsafe fn tables_at() -> usize {
+    if TABLES_AT == 0 {
+        TABLES_AT = block_u32(CFG_TABLES) as usize;
+    }
+    TABLES_AT
 }
 /** Where the config ends: the block and its tables. */
 pub(crate) unsafe fn cfg_end() -> usize {
@@ -76,15 +84,12 @@ unsafe fn block_u32(off: usize) -> u32 {
     u32::from_le_bytes(b)
 }
 pub(crate) unsafe fn cfg_u32(off: usize) -> u32 {
-    // (a field lies whole in the block or whole in the tables: its start says where)
-    let at = cfg(off);
-    let mut b = [0u8; 4];
-    let mut i = 0;
-    while i < 4 {
-        b[i] = ptr::read_volatile(at.add(i));
-        i += 1;
+    // (a field lies whole in the block or whole in the tables: its start says where — the tables are memory the
+    // compiler knows nothing of, read as it is; the block, volatile)
+    if off >= CFG_LEN {
+        return u32::from_le(ptr::read_unaligned(cfg(off).cast::<u32>()));
     }
-    u32::from_le_bytes(b)
+    block_u32(off)
 }
 pub(crate) unsafe fn cfg_f64(off: usize) -> f64 {
     f64::from_bits(cfg_u32(off) as u64 | (cfg_u32(off + 4) as u64) << 32)
