@@ -25,6 +25,7 @@ for (const t of TRACKS) {
   t.rate = P(`${t.key}/rate`); t.triplet = P(`${t.key}/triplet`); t.direction = P(`${t.key}/direction`);
   t.marker = bgIndex.get(`${t.key}/step`);
   t.pattern = P(`${t.key}/pattern`); t.playing = bgIndex.get(`${t.key}/playing`);
+  t.chainLength = P(`${t.key}/chainlength`); t.chain = Array.from({ length: 16 }, (_, j) => P(`${t.key}/chain/${j}`));
   t.mode = 0;
 }
 
@@ -59,7 +60,19 @@ const selStep = [0, 0]; // SEQ1, SEQ2: the step a pad sets the note of
 
 // what the steps, knobs and pads of the selected strip are
 // the pattern shown: the one asked for — edited while the one before plays to its end
-const pat = (k) => Math.round(val(TRACKS[k].pattern));
+// (a chain playing: the pattern it plays)
+const chained = (k) => val(TRACKS[k].chainLength) > 0;
+const pat = (k) => (chained(k) ? Math.round(bars[TRACKS[k].playing] ?? 0) : Math.round(val(TRACKS[k].pattern)));
+// a pattern chosen: the chain ends
+function choosePattern(k, q) { const t = TRACKS[k]; if (chained(k)) tap(t.chainLength, 0); tap(t.pattern, q); }
+// SHIFT, a strip's name, then steps (as the hardware's SHIFT + SEQ + Steps): its chain, a pattern a step — the name
+// or SHIFT again ends it
+let chaining = -1;
+function addToChain(k, q) {
+  const t = TRACKS[k], j = Math.round(val(t.chainLength));
+  if (j < 16) { tap(t.chain[j], q); tap(t.chainLength, j + 1); }
+}
+const chainText = (k) => '⛓ ' + TRACKS[k].chain.slice(0, Math.round(val(TRACKS[k].chainLength))).map((p) => val(p) + 1).join(' ');
 const inPat = (k, rest) => P(`${TRACKS[k].key}/P${pat(k)}/${rest}`);
 const stepParam = (i) => (cur === 2 ? inPat(2, `tracks/T${drumTrack}/${i}`) : inPat(cur, `on/${i}`));
 // (DRUM: VELO — the selected track's sixteen steps, as on the hardware; NOTE — the sixteen tracks' keys)
@@ -69,16 +82,20 @@ const knobParam = (i) => (cur === 2 ? (TRACKS[2].mode === 0 ? inPat(2, `velocity
 const strips = TRACKS.map((t, k) => {
   const el = document.createElement('div');
   el.className = 'track'; el.style.background = t.color;
-  el.innerHTML = `<div class="row"><div class="lcd"><b></b></div><div class="modes">${t.modes.map((m) => `<span data-m="${m}"><i></i>${m === 'velocity' ? 'VELO' : m.toUpperCase()}</span>`).join('')}</div></div>
+  el.innerHTML = `<div class="row"><div class="lcd"><b></b><small class="chain"></small></div><div class="modes">${t.modes.map((m) => `<span data-m="${m}"><i></i>${m === 'velocity' ? 'VELO' : m.toUpperCase()}</span>`).join('')}</div></div>
     <div class="row"><button class="arrow" data-d="-1">&lsaquo;</button><button class="arrow" data-d="1">&rsaquo;</button><span class="len-label">PATTERN</span><span class="info"></span></div>
     <div class="row"><button class="name">${t.name}</button><button class="mute">MUTE</button></div>`;
   el.addEventListener('click', (e) => {
     const d = e.target.closest('[data-d]'), m = e.target.closest('[data-m]');
-    if (d) tap(t.pattern, val(t.pattern) + Number(d.dataset.d));
+    if (d) choosePattern(k, Math.max(0, Math.min(15, pat(k) + Number(d.dataset.d))));
     // (MUTE mutes, as on the hardware: the strip shown stays)
     if (e.target.closest('.mute')) { tap(t.mute, val(t.mute) > 0.5 ? 0 : 1); return; }
     if (m) t.mode = t.modes.indexOf(m.dataset.m);
-    choosing = !!e.target.closest('.name') && cur === k && !choosing;
+    const name = !!e.target.closest('.name');
+    if (name && shift) { chaining = k; shift = false; choosing = false; tap(t.chainLength, 0); cur = k; draw(); return; }
+    if (name && chaining === k) { chaining = -1; cur = k; draw(); return; }
+    chaining = -1;
+    choosing = name && cur === k && !choosing;
     if (choosing) shift = false;
     if (val(ROLLER) > 0 && cur !== k) tap(ROLLER_ON, k);
     cur = k; draw();
@@ -151,6 +168,7 @@ const steps = Array.from({ length: N }, (_, i) => {
   el.addEventListener('click', () => {
     // LST STEP, then a step: the strip's length ends there
     if (last) { tap(TRACKS[cur].len, i + 1); last = false; draw(); return; }
+    if (chaining === cur) { addToChain(cur, i); draw(); return; }
     if (saving) { saveOn(cur, i); saving = false; draw(); return; }
     if (shift) { if (i === 0) clearPattern(cur, false); if (i === 1) clearPattern(cur, true); if (i === 8) tap(LOOPER, val(LOOPER) > 0.5 ? 0 : 1); shift = false; draw(); return; }
     if (cur < 2) selStep[cur] = i;
@@ -173,7 +191,7 @@ const pads = Array.from({ length: N }, (_, k) => {
     if (cur === 2 && !shift && !choosing && val(ROLLER) > 0 && val(LOOPER) < 0.5) { letGo(); held = k; tap(P(`DRUM/hold/T${k}`), 1); }
   });
   el.addEventListener('click', (e) => {
-    if (choosing) { tap(TRACKS[cur].pattern, k); choosing = false; draw(); return; }
+    if (choosing) { choosePattern(cur, k); choosing = false; draw(); return; }
     if (shift) { shifted(k); return; }
     if (cur === 2 && e.target.closest('.m')) { const p = P(`DRUM/mute/T${k}`); tap(p, val(p) > 0.5 ? 0 : 1); return; }
     if (cur === 2) { drumTrack = k; draw(); return; }
@@ -215,7 +233,7 @@ function shifted(k) {
   else if (what === 'TRIPLET') tap(t.triplet, val(t.triplet) > 0.5 ? 0 : 1);
   else if (what in SCALE_OF && t.scale) tap(t.scale, SCALE_OF[what]);
 }
-$('shift').onclick = () => { shift = !shift; choosing = false; draw(); };
+$('shift').onclick = () => { shift = chaining < 0 && !shift; chaining = -1; choosing = false; draw(); };
 let last = false;
 // SAVE, then a step: the shown pattern saved on that pattern (as the hardware's Save + Step)
 let saving = false;
@@ -281,18 +299,19 @@ function paint() {
   TRACKS.forEach((tr, k) => {
     const el = strips[k];
     el.classList.toggle('sel', k === cur);
-    el.querySelector('.name').classList.toggle('on', k === cur && choosing);
+    el.querySelector('.name').classList.toggle('on', (k === cur && choosing) || k === chaining);
     // the pattern asked for; blinking until it plays
     el.querySelector('.lcd b').textContent = String(pat(k) + 1).padStart(2, ' ');
-    el.querySelector('.lcd').classList.toggle('pending', playing && Math.round(bars[tr.playing] ?? 0) !== pat(k));
+    el.querySelector('.lcd').classList.toggle('pending', !chained(k) && playing && Math.round(bars[tr.playing] ?? 0) !== pat(k));
     el.querySelectorAll('[data-m]').forEach((m) => m.classList.toggle('on', m.dataset.m === tr.modes[tr.mode]));
     el.classList.toggle('muted', val(tr.mute) > 0.5);
     el.querySelector('.info').textContent = rateText(tr);
+    el.querySelector('.chain').textContent = k === chaining || chained(k) ? chainText(k) : '';
   });
 
   const len = Math.round(val(t.len)), now = playing ? Math.round(bars[t.marker] || 0) - 1 : -1;
   steps.forEach((el, i) => {
-    el.classList.toggle('on', val(stepParam(i)) > 0.5);
+    el.classList.toggle('on', chaining === cur ? t.chain.slice(0, Math.round(val(t.chainLength))).some((p) => val(p) === i) : val(stepParam(i)) > 0.5);
     el.classList.toggle('now', i === now);
     el.classList.toggle('sel', cur < 2 && i === selStep[cur]);
     el.classList.toggle('off', i >= len);

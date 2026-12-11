@@ -501,3 +501,41 @@ test('ROLLER is the strip as it begins', { timeout: 20000 }, async () => {
   const mode = p.host.params.find((x) => /roller mode/.test(x.name));
   assert.equal(mode.init, 0);
 });
+
+// ---- chains ---------------------------------------------------------------------------------------------------------
+/** SEQ1 four steps long; pattern q's first step on, its key q semitones up — a note says its pattern. */
+async function patterns() {
+  const p = await plugin();
+  p.set('SEQ1/length', 4);
+  for (let q = 0; q < 4; q++) { p.set(`SEQ1/P${q}/on/0`, 1); p.set(`SEQ1/P${q}/pitch/0`, q); }
+  return p;
+}
+const chainOf = (p, list, seq = 'SEQ1') => { list.forEach((q, j) => p.set(`${seq}/chain/${j}`, q)); p.set(`${seq}/chain length`, list.length); };
+
+test('CHAIN: its patterns one after the other, again and again', { timeout: 20000 }, async () => {
+  const p = await patterns();
+  chainOf(p, [0, 0, 2, 1]);
+  assert.deepEqual(stepsOf(p.play(32)), [0, 0, 2, 1, 0, 0, 2, 1]);
+});
+
+test('CHAIN: none (0 long) — the pattern asked for; from the song\'s start the chain\'s first again', { timeout: 20000 }, async () => {
+  const p = await patterns();
+  p.set('SEQ1/pattern', 3);
+  chainOf(p, [1, 2]);
+  p.set('SEQ1/chain length', 0);
+  assert.deepEqual(stepsOf(p.play(8)), [3, 3]);
+  p.set('SEQ1/chain length', 2);
+  assert.deepEqual(stepsOf(p.play(12, { from: 8 })), [1, 2, 1], 'the chain from the third pattern on…');
+  assert.deepEqual(stepsOf(p.play(12)), [1, 2, 1], '…and back at its start (a jump while playing)');
+});
+
+test('CHAIN: each sequencer its own — the drums\' too', { timeout: 20000 }, async () => {
+  const p = await patterns();
+  chainOf(p, [1, 3]);
+  for (let q = 0; q < 3; q++) p.set(`DRUM/P${q}/tracks/T${q}/0`, 1);
+  p.set('DRUM/length', 4);
+  chainOf(p, [2, 0, 1], 'DRUM');
+  const n = ons(p.play(12));
+  assert.deepEqual(n.filter((x) => x.ch === 1).map((x) => x.key - 48), [1, 3, 1]);
+  assert.deepEqual(n.filter((x) => x.ch === 10).map((x) => x.key - 36), [2, 0, 1]);
+});

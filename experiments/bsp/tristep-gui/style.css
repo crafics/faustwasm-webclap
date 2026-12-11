@@ -79,6 +79,7 @@ button:active { transform: translateY(1px); }
 .lcd.pending b { animation: blink .4s steps(1) infinite; }
 @keyframes blink { 50% { opacity: .25; } }
 /* the strip's name clicked again: its pads are its patterns */
+.lcd .chain { color: var(--red); font-size: 10px; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; margin-left: 6px; }
 .track .name.on { background: #1b1d20; color: #fff; }
 .pad.pattern { font-size: 14px; }
 .pad.pending { animation: blink .4s steps(1) infinite; }

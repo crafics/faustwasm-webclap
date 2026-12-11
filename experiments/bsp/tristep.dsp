@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.10.2";
+declare version "0.11.3";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -132,12 +132,20 @@ sequencer(c) = environment {
   ck = seqClock(c);
   scale = nentry("h:[%c]SEQ%c/[8]scale[style:menu{'Chromatic':0;'Major':1;'Minor':2;'Dorian':3;'Mixolydian':4;'Harmonic minor':5;'Blues':6}]", 0, 0, 6, 1);
   octave = nentry("h:[%c]SEQ%c/[9]octave", 0, -3, 3, 1);
-  playing = active(pattern, len, ck);
+  // a chain (as the hardware's SHIFT + SEQ + Steps): its patterns one after the other, again and again — 0 long: none
+  chainLength = nentry("h:[%c]SEQ%c/[0]chain length", 0, 0, PATTERNS, 1);
+  chain = par(j, PATTERNS, nentry("h:[%c]SEQ%c/v:chain/%2j", 0, 0, PATTERNS - 1, 1));
+  playing = active(pattern, len, ck, chainLength, chain);
   loop = loopOf(c - 1, ck, 0);
 };
-// the pattern that plays: the one asked for, taken at the pattern's first step (or while the transport stands)
-active(pattern, len, ck) = pattern : ba.sAndH((1 - play) | ((n != n') & (n % int(max(1, len)) == 0)) | (1 - 1'))
-with { n = stepNo(ck); };
+// the pattern that plays: the one asked for — or the chain's, by how many times the pattern has played from the song's
+// start — taken at the pattern's first step (or while the transport stands)
+active(pattern, len, ck, chainLength, chain) = asked : ba.sAndH((1 - play) | ((n != n') & (n % L == 0)) | (1 - 1'))
+with {
+  n = stepNo(ck);
+  L = int(max(1, len));
+  asked = select2(chainLength > 0, pattern, chain : sel(PATTERNS, int(floor(n / L)) % int(max(1, chainLength))));
+};
 // a field of the pattern playing, at step ix: the step in each pattern, then the pattern
 field(f, ix, q) = par(p, PATTERNS, par(i, STEPS, f(p, i)) : sel(STEPS, ix)) : sel(PATTERNS, q);
 // its note: the key and how loud (0: none) — the step's, while its gate is open
@@ -162,7 +170,9 @@ dlen = hslider("h:[3]DRUM/[1]length", STEPS, 1, STEPS, 1);
 dmute = checkbox("h:[3]DRUM/[2]mute");
 dpattern = nentry("h:[3]DRUM/[0]pattern", 0, 0, PATTERNS - 1, 1);
 dck = drumClock;
-dplaying = active(dpattern, dlen, dck);
+dchainLength = nentry("h:[3]DRUM/[0]chain length", 0, 0, PATTERNS, 1);
+dchain = par(j, PATTERNS, nentry("h:[3]DRUM/v:chain/%2j", 0, 0, PATTERNS - 1, 1));
+dplaying = active(dpattern, dlen, dck, dchainLength, dchain);
 // a pad held: its track rolls (the strip on DRUM) — not saved, the hand's
 hold(t) = button("h:[3]DRUM/h:[6]hold/T%2t");
 rolling = (par(t, TRACKS, hold(t)) :> >(0)) * (1 - looper);

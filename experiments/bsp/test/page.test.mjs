@@ -352,7 +352,8 @@ test('SHIFT: the pads are the strip\'s rate, triplets and direction — shown on
   assert.equal(await info(0), '1/8T ▶');
   await shiftPad('REVERSE').click();
   assert.equal(await info(0), '1/8T ◀');
-  await strip(2);                                   // DRUM: its own
+  // DRUM: its own (SHIFT off first — SHIFT and a strip's name is a chain)
+  await frame.locator('#shift').click(); await strip(2); await frame.locator('#shift').click();
   assert.equal(await info(2), '1/16 ▶');
   await shiftPad('1/4').click();
   assert.equal(await info(2), '1/4 ▶');
@@ -596,5 +597,31 @@ test('SHIFT + Step 9 switches the strip between Roller and Looper; the Roller re
   assert.ok(held.length === 1, `steps seen rolling: ${held}`);
   await frame.locator('#roller button', { hasText: /^1\/16$/ }).click();
   await transport().click();
+  noErrors();
+});
+
+test("CHAIN: SHIFT, the strip's name, then steps — its patterns one after the other; a pattern chosen ends it", T, async () => {
+  await open("CHAIN: SHIFT, the strip's name, then steps — its patterns one after the other; a pattern chosen ends it");
+  const seq = frame.locator('.track').nth(0);
+  const lcd = () => seq.locator('.lcd b').innerText().then((x) => x.trim());
+  await frame.locator('#last').click(); await step(3).click();          // four steps: a pattern each half second
+  await frame.locator('#shift').click(); await strip(0);
+  assert.match(await seq.locator('.name').getAttribute('class'), /\bon\b/);
+  for (const i of [0, 0, 2, 1]) await step(i).click();
+  assert.equal(await seq.locator('.lcd .chain').innerText(), '⛓ 1 1 3 2');
+  assert.deepEqual(await onSteps(), ['1', '2', '3'], 'the steps: the chain\'s patterns');
+  await strip(0);                                                       // the name again: done
+  assert.doesNotMatch(await seq.locator('.name').getAttribute('class') ?? '', /\bon\b/);
+  assert.equal(await seq.locator('.lcd .chain').innerText(), '⛓ 1 1 3 2');
+  await transport().click();
+  const seen = [];
+  for (const end = Date.now() + 4500; Date.now() < end; await page.waitForTimeout(50)) {
+    const n = await lcd(); if (seen.at(-1) !== n) seen.push(n);
+  }
+  await transport().click();
+  assert.match(seen.join(','), /1,3,2,1/, `patterns seen: ${seen}`);
+  await seq.locator('[data-d="1"]').click();
+  assert.equal(await seq.locator('.lcd .chain').innerText(), '', 'a pattern chosen: no chain');
+  assert.equal(await info(0), '1/16 ▶');
   noErrors();
 });
