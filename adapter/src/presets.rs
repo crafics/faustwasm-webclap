@@ -26,8 +26,8 @@ pub(crate) unsafe fn preset_params() -> usize {
 pub(crate) unsafe fn presets() -> usize {
     let n = cfg_u32(276) as usize;
     let at = cfg_u32(280) as usize;
-    // (a table that would reach past the block is none)
-    if n == 0 || at < CFG_PARAMS || at + n * (PRESET_NAME + preset_params() * 8) > CFG_LEN { 0 } else { n }
+    // (a table that would reach past the config is none)
+    if n == 0 || at < CFG_PARAMS || at + n * (PRESET_NAME + preset_params() * 8) > cfg_end() { 0 } else { n }
 }
 pub(crate) unsafe fn preset_at(k: usize) -> usize {
     cfg_u32(280) as usize + k * (PRESET_NAME + preset_params() * 8)
@@ -273,9 +273,9 @@ pub(crate) unsafe extern "C" fn entry_init(path: *const c_char) -> bool {
     DESCRIPTOR.manual_url = EMPTY.as_ptr().cast();
     DESCRIPTOR.support_url = EMPTY.as_ptr().cast();
     DESCRIPTOR.version = cfg(260).cast();
-    // (what the patch declares: a text in the block at 304's offset, NUL-terminated; 0: it declares none)
+    // (what the patch declares: a text in the config at 304's offset, NUL-terminated; 0: it declares none)
     let at = cfg_u32(304) as usize;
-    DESCRIPTOR.description = if at != 0 && at < CFG_LEN { cfg(at).cast() } else { EMPTY.as_ptr().cast() };
+    DESCRIPTOR.description = if at != 0 && at < cfg_end() { cfg(at).cast() } else { EMPTY.as_ptr().cast() };
     DESCRIPTOR.features = ptr::addr_of!(FEATURES).cast();
     // its presets' provider: the plugin's id with ".presets" after it, its name and vendor
     let pid = ptr::addr_of_mut!(PROVIDER_ID).cast::<c_char>();

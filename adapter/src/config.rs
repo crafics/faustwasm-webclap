@@ -14,20 +14,22 @@ use crate::*;
 // 308 samples u32, 312 their length u32 — the segment of the patch's soundfiles (faustwasm-webclap samples.ts; 0, 0 without)
 // 316 the patch's MIDI channel u32 ([midichannel:N]: 1..16; 0 every channel)
 // 320 freq[128] f64 — each MIDI key's frequency as faustwasm computes it (its pow, not ours: the same last bit)
-// 1344 params × { 0 target u32 (0 "faust", 1 "effect"), 4 index u32, 8 min f64, 16 max f64, 24 init f64, 32 step f64,
+// 1344 tables u32, 1348 their length u32 — the segment the build appends to the module (faustwasm-webclap
+//      plugin.ts configure): the config goes on there, at offset CFG_LEN — an offset at or past it lies in the tables
+// 1352 (CFG_PARAMS, the tables' start) params × { 0 target u32 (0 "faust", 1 "effect"), 4 index u32, 8 min f64, 16 max f64, 24 init f64, 32 step f64,
 //                40 name[32], 72 unit[16], 88 flags u32 (1 stepped, PARAM_OUTPUT a bargraph, PARAM_HIDDEN [hidden:1]),
 //                92 clap id u32 (a hash of its Faust path: stable), 96 module[64] (the group it lies in; `a/b` where two groups share a name) }
 //                — the controls, then the bargraphs: no CLAP params, told the page only (a bargraph's target: 0 "faust",
 //                read from voice 0, 1 "effect" — as faustwasm reads a poly patch's output from its effect, else voice 0)
-// the menus' table (config 52, from the block's start): menus × { 0 param u32 (its place above), 8 value f64, 16 label[24] }
+// the menus' table (config 52, an offset in the config): menus × { 0 param u32 (its place above), 8 value f64, 16 label[24] }
 // — a control's named values (`[style:menu{…}]`, `[style:radio{…}]`)
-// (64 KB: about 400 controls)
-pub const CFG_LEN: usize = 65536;
+// (the block holds only what every plugin has; the tables are as long as the patch needs: no most controls)
+pub const CFG_LEN: usize = 1352;
+pub(crate) const CFG_TABLES: usize = 1344;
 pub(crate) const CFG_FREQ: usize = 320;
-pub(crate) const CFG_PARAMS: usize = 1344;
+pub(crate) const CFG_PARAMS: usize = CFG_LEN;
 pub(crate) const CFG_PARAM: usize = 160;
 pub(crate) const CFG_MENU: usize = 40;
-pub(crate) const MAX_PARAMS: usize = (CFG_LEN - CFG_PARAMS) / CFG_PARAM;
 pub(crate) const NONE: u32 = u32::MAX;
 pub(crate) const MAX_VOICES: usize = 32;
 pub(crate) const MAX_CH: usize = 8;
@@ -46,14 +48,40 @@ pub static mut FAUSTWASM_WEBCLAP_CONFIG: [u8; CFG_LEN] = {
     a
 };
 
+/** The config's byte at `off`: in the block, or past it in the tables. */
 pub(crate) unsafe fn cfg(off: usize) -> *const u8 {
-    ptr::addr_of!(FAUSTWASM_WEBCLAP_CONFIG).cast::<u8>().add(off)
+    if off < CFG_LEN {
+        ptr::addr_of!(FAUSTWASM_WEBCLAP_CONFIG).cast::<u8>().add(off)
+    } else {
+        (block_u32(CFG_TABLES) as usize + (off - CFG_LEN)) as *const u8
+    }
 }
-pub(crate) unsafe fn cfg_u32(off: usize) -> u32 {
+/** Where the config ends: the block and its tables. */
+pub(crate) unsafe fn cfg_end() -> usize {
+    CFG_LEN + block_u32(CFG_TABLES + 4) as usize
+}
+/** The tables' span in memory: where they begin and where they end (0, 0 before a build wrote them). */
+pub(crate) unsafe fn tables_span() -> (usize, usize) {
+    let at = block_u32(CFG_TABLES) as usize;
+    (at, at + block_u32(CFG_TABLES + 4) as usize)
+}
+unsafe fn block_u32(off: usize) -> u32 {
+    let at = ptr::addr_of!(FAUSTWASM_WEBCLAP_CONFIG).cast::<u8>().add(off);
     let mut b = [0u8; 4];
     let mut i = 0;
     while i < 4 {
-        b[i] = ptr::read_volatile(cfg(off + i));
+        b[i] = ptr::read_volatile(at.add(i));
+        i += 1;
+    }
+    u32::from_le_bytes(b)
+}
+pub(crate) unsafe fn cfg_u32(off: usize) -> u32 {
+    // (a field lies whole in the block or whole in the tables: its start says where)
+    let at = cfg(off);
+    let mut b = [0u8; 4];
+    let mut i = 0;
+    while i < 4 {
+        b[i] = ptr::read_volatile(at.add(i));
         i += 1;
     }
     u32::from_le_bytes(b)
@@ -65,7 +93,7 @@ pub(crate) unsafe fn instrument() -> bool {
     cfg_u32(8) & 1 != 0
 }
 pub(crate) unsafe fn params() -> usize {
-    (cfg_u32(64) as usize).min(MAX_PARAMS)
+    (cfg_u32(64) as usize).min((cfg_end() - CFG_PARAMS) / CFG_PARAM)
 }
 pub(crate) unsafe fn voices() -> usize {
     if instrument() { (cfg_u32(20) as usize).clamp(1, MAX_VOICES) } else { 1 }

@@ -26,8 +26,16 @@ pub(crate) unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, h
         }
         i += 1;
     }
+    // (its params' values and what it tells the page: as many as the patch has)
+    let n = params();
+    let (Some(values), Some(mods), Some(moved), Some(told)) = (zeroed::<f64>(n), zeroed::<f64>(n), zeroed::<u64>(n.div_ceil(64)), zeroed::<u8>(TOLD_HEAD + n * TOLD_PARAM)) else {
+        return ptr::null();
+    };
     let at = malloc(core::mem::size_of::<Inst>()) as *mut Inst;
     if at.is_null() {
+        for p in [values.as_mut_ptr().cast(), mods.as_mut_ptr().cast(), moved.as_mut_ptr().cast(), told.as_mut_ptr().cast::<c_void>()] {
+            free(p);
+        }
         return ptr::null();
     }
     // (all of it written at once: its functions, its voices free, the rate and tempo a host starts from)
@@ -36,8 +44,8 @@ pub(crate) unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, h
         host: host as *const clap_host,
         voices: [SILENT; MAX_VOICES],
         effect: 0,
-        values: [0.0; MAX_PARAMS],
-        mods: [0.0; MAX_PARAMS],
+        values,
+        mods,
         date: 0,
         max_frames: 0,
         in_: [0; MAX_CH],
@@ -51,7 +59,7 @@ pub(crate) unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, h
         playing: false,
         sample_rate: 48000.0,
         pending: [Pending { kind: 0, index: 0, value: 0.0 }; MAX_PENDING],
-        moved: [0; MOVED_WORDS],
+        moved,
         pending_n: 0,
         has_clock: false,
         clock_wait: 0.0,
@@ -68,7 +76,7 @@ pub(crate) unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, h
         pos_beat: 0.0,
         pos_known: false,
         next_tick: 0.0,
-        told: [0; TOLD_HEAD + MAX_PARAMS * TOLD_PARAM],
+        told,
         sleeps: false,
         quiet_for: 0.0,
         gui_w: 0,

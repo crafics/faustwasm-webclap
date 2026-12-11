@@ -35,7 +35,6 @@ pub(crate) struct Pending {
     pub(crate) value: f64,
 }
 pub(crate) const MAX_PENDING: usize = 64;
-pub(crate) const MOVED_WORDS: usize = (MAX_PARAMS + 63) / 64;
 /** The MIDI clock the host's transport gives the patch: whether a control listens to it, the samples until its next tick,
  *  and what the last tick left the controls at. */
 /** An instrument's "effect" module runs once over the block, after the voices: what changes its controls while the
@@ -47,6 +46,22 @@ pub(crate) const MOVED_WORDS: usize = (MAX_PARAMS + 63) / 64;
 pub(crate) const EFFECT_QUEUE: usize = 1024;
 /** The voices are being played (the effect's changes wait), and the sample they have reached. */
 
+/** `n` zeroed `T`s on the heap, the instance's for its life (`free` takes them back: never a 0-byte block — one
+ *  element at least is taken, `n` shown); None when the memory has no room. */
+pub(crate) unsafe fn zeroed<T>(n: usize) -> Option<&'static mut [T]> {
+    let p = malloc(n.max(1) * core::mem::size_of::<T>()) as *mut T;
+    if p.is_null() {
+        return None;
+    }
+    // (volatile: malloc and a fill become a call of calloc, which this module has not)
+    let bytes = p.cast::<u8>();
+    let mut i = 0;
+    while i < n.max(1) * core::mem::size_of::<T>() {
+        ptr::write_volatile(bytes.add(i), 0);
+        i += 1;
+    }
+    Some(core::slice::from_raw_parts_mut(p, n))
+}
 /** One plugin instance — everything that is its own (a DAW makes several of one module: the wclap-bridge keeps one
  *  instance of the module and asks its factory for each). Its clap_plugin first: the pointer a host holds is the
  *  instance's (plugin_data points here too). What is the module's (the config, the descriptor, the samples) stays global. */
@@ -56,10 +71,11 @@ pub(crate) struct Inst {
     pub(crate) host: *const clap_host,
     pub(crate) voices: [Voice; MAX_VOICES],
     pub(crate) effect: u32,
-    pub(crate) values: [f64; MAX_PARAMS],
+    /** Each param's value (as many as the patch has: `params()`, on the heap — `zeroed`). */
+    pub(crate) values: &'static mut [f64],
     /** The host's modulation of each control (CLAP_EVENT_PARAM_MOD: an offset to its value, 0 without) — the patch
      *  plays the value and this, the value itself stays what the host and a state know. */
-    pub(crate) mods: [f64; MAX_PARAMS],
+    pub(crate) mods: &'static mut [f64],
     pub(crate) date: u32,
     pub(crate) max_frames: usize,
     pub(crate) in_: [u32; MAX_CH], // the host's input (an effect), as doubles
@@ -75,7 +91,7 @@ pub(crate) struct Inst {
     /** What the page did, for the host to hear at the next process or flush. */
     pub(crate) pending: [Pending; MAX_PENDING],
     /** The controls MIDI moved in this block (a ctrl, the pitch wheel, a key): told the host at its end (moved_told). */
-    pub(crate) moved: [u64; MOVED_WORDS],
+    pub(crate) moved: &'static mut [u64],
     pub(crate) pending_n: usize,
     /** The MIDI clock the host's transport gives the patch: whether a control listens to it, the samples until its next
      *  tick, and what the last tick left the controls at. */
@@ -100,7 +116,7 @@ pub(crate) struct Inst {
     /** The place of the next tick of the clock, in ticks (24 a quarter, whole: exact) — `[midi:songpos]` becomes it ÷ 6
      *  at that tick. */
     pub(crate) next_tick: f64,
-    pub(crate) told: [u8; TOLD_HEAD + MAX_PARAMS * TOLD_PARAM],
+    pub(crate) told: &'static mut [u8],
     /** Whether it may tell the host to stop calling it (CLAP_PROCESS_SLEEP), set at init (see `may_sleep`), and the
      *  samples it has been quiet for: no input, no voice sounding. */
     pub(crate) sleeps: bool,

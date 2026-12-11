@@ -210,6 +210,9 @@ pub(crate) unsafe extern "C" fn plugin_destroy(p: *const clap_plugin) {
         }
         c += 1;
     }
+    for a in [s.values.as_mut_ptr().cast(), s.mods.as_mut_ptr().cast(), s.moved.as_mut_ptr().cast(), s.told.as_mut_ptr().cast::<c_void>()] {
+        free(a);
+    }
     free(p as *mut c_void);
 }
 pub(crate) unsafe extern "C" fn plugin_true(_p: *const clap_plugin) -> bool {
@@ -248,5 +251,5 @@ pub(crate) unsafe extern "C" fn plugin_reset(p: *const clap_plugin) {
     s.pos_beat = 0.0;
     s.pos_known = false;
     s.next_tick = 0.0;
-    s.moved = [0; MOVED_WORDS];
+    s.moved.fill(0);
 }
