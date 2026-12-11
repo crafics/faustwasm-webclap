@@ -815,7 +815,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'A', values: {} }, { name: 'A', values: {} }] })).rejects.toThrow('two presets share a name');
   }, 60_000);
 
-  it('a preset holds the controls only — bargraphs keep no value: many bargraphs leave room for many presets; the limit said', async () => {
+  it('a preset holds the controls only — bargraphs keep no value; as many presets as the patch brings', async () => {
     // (two controls and 300 bargraphs: a table with a value for each bargraph too held 6 presets of them)
     const METERS = `import("stdfaust.lib");
 declare name "Meters";
@@ -832,10 +832,28 @@ process = *(a * b) <: attach(_, (_ <: par(i, 300, abs : hbargraph("h:m/m%i", 0, 
     expect([host.value(a), host.value(b)]).toEqual([0.2, 0.8]);
     // a bargraph is no control a preset names
     await expect(bytesOf(METERS, 0, { presets: [{ name: 'X', values: { '/Meters/m/m0': 1 } }] })).rejects.toThrow('the patch has no control /Meters/m/m0');
-    // more than fit: the limit said
-    const many = Array.from({ length: 1000 }, (_, k) => ({ name: `P${k}`, values: {} }));
-    await expect(bytesOf(METERS, 0, { presets: many })).rejects.toThrow(/^1000 presets of 2 controls — a plugin carries at most \d+ of them$/);
+    // (a thousand: the config's tables are as long as they need — the 64 KB block held 330 of them)
+    const many = Array.from({ length: 1000 }, (_, k) => ({ name: `P${k}`, values: { '/Meters/a': k / 1000 } }));
+    const lots = await pluginOf(METERS, 0, { presets: many });
+    expect(lots.presets()!.presets).toHaveLength(1000);
+    expect(lots.loadPreset(lots.presets()!.presets[999])).toBe(true);
+    expect(lots.value(a)).toBe(0.999);
   }, 60_000);
+
+  it('no most controls: a patch of thousands builds, the last control set, read, saved and loaded as the first', async () => {
+    // (2000 controls and 200 bargraphs: the 64 KB block held 401 of both)
+    const WIDE = `declare name "Wide";
+process = *(par(i, 2000, hslider("c%i", 0, 0, 1, 0.001)) :> _) <: attach(_, (_ <: par(i, 200, hbargraph("m%i", 0, 1)) :> _));
+`;
+    const host = await pluginOf(WIDE, 0);
+    expect(host.params).toHaveLength(2000);
+    const [first, last] = [host.params[0].id, host.params[1999].id];
+    host.flush([{ time: 0, type: 'param', id: first, value: 0.25 }, { time: 0, type: 'param', id: last, value: 0.75 }]);
+    expect([host.value(first), host.value(last)]).toEqual([0.25, 0.75]);
+    const other = await pluginOf(WIDE, 0);
+    expect(other.loadState(host.saveState()!)).toBe(true);
+    expect([other.value(first), other.value(last)]).toEqual([0.25, 0.75]);
+  }, 120_000);
 
   it('latency none; the tail as long as it sounds on — measured on the built plugin, endless when it never falls silent', async () => {
     const synth = await bytesOf(SYNTH, 2);
