@@ -237,8 +237,11 @@ pub(crate) unsafe fn load_preset(s: &mut Inst, k: usize) {
     let at = preset_at(k) + PRESET_NAME;
     let mut i = 0;
     while i < preset_params() {
-        // (what the transport plays — [midi:start], clock … — is the transport's: a preset leaves it as it stands)
-        if cfg_u32(param(i) + 88) & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) == 0 {
+        // (what the transport plays — [midi:start], clock … — is the transport's, what a key plays — [midi:key N] — the
+        // keys': a preset leaves them as they stand; a key held stays held)
+        let flags = cfg_u32(param(i) + 88);
+        let keyed = (flags >> 24) & 3 == KEY && (flags >> 8) & 0xFF != 0;
+        if flags & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) == 0 && !keyed {
             apply(s, i, cfg_f64(at + i * 8));
         }
         i += 1;
