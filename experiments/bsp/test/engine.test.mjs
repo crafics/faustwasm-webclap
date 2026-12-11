@@ -674,3 +674,13 @@ test('PROJECTS: a project loaded replaces what was — a step set before is gone
   assert.ok(p.host.loadPreset(p.host.presets().presets[0]));
   assert.ok(!ons(p.play(16, { from: 16 })).some((x) => x.ch === 1 && Math.round(x.at) === 31));
 });
+
+test('PROJECTS: a project loads at once — its ten thousand controls set in a moment, not a second', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  const found = p.host.presets().presets;
+  p.host.loadPreset(found[0]);                       // (the first: the engine's code warm)
+  const t = performance.now();
+  for (const preset of found) assert.ok(p.host.loadPreset(preset));
+  const each = (performance.now() - t) / found.length;
+  assert.ok(each < 100, `${each.toFixed(1)} ms a project`);
+});

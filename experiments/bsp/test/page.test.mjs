@@ -688,8 +688,8 @@ test('PROJECT + a step loads that project (Tristep\'s presets); the step of the 
   await frame.locator('#project').click();
   assert.deepEqual(await onSteps(), ['1'], 'project 1 as Tristep begins');
   await step(2).click();                                                 // Techno
-  // (a project loads every one of Tristep's ten thousand controls: it takes a moment)
-  const t0 = Date.now(); while ((await onSteps()).length === 0 && Date.now() - t0 < 5000) await page.waitForTimeout(50);
+  // (the page's picture of it: a picture or two later)
+  const t0 = Date.now(); while ((await onSteps()).length === 0 && Date.now() - t0 < 1000) await page.waitForTimeout(50);
   assert.doesNotMatch(await frame.locator('#project').getAttribute('class') ?? '', /\bon\b/, 'PROJECT lets go');
   assert.deepEqual(await onSteps(), ['1', '2', '4', '5', '7', '9', '10', '12', '15'], 'SEQ1: Techno\'s line');
   await strip(2);

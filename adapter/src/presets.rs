@@ -235,8 +235,11 @@ pub(crate) unsafe extern "C" fn preset_load(p: *const clap_plugin, kind: u32, lo
  *  set as a state's are, the host told every value may have changed (rescan). */
 pub(crate) unsafe fn load_preset(s: &mut Inst, k: usize) {
     let at = preset_at(k) + PRESET_NAME;
+    // (counted once: preset_params walks the params — in the loop's test it made a load quadratic, a sequencer's ten
+    // thousand controls a second and more)
+    let n = preset_params();
     let mut i = 0;
-    while i < preset_params() {
+    while i < n {
         // (what the transport plays — [midi:start], clock … — is the transport's, what a key plays — [midi:key N] — the
         // keys': a preset leaves them as they stand; a key held stays held)
         let flags = cfg_u32(param(i) + 88);
