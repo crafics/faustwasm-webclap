@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.11.3";
+declare version "0.11.4";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -36,7 +36,8 @@ probability = hslider("h:[0]global/[3]probability[unit:%]", 100, 0, 100, 1);
 
 // the song's place in sixteenths, moving on inside a block: the host says it once a block (songpos); how fast it goes
 // on is how far it went from the block before — a jump (backwards, or a sixteenth and more at once) is no speed
-sinceSongpos = (+(1) : *(songpos == songpos')) ~ _;
+// (counted only while the transport runs: a stopped song stands)
+sinceSongpos = (+(1) : *((songpos == songpos') & play)) ~ _;
 moved = songpos != songpos';
 step16 = songpos - songpos';
 speed = step16 / (sinceSongpos' + 1) : ba.sAndH(moved & (step16 > 0) & (step16 < 1));
@@ -80,8 +81,9 @@ with {
   L = int(max(1, len));
   song = songpos / ck.span + 0.001;
   ns = int(floor(song));
-  // (how far into the step only ever grows inside it: the host's next place may lie behind the one counted on)
-  frs = min(0.999, pos / ck.span - ns) : grow ~ _ with { grow(prev, x) = select2(ns != ns', max(prev, x), x); };
+  // (how far into the step only ever grows inside it — the host's next place may lie behind the one counted on — and
+  // anew when the transport starts)
+  frs = min(0.999, pos / ck.span - ns) : grow ~ _ with { grow(prev, x) = select2((ns != ns') | (play > play'), max(prev, x), x); };
   // from the step it was on when the strip was touched: the Looper that many steps (half a one: the step twice as
   // fast), the Roller that step again, each time that many steps on
   from = floor(song) : ba.sAndH((loop > 0) & (loop' == 0));

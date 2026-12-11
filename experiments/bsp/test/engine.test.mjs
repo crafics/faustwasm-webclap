@@ -539,3 +539,18 @@ test('CHAIN: each sequencer its own — the drums\' too', { timeout: 20000 }, as
   assert.deepEqual(n.filter((x) => x.ch === 1).map((x) => x.key - 48), [1, 3, 1]);
   assert.deepEqual(n.filter((x) => x.ch === 10).map((x) => x.key - 36), [2, 0, 1]);
 });
+
+// ---- the transport stopped and started again ----------------------------------------------------------------------
+test('STOP, back to the start, PLAY: its first step sounds', { timeout: 20000 }, async () => {
+  const p = await numbered();
+  p.play(4);
+  p.play(1, { playing: false });                     // stopped at the start a while
+  assert.deepEqual(stepsOf(p.play(4)), [0, 1, 2, 3]);
+});
+
+test('STOP halfway into the first step, back to its start, PLAY: it sounds again', { timeout: 20000 }, async () => {
+  const p = await numbered();
+  assert.deepEqual(stepsOf(p.play(0.9)), [0]);
+  p.play(0.5, { playing: false });
+  assert.deepEqual(stepsOf(p.play(2)), [0, 1]);
+});
