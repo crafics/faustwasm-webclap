@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.12.2";
+declare version "0.13.0";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -150,15 +150,25 @@ with {
   L = int(max(1, len));
   asked = select2(chainLength > 0, pattern, chain : sel(PATTERNS, int(floor(n / L)) % int(max(1, chainLength))));
 };
-// a field of the pattern playing, at step ix: the step in each pattern, then the pattern
-field(f, ix, q) = par(p, PATTERNS, par(i, STEPS, f(p, i)) : sel(STEPS, ix)) : sel(PATTERNS, q);
+// a field of the pattern playing, at step ix. A sample picking among all patterns' steps (256 of them) costs the most of
+// all here: a pattern's sixteen are packed into words instead — a sum of controls, once a block — and a sample picks
+// among sixteen words, then unpacks its step. Three values a word (-128..127, a byte each: 24 bits, as many as a
+// single-precision float holds whole); an on/off field's sixteen in one word, a bit each
+field(f, ix, q) = par(w, WORDS, par(p, PATTERNS, word(p, w)) : sel(PATTERNS, q)) : sel(WORDS, int(floor(ix / 3)))
+  : \(x).(fmod(floor(x / (1, 256, 65536 : sel(3, int(ix) % 3))), 256) - 128)
+with {
+  WORDS = 6;
+  word(p, w) = sum(j, 3, ba.if(3 * w + j < STEPS, f(p, min(STEPS - 1, 3 * w + j)) + 128, 0) * pow(256, j));
+};
+flags(f, ix, q) = par(p, PATTERNS, sum(i, STEPS, (f(p, i) > 0.5) * pow(2, i))) : sel(PATTERNS, q)
+  : \(x).(fmod(floor(x / pow(2, int(ix))), 2));
 // its note: the key and how loud (0: none) — the step's, while its gate is open
 // (a tied step plays its tie's first step's note — whole while the next step is tied on — from its swung start's
 // wait on too — and the die of the step before: a tie plays whole or not at all)
 voice(c) = place(s.len, s.ck, 3 * c, s.loop) : \(ix, fr).(
-    field(start, ix, s.playing), field(s.tie, ix, s.playing), field(next, ix, s.playing)
+    field(start, ix, s.playing), flags(s.tie, ix, s.playing), flags(next, ix, s.playing)
     : \(from, tied, goesOn).(
-      field(s.on, from, s.playing), field(s.pitch, from, s.playing), field(s.velocity, from, s.playing), field(s.gate, from, s.playing)
+      flags(s.on, from, s.playing), field(s.pitch, from, s.playing), field(s.velocity, from, s.playing), field(s.gate, from, s.playing)
       : \(on, p, v, g).(s.root + 12 * s.octave + onScale(s.scale, p),
           on * play * (1 - s.mute) * (\(was).(select2(tied, chance(3 * c + 2, stepNo(s.ck)), was)) ~ _) * select2(tied, sounds(fr, gate), fr < gate) * v / 127
         with { gate = select2(goesOn, g / 100, 1); })))
@@ -195,7 +205,7 @@ hold(t) = button("h:[3]DRUM/h:[6]hold/T%2t");
 rolling = (par(t, TRACKS, hold(t)) :> >(0)) * (1 - looper);
 dloop = loopOf(2, dck, rolling);
 track(t) = place(dlen, dck, 20, dloop) : \(ix, fr).(play * (1 - dmute) * (1 - tmute) * select2(rolls,
-    field(hit, ix, dplaying) * chance(30 + t, stepNo(dck)) * sounds(fr, 0.5) * field(vel, ix, dplaying) / 127,
+    flags(hit, ix, dplaying) * chance(30 + t, stepNo(dck)) * sounds(fr, 0.5) * field(vel, ix, dplaying) / 127,
     sounds(ma.frac(pos / rollerSpan), 0.5) * 100 / 127))
 with {
   tmute = checkbox("h:[3]DRUM/h:[5]mute/T%2t");
