@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.11.4";
+declare version "0.12.2";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -130,6 +130,8 @@ sequencer(c) = environment {
   pitch(q, i) = hslider("h:[%c]SEQ%c/v:[3]P%2q/h:pitch/%2i", 0, -24, 24, 1);
   velocity(q, i) = hslider("h:[%c]SEQ%c/v:[3]P%2q/h:velocity/%2i", 100, 1, 127, 1);
   gate(q, i) = hslider("h:[%c]SEQ%c/v:[3]P%2q/h:gate/%2i[unit:%]", 50, 1, 100, 1);
+  // tied to the step before (as the hardware's Step + Step): it goes on with that step's note
+  tie(q, i) = checkbox("h:[%c]SEQ%c/v:[3]P%2q/h:tie/%2i");
   mute = checkbox("h:[%c]SEQ%c/[4]mute");
   ck = seqClock(c);
   scale = nentry("h:[%c]SEQ%c/[8]scale[style:menu{'Chromatic':0;'Major':1;'Minor':2;'Dorian':3;'Mixolydian':4;'Harmonic minor':5;'Blues':6}]", 0, 0, 6, 1);
@@ -151,10 +153,23 @@ with {
 // a field of the pattern playing, at step ix: the step in each pattern, then the pattern
 field(f, ix, q) = par(p, PATTERNS, par(i, STEPS, f(p, i)) : sel(STEPS, ix)) : sel(PATTERNS, q);
 // its note: the key and how loud (0: none) — the step's, while its gate is open
+// (a tied step plays its tie's first step's note — whole while the next step is tied on — from its swung start's
+// wait on too — and the die of the step before: a tie plays whole or not at all)
 voice(c) = place(s.len, s.ck, 3 * c, s.loop) : \(ix, fr).(
-    field(s.on, ix, s.playing), field(s.pitch, ix, s.playing), field(s.velocity, ix, s.playing), field(s.gate, ix, s.playing)
-    : \(on, p, v, g).(s.root + 12 * s.octave + onScale(s.scale, p), on * play * (1 - s.mute) * chance(3 * c + 2, stepNo(s.ck)) * sounds(fr, g / 100) * v / 127))
-with { s = sequencer(c); };
+    field(start, ix, s.playing), field(s.tie, ix, s.playing), field(next, ix, s.playing)
+    : \(from, tied, goesOn).(
+      field(s.on, from, s.playing), field(s.pitch, from, s.playing), field(s.velocity, from, s.playing), field(s.gate, from, s.playing)
+      : \(on, p, v, g).(s.root + 12 * s.octave + onScale(s.scale, p),
+          on * play * (1 - s.mute) * (\(was).(select2(tied, chance(3 * c + 2, stepNo(s.ck)), was)) ~ _) * select2(tied, sounds(fr, gate), fr < gate) * v / 127
+        with { gate = select2(goesOn, g / 100, 1); })))
+with {
+  s = sequencer(c);
+  start(q, i) = tieStart(s.tie, q, i);
+  next(q, i) = s.tie(q, (i + 1) % STEPS) * (i < STEPS - 1);
+};
+// the step a step's tie begins on (itself when untied)
+tieStart(tie, q, 0) = 0;
+tieStart(tie, q, i) = select2(tie(q, i), i, tieStart(tie, q, i - 1));
 // each key on the sequencer's channel: its velocity while the note sounds there, 0 else
 notes(c) = voice(c) : \(key, vel).(par(m, KEYS, (key == m) * vel : hbargraph("v:notes%c/n%m[midi:keyon %m %c][hidden:1]", 0, 1)) :> _);
 // for the page — which computes no note itself: each step's key of the pattern asked for as it plays (root, octave,

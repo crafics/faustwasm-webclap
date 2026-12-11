@@ -89,3 +89,6 @@ button:active { transform: translateY(1px); }
 #roller button { height: 26px; background: #2c2f33; color: #9aa0a6; border: 0; font-size: 10px; }
 #roller button.on { background: var(--c); color: #fff; }
 .roller small span.on { color: var(--ink); font-weight: 700; }
+/* a step tied on to the one before: the note goes on through it */
+.step.tied { background: var(--c); color: #fff; opacity: .55; }
+.step.tied::before { content: ''; position: absolute; left: -10px; top: 50%; width: 12px; height: 4px; margin-top: -2px; background: var(--c); }

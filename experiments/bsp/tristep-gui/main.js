@@ -162,6 +162,7 @@ const knobs = Array.from({ length: N }, (_, i) => makeKnob(() => knobParam(i), i
 const GLOBALS = ['swing', 'randomness', 'probability'].map((name) => ({ p: P(`global/${name}`), el: makeKnob(() => P(`global/${name}`), name.toUpperCase(), 'globals') }));
 
 // ---------- steps ----------
+let tieFrom = -1;
 const steps = Array.from({ length: N }, (_, i) => {
   const el = document.createElement('button');
   el.className = 'step'; el.textContent = i + 1;
@@ -172,7 +173,18 @@ const steps = Array.from({ length: N }, (_, i) => {
     if (saving) { saveOn(cur, i); saving = false; draw(); return; }
     if (shift) { if (i === 0) clearPattern(cur, false); if (i === 1) clearPattern(cur, true); if (i === 8) tap(LOOPER, val(LOOPER) > 0.5 ? 0 : 1); shift = false; draw(); return; }
     if (cur < 2) selStep[cur] = i;
+    // a tied step clicked: untied (its tie ends before it)
+    if (cur < 2 && val(inPat(cur, `tie/${i}`)) > 0.5) { tap(inPat(cur, `tie/${i}`), 0); return; }
     const p = stepParam(i); tap(p, val(p) > 0.5 ? 0 : 1);
+  });
+  // pressed on one step, let go on a later one (as the hardware's Step + Step): the steps after it tied on to it
+  el.addEventListener('pointerdown', () => { tieFrom = cur < 2 && !last && !shift && !saving && chaining !== cur ? i : -1; });
+  el.addEventListener('pointerup', () => {
+    if (tieFrom < 0 || i <= tieFrom) return;
+    const on = inPat(cur, `on/${tieFrom}`);
+    if (val(on) < 0.5 && val(inPat(cur, `tie/${tieFrom}`)) < 0.5) tap(on, 1);
+    for (let j = tieFrom + 1; j <= i; j++) tap(inPat(cur, `tie/${j}`), 1);
+    tieFrom = -1;
   });
   $('steps').append(el);
   return el;
@@ -241,9 +253,9 @@ $('save').onclick = () => { saving = !saving; last = false; shift = false; draw(
 const R16 = Array.from({ length: N }, (_, i) => i);
 // every control of a strip's pattern, by its path below the pattern; the steps' on/off first
 const FIELDS = (k) => (k < 2
-  ? ['on', 'pitch', 'velocity', 'gate'].flatMap((f) => R16.map((i) => `${f}/${i}`))
+  ? ['on', 'pitch', 'velocity', 'gate', 'tie'].flatMap((f) => R16.map((i) => `${f}/${i}`))
   : ['tracks', 'velocity'].flatMap((f) => R16.flatMap((t) => R16.map((i) => `${f}/T${t}/${i}`))));
-const isStep = (rest) => rest.startsWith('on/') || rest.startsWith('tracks/');
+const isStep = (rest) => rest.startsWith('on/') || rest.startsWith('tie/') || rest.startsWith('tracks/');
 const inPattern = (k, q, rest) => P(`${TRACKS[k].key}/P${q}/${rest}`);
 // SHIFT + Step 1: the whole pattern back as it began; SHIFT + Step 2: its steps off, their values kept
 function clearPattern(k, stepsOnly) {
@@ -311,6 +323,7 @@ function paint() {
 
   const len = Math.round(val(t.len)), now = playing ? Math.round(bars[t.marker] || 0) - 1 : -1;
   steps.forEach((el, i) => {
+    el.classList.toggle('tied', cur < 2 && chaining !== cur && val(inPat(cur, `tie/${i}`)) > 0.5);
     el.classList.toggle('on', chaining === cur ? t.chain.slice(0, Math.round(val(t.chainLength))).some((p) => val(p) === i) : val(stepParam(i)) > 0.5);
     el.classList.toggle('now', i === now);
     el.classList.toggle('sel', cur < 2 && i === selStep[cur]);

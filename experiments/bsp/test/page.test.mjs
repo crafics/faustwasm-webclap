@@ -625,3 +625,19 @@ test("CHAIN: SHIFT, the strip's name, then steps — its patterns one after the 
   assert.equal(await info(0), '1/16 ▶');
   noErrors();
 });
+
+test('TIE: pressed on one step, let go on a later one — the steps after it tied on; a tied step clicked is untied', T, async () => {
+  await open('TIE: pressed on one step, let go on a later one — the steps after it tied on; a tied step clicked is untied');
+  const tied = () => frame.locator('.step.tied').allInnerTexts();
+  const a = await step(0).boundingBox(), b = await step(3).boundingBox();
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 }); await page.mouse.up();
+  assert.deepEqual(await onSteps(), ['1'], 'the first step on');
+  assert.deepEqual(await tied(), ['2', '3', '4']);
+  await step(2).click();
+  assert.deepEqual(await tied(), ['2', '4'], 'step 3 untied');
+  assert.deepEqual(await onSteps(), ['1'], 'and not turned on');
+  await frame.locator('#shift').click(); await step(1).click();          // SHIFT + Step 2: the steps — ties too — off
+  assert.deepEqual(await tied(), []);
+  noErrors();
+});

@@ -554,3 +554,42 @@ test('STOP halfway into the first step, back to its start, PLAY: it sounds again
   p.play(0.5, { playing: false });
   assert.deepEqual(stepsOf(p.play(2)), [0, 1]);
 });
+
+// ---- ties -----------------------------------------------------------------------------------------------------------
+/** SEQ1: step 1 on (5 semitones up), steps 2–4 tied on to it, step 5 on (7 up). */
+async function tied() {
+  const p = await plugin();
+  p.set('SEQ1/P0/on/0', 1); p.set('SEQ1/P0/pitch/0', 5);
+  for (const i of [1, 2, 3]) p.set(`SEQ1/P0/tie/${i}`, 1);
+  p.set('SEQ1/P0/on/4', 1); p.set('SEQ1/P0/pitch/4', 7);
+  return p;
+}
+
+test('TIE: steps tied on are one note — the first step\'s, to the last one\'s gate', { timeout: 20000 }, async () => {
+  const p = await tied();
+  const n = p.play(6).filter((x) => x.ch === 1);
+  assert.deepEqual(ons(n).map((x) => [Math.round(x.at), x.key]), [[0, 53], [4, 55]]);
+  const off = n.find((x) => x.type === 'off' && x.key === 53);
+  assert.ok(off && off.at > 3.3 && off.at < 3.7, `the tied note ends halfway into step 4: ${off?.at}`);
+});
+
+test('TIE: swung, it stays one note', { timeout: 20000 }, async () => {
+  const p = await tied();
+  p.set('global/swing', 75);
+  assert.deepEqual(ons(p.play(6)).map((x) => x.key), [53, 55]);
+});
+
+test('TIE: the die of its first step — at probability 0 the tie plays not at all', { timeout: 20000 }, async () => {
+  const p = await tied();
+  p.set('global/probability', 0);
+  assert.deepEqual(ons(p.play(6)), []);
+});
+
+test('TIE: none — each step its own (the steps tied to are off: silent)', { timeout: 20000 }, async () => {
+  const p = await tied();
+  for (const i of [1, 2, 3]) p.set(`SEQ1/P0/tie/${i}`, 0);
+  const n = p.play(6).filter((x) => x.ch === 1);
+  assert.deepEqual(ons(n).map((x) => [Math.round(x.at), x.key]), [[0, 53], [4, 55]]);
+  const off = n.find((x) => x.type === 'off' && x.key === 53);
+  assert.ok(off && off.at < 0.7, `step 1 alone: its own gate — off at ${off?.at}`);
+});
