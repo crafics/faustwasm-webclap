@@ -78,3 +78,7 @@ button:active { transform: translateY(1px); }
 /* a pattern asked for, waiting for the one playing to end */
 .lcd.pending b { animation: blink .4s steps(1) infinite; }
 @keyframes blink { 50% { opacity: .25; } }
+/* the strip's name clicked again: its pads are its patterns */
+.track .name.on { background: #1b1d20; color: #fff; }
+.pad.pattern { font-size: 14px; }
+.pad.pending { animation: blink .4s steps(1) infinite; }

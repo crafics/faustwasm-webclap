@@ -428,3 +428,33 @@ test('SCALE pads stand empty for DRUM', T, async () => {
   assert.equal(await frame.locator('.pad.shifted.empty').count(), 7);
   noErrors();
 });
+
+test("PATTERN on the pads: the strip's name again, then a pad — the pattern asked for framed, the one playing lit", T, async () => {
+  await open("PATTERN on the pads: the strip's name again, then a pad — the pattern asked for framed, the one playing lit");
+  const seq = frame.locator('.track').nth(0);
+  const lcd = () => seq.locator('.lcd b').innerText().then((x) => x.trim());
+  await strip(0);                                    // shown already: its pads are its patterns
+  assert.deepEqual(await frame.locator('.pad .lbl').allInnerTexts(), Array.from({ length: 16 }, (_, i) => String(i + 1)));
+  assert.match(await frame.locator('.pad').nth(0).getAttribute('class'), /\bsel\b/);
+  await frame.locator('.pad').nth(8).click();        // pattern 9, at once while stopped
+  assert.equal(await lcd(), '9');
+  assert.equal(await frame.locator('.pad .lbl').nth(8).innerText(), 'C', 'the pads are keys again');
+  await step(3).click();
+  // playing: pattern 1 asked for — its pad blinks until pattern 9 has played to its end, then lit
+  await transport().click();
+  await page.waitForTimeout(300);
+  await strip(0);
+  assert.match(await frame.locator('.pad').nth(8).getAttribute('class'), /\bhit\b/, 'pattern 9 plays');
+  await frame.locator('.pad').nth(0).click();
+  await strip(0);
+  assert.match(await frame.locator('.pad').nth(0).getAttribute('class'), /\bpending\b/);
+  let waited = 0;
+  while (/\bpending\b/.test(await frame.locator('.pad').nth(0).getAttribute('class')) && waited < 4000) { await page.waitForTimeout(100); waited += 100; }
+  assert.ok(waited < 4000, `pattern 1 played after ${waited} ms`);
+  assert.match(await frame.locator('.pad').nth(0).getAttribute('class'), /\bhit\b/);
+  await transport().click();
+  // another strip's name: that strip, its pads as before
+  await strip(2);
+  assert.equal(await frame.locator('.pad.pattern').count(), 0);
+  noErrors();
+});

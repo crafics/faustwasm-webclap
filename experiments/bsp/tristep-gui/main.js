@@ -46,6 +46,9 @@ function put(p, v) {
 function tap(p, v) { plugin.begin(p.id); put(p, v); plugin.end(p.id); }
 
 let cur = 0;          // the strip selected
+// the strip's name clicked while it is shown: the pads are its sixteen patterns, until one is chosen (on the hardware:
+// the strip's button held)
+let choosing = false;
 let shift = false;    // SHIFT: the pads are the strip's rate and direction
 let drumTrack = 0;    // DRUM: the track the steps show
 const selStep = [0, 0]; // SEQ1, SEQ2: the step a pad sets the note of
@@ -71,6 +74,8 @@ const strips = TRACKS.map((t, k) => {
     // (MUTE mutes, as on the hardware: the strip shown stays)
     if (e.target.closest('.mute')) { tap(t.mute, val(t.mute) > 0.5 ? 0 : 1); return; }
     if (m) t.mode = t.modes.indexOf(m.dataset.m);
+    choosing = !!e.target.closest('.name') && cur === k && !choosing;
+    if (choosing) shift = false;
     cur = k; draw();
   });
   $('tracks').append(el);
@@ -137,6 +142,7 @@ const pads = Array.from({ length: N }, (_, k) => {
   el.className = 'pad';
   el.innerHTML = '<span class="lbl"></span><span class="m" title="mute the track">M</span>';
   el.addEventListener('click', (e) => {
+    if (choosing) { tap(TRACKS[cur].pattern, k); choosing = false; draw(); return; }
     if (shift) { shifted(k); return; }
     if (cur === 2 && e.target.closest('.m')) { const p = P(`DRUM/mute/T${k}`); tap(p, val(p) > 0.5 ? 0 : 1); return; }
     if (cur === 2) { drumTrack = k; draw(); return; }
@@ -178,7 +184,7 @@ function shifted(k) {
   else if (what === 'TRIPLET') tap(t.triplet, val(t.triplet) > 0.5 ? 0 : 1);
   else if (what in SCALE_OF && t.scale) tap(t.scale, SCALE_OF[what]);
 }
-$('shift').onclick = () => { shift = !shift; draw(); };
+$('shift').onclick = () => { shift = !shift; choosing = false; draw(); };
 let last = false;
 $('last').onclick = () => { last = !last; draw(); };
 const ARROWS = ['▶', '◀', '⇄', '?'];
@@ -208,6 +214,7 @@ function paint() {
   TRACKS.forEach((tr, k) => {
     const el = strips[k];
     el.classList.toggle('sel', k === cur);
+    el.querySelector('.name').classList.toggle('on', k === cur && choosing);
     // the pattern asked for; blinking until it plays
     el.querySelector('.lcd b').textContent = String(pat(k) + 1).padStart(2, ' ');
     el.querySelector('.lcd').classList.toggle('pending', playing && Math.round(bars[tr.playing] ?? 0) !== pat(k));
@@ -241,6 +248,18 @@ function paint() {
     el.style.setProperty('--c', t.color);
     el.classList.toggle('drum', cur === 2 && !shift);
     el.classList.toggle('shifted', shift);
+    el.classList.toggle('pattern', choosing);
+    if (choosing) {
+      // the pattern asked for framed (blinking until it plays), the one playing lit
+      const asked = pat(cur), now = Math.round(bars[t.playing] ?? 0);
+      el.classList.remove('empty', 'muted', 'drum');
+      el.querySelector('.lbl').textContent = String(k + 1);
+      el.classList.toggle('sel', k === asked);
+      el.classList.toggle('pending', k === asked && playing && now !== asked);
+      el.classList.toggle('hit', playing && k === now);
+      return;
+    }
+    el.classList.remove('pending');
     if (shift) {
       const what = SHIFTED[k];
       el.classList.remove('muted', 'hit');
