@@ -20,6 +20,7 @@ const TRACKS = [
 ];
 for (const t of TRACKS) {
   t.len = P(`${t.key}/length`);
+  t.mute = P(`${t.key}/mute`);
   t.marker = bgIndex.get(t.key === 'DRUM' ? 'DRUM/tracks/step' : `${t.key}/steps/step`);
   t.mode = 0;
 }
@@ -55,10 +56,12 @@ const strips = TRACKS.map((t, k) => {
   el.className = 'track'; el.style.background = t.color;
   el.innerHTML = `<div class="row"><div class="lcd"><b></b></div><div class="modes">${t.modes.map((m) => `<span data-m="${m}"><i></i>${m === 'velocity' ? 'VELO' : m.toUpperCase()}</span>`).join('')}</div></div>
     <div class="row"><button class="arrow" data-d="-1">&lsaquo;</button><button class="arrow" data-d="1">&rsaquo;</button><span style="color:#fff;font-size:9px">LENGTH</span></div>
-    <div class="row"><button class="name">${t.name}</button></div>`;
+    <div class="row"><button class="name">${t.name}</button><button class="mute">MUTE</button></div>`;
   el.addEventListener('click', (e) => {
     const d = e.target.closest('[data-d]'), m = e.target.closest('[data-m]');
     if (d) tap(t.len, val(t.len) + Number(d.dataset.d));
+    // (MUTE mutes, as on the hardware: the strip shown stays)
+    if (e.target.closest('.mute')) { tap(t.mute, val(t.mute) > 0.5 ? 0 : 1); return; }
     if (m) t.mode = t.modes.indexOf(m.dataset.m);
     cur = k; draw();
   });
@@ -73,22 +76,34 @@ const arc = (from, to) => {
   const [x0, y0] = polar(from), [x1, y1] = polar(to);
   return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${R} ${R} 0 ${to - from > Math.PI ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
 };
-const knobs = Array.from({ length: N }, (_, i) => {
+/** A knob turning the control `paramOf()` names now: dragged up and down, a double click its first value. */
+function makeKnob(paramOf, name, into) {
   const el = document.createElement('div');
   el.className = 'knob';
-  el.innerHTML = `<svg viewBox="0 0 58 58"><path class="track-arc" fill="none" stroke="#c4c9cd" stroke-width="4" stroke-linecap="round"/><path class="val-arc" fill="none" stroke-width="4" stroke-linecap="round"/><circle cx="29" cy="29" r="16" fill="var(--knob)" stroke="var(--knob-hi)" stroke-width="2"/><line class="ptr" x1="29" y1="29" x2="29" y2="15" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg><span class="v"></span><span class="n">${i + 1}</span>`;
+  el.innerHTML = `<svg viewBox="0 0 58 58"><path class="track-arc" fill="none" stroke="#c4c9cd" stroke-width="4" stroke-linecap="round"/><path class="val-arc" fill="none" stroke-width="4" stroke-linecap="round"/><circle cx="29" cy="29" r="16" fill="var(--knob)" stroke="var(--knob-hi)" stroke-width="2"/><line class="ptr" x1="29" y1="29" x2="29" y2="15" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg><span class="v"></span><span class="n">${name}</span>`;
   el.querySelector('.track-arc').setAttribute('d', arc(-ARC / 2 * Math.PI / 180, ARC / 2 * Math.PI / 180));
   el.addEventListener('pointerdown', (e) => {
-    const p = knobParam(i), y0 = e.clientY, v0 = val(p);
+    const p = paramOf(), y0 = e.clientY, v0 = val(p);
     el.setPointerCapture(e.pointerId); plugin.begin(p.id);
     const move = (m) => put(p, v0 + ((y0 - m.clientY) / 150) * (p.max - p.min));
     const up = () => { plugin.end(p.id); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); };
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
   });
-  el.addEventListener('dblclick', () => { const p = knobParam(i); tap(p, p.init); });
-  $('knobs').append(el);
+  el.addEventListener('dblclick', () => { const p = paramOf(); tap(p, p.init); });
+  $(into).append(el);
   return el;
-});
+}
+/** A knob drawn at its control's value, its arc in `color`. */
+function paintKnob(el, p, color) {
+  const f = (val(p) - p.min) / (p.max - p.min || 1);
+  const a0 = -ARC / 2 * Math.PI / 180, a = a0 + f * ARC * Math.PI / 180;
+  el.querySelector('.val-arc').setAttribute('d', f > 0.005 ? arc(a0, a) : '');
+  el.querySelector('.val-arc').setAttribute('stroke', color);
+  el.querySelector('.ptr').setAttribute('transform', `rotate(${(a * 180) / Math.PI} 29 29)`);
+}
+const knobs = Array.from({ length: N }, (_, i) => makeKnob(() => knobParam(i), i + 1, 'knobs'));
+// the knobs for all, as on the hardware's left
+const GLOBALS = ['swing', 'randomness', 'probability'].map((name) => ({ p: P(`global/${name}`), el: makeKnob(() => P(`global/${name}`), name.toUpperCase(), 'globals') }));
 
 // ---------- steps ----------
 const steps = Array.from({ length: N }, (_, i) => {
@@ -110,7 +125,9 @@ const noteName = (m) => NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
 const pads = Array.from({ length: N }, (_, k) => {
   const el = document.createElement('button');
   el.className = 'pad';
-  el.addEventListener('click', () => {
+  el.innerHTML = '<span class="lbl"></span><span class="m" title="mute the track">M</span>';
+  el.addEventListener('click', (e) => {
+    if (cur === 2 && e.target.closest('.m')) { const p = P(`DRUM/mute/T${k}`); tap(p, val(p) > 0.5 ? 0 : 1); return; }
     if (cur === 2) { drumTrack = k; draw(); return; }
     const semi = (k < 8 ? TOP : BOTTOM)[k % 8];
     if (semi === null) return;
@@ -154,6 +171,7 @@ function paint() {
     el.classList.toggle('sel', k === cur);
     el.querySelector('.lcd b').textContent = String(Math.round(val(tr.len))).padStart(2, ' ');
     el.querySelectorAll('[data-m]').forEach((m) => m.classList.toggle('on', m.dataset.m === tr.modes[tr.mode]));
+    el.classList.toggle('muted', val(tr.mute) > 0.5);
   });
 
   const len = Math.round(val(t.len)), now = playing ? Math.round(bars[t.marker] || 0) - 1 : -1;
@@ -166,30 +184,32 @@ function paint() {
   });
 
   knobs.forEach((el, i) => {
-    const p = knobParam(i), v = val(p), f = (v - p.min) / (p.max - p.min || 1);
-    const a0 = -ARC / 2 * Math.PI / 180, a = a0 + f * ARC * Math.PI / 180;
-    el.querySelector('.val-arc').setAttribute('d', f > 0.005 ? arc(a0, a) : '');
-    el.querySelector('.val-arc').setAttribute('stroke', t.color);
-    el.querySelector('.ptr').setAttribute('transform', `rotate(${(a * 180) / Math.PI} 29 29)`);
+    const p = knobParam(i), v = val(p);
+    paintKnob(el, p, t.color);
     const mode = t.modes[t.mode];
     el.querySelector('.v').textContent = cur === 2 ? (mode === 'note' ? noteName(v) : v) : mode === 'pitch' ? noteName(val(P(`${t.key}/root`)) + v) : mode === 'gate' ? `${v}%` : v;
     el.querySelector('.n').textContent = cur === 2 ? drumName(i) : i + 1;
   });
 
+  for (const g of GLOBALS) { paintKnob(g.el, g.p, 'var(--red)'); g.el.querySelector('.v').textContent = `${val(g.p)}%`; }
+
   const playingKey = cur < 2 ? sounding(cur) : -1;
   const selKey = cur < 2 ? val(P(`${t.key}/root`)) + val(P(`${t.key}/steps/pitch/${selStep[cur]}`)) : -1;
   pads.forEach((el, k) => {
     el.style.setProperty('--c', t.color);
+    el.classList.toggle('drum', cur === 2);
     if (cur === 2) {
       el.classList.remove('empty');
-      el.textContent = drumName(k);
+      el.querySelector('.lbl').textContent = drumName(k);
+      el.classList.toggle('muted', val(P(`DRUM/mute/T${k}`)) > 0.5);
       el.classList.toggle('sel', k === drumTrack);
       el.classList.toggle('hit', bars[DRUM_BG[drumKey(k)]] > 0);
       return;
     }
     const semi = (k < 8 ? TOP : BOTTOM)[k % 8];
     el.classList.toggle('empty', semi === null);
-    el.textContent = semi === null ? '' : NAMES[semi % 12];
+    el.querySelector('.lbl').textContent = semi === null ? '' : NAMES[semi % 12];
+    el.classList.remove('muted');
     el.classList.toggle('sel', semi !== null && ((selKey % 12) + 12) % 12 === semi % 12 && (semi !== 12 || false));
     el.classList.toggle('hit', semi !== null && playingKey >= 0 && playingKey % 12 === semi % 12 && semi !== 12);
   });

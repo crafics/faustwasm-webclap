@@ -150,3 +150,78 @@ test('the presets: House and Broken load and play Lino Drum\'s kit', { timeout: 
   const broken = new Set(ons(p.play(16, { from: 16 })).map((x) => x.key));
   assert.ok(broken.has(38) && broken.has(60) && !broken.has(82), `Broken: ${[...broken]}`);
 });
+
+// ---- mutes ----------------------------------------------------------------------------------------------------------
+test('MUTE: a muted sequencer is silent, the others play on', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('SEQ1/steps/on/0', 1); p.set('SEQ2/steps/on/0', 1); p.set('DRUM/tracks/T0/0', 1);
+  p.set('SEQ1/mute', 1);
+  assert.deepEqual(ons(p.play(2)).map((x) => x.ch).sort(), [10, 2]);
+  p.set('SEQ1/mute', 0); p.set('DRUM/mute', 1);
+  assert.deepEqual(ons(p.play(2, { from: 16 })).map((x) => x.ch).sort(), [1, 2]);
+});
+
+test('MUTE: a muted drum track is silent, the other tracks play on', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('DRUM/tracks/T0/0', 1); p.set('DRUM/tracks/T2/0', 1); p.set('DRUM/mute/T0', 1);
+  assert.deepEqual(ons(p.play(2)).map((x) => x.key), [38]);
+});
+
+// ---- swing ----------------------------------------------------------------------------------------------------------
+test('SWING: 75 % sets every second sixteenth half a sixteenth late, the others on time', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  for (const s of [0, 1, 2, 3]) p.set(`SEQ1/steps/on/${s}`, 1);
+  p.set('global/swing', 75);
+  const at = ons(p.play(4)).map((x) => x.at);
+  assert.equal(at.length, 4);
+  near(at[0], 0, 'step 1'); near(at[1], 1.5, 'step 2, swung'); near(at[2], 2, 'step 3'); near(at[3], 3.5, 'step 4, swung');
+});
+
+test('SWING: 62 % is a quarter of a sixteenth late; the drums swing too', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('SEQ1/steps/on/1', 1); p.set('DRUM/tracks/T0/3', 1); p.set('global/swing', 62);
+  const n = ons(p.play(4));
+  near(n[0].at, 1.24, 'SEQ1 step 2'); near(n[1].at, 3.24, 'DRUM step 4');
+});
+
+// ---- probability ----------------------------------------------------------------------------------------------------
+test('PROBABILITY: 0 % plays nothing, 50 % some of the steps — not all, not none', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  for (let s = 0; s < 16; s++) p.set(`SEQ1/steps/on/${s}`, 1);
+  p.set('global/probability', 0);
+  assert.equal(ons(p.play(16)).length, 0);
+  p.set('global/probability', 50);
+  const n = ons(p.play(64, { from: 16 })).length;
+  assert.ok(n > 15 && n < 49, `of 64 steps at 50 %: ${n}`);
+});
+
+test('PROBABILITY: each drum track throws its own die', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  for (let s = 0; s < 16; s++) { p.set(`DRUM/tracks/T0/${s}`, 1); p.set(`DRUM/tracks/T2/${s}`, 1); }
+  p.set('global/probability', 50);
+  const n = ons(p.play(64));
+  const steps = (key) => n.filter((x) => x.key === key).map((x) => Math.round(x.at)).join();
+  assert.notEqual(steps(36), steps(38), 'the two tracks play other steps');
+});
+
+// ---- randomness -----------------------------------------------------------------------------------------------------
+test('RANDOMNESS: 0 % plays the steps in order, 100 % at random — every one a step of the pattern', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  for (let s = 0; s < 16; s++) { p.set(`SEQ1/steps/on/${s}`, 1); p.set(`SEQ1/steps/pitch/${s}`, s); }
+  const inOrder = ons(p.play(16)).map((x) => x.key - 48);
+  assert.deepEqual(inOrder, Array.from({ length: 16 }, (_, s) => s));
+  p.set('global/randomness', 100);
+  const random = ons(p.play(32, { from: 16 })).map((x) => x.key - 48);
+  assert.equal(random.length, 32);
+  assert.ok(random.every((s) => s >= 0 && s < 16), `steps: ${random}`);
+  assert.notDeepEqual(random.slice(0, 16), inOrder, 'not in order');
+});
+
+test('RANDOMNESS keeps within the length', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  for (let s = 0; s < 16; s++) { p.set(`SEQ1/steps/on/${s}`, 1); p.set(`SEQ1/steps/pitch/${s}`, s); }
+  p.set('SEQ1/length', 4); p.set('global/randomness', 100);
+  const steps = ons(p.play(32)).map((x) => x.key - 48);
+  assert.ok(steps.every((s) => s < 4), `steps: ${steps}`);
+  assert.ok(new Set(steps).size > 1, 'more than one step');
+});

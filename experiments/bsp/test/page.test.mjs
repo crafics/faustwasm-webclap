@@ -21,7 +21,8 @@ after(async () => { await browser?.close(); });
 
 /** The page anew — a fresh plugin, Lino Drum after it — the scenario's name shown at the top. */
 async function open(name) {
-  await page?.close();
+  // (the scenario before stays a moment, to be seen)
+  if (page) { await page.waitForTimeout(1500); await page.close(); }
   page = await browser.newPage({ viewport: { width: 1480, height: 1150 } });
   errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -57,7 +58,7 @@ const loudness = (ms) => page.evaluate(async (ms) => {
 }, ms);
 const strip = (k) => frame.locator('.track .name').nth(k).click();
 const step = (i) => frame.locator('.step').nth(i);
-const knobText = (i) => frame.locator('.knob .v').nth(i).innerText();
+const knobText = (i) => frame.locator('#knobs .knob .v').nth(i).innerText();
 const transport = () => page.getByRole('button', { name: /^(Play|Stop)$/ });
 const noErrors = () => assert.deepEqual(errors, []);
 
@@ -65,7 +66,7 @@ test('the page loads the version built, Lino Drum after it', T, async () => {
   await open('the page loads the version built, Lino Drum after it');
   assert.match(await page.locator('main').innerText(), new RegExp(`v${VERSION.replace(/\./g, '\\.')}`), `the site shows ${VERSION} — push and publish it locally`);
   assert.match(await page.getByTestId('chain').innerText(), /Lino Drum/);
-  assert.equal(await frame.locator('.knob').count(), 16);
+  assert.equal(await frame.locator('#knobs .knob').count(), 16);
   assert.equal(await frame.locator('.step').count(), 16);
   assert.equal(await frame.locator('.pad').count(), 16);
   noErrors();
@@ -133,7 +134,7 @@ test('a knob dragged up and down changes its step\'s value (SEQ1 VELO)', T, asyn
   await open('a knob dragged up and down changes its step\'s value (SEQ1 VELO)');
   await frame.locator('.track').nth(0).locator('[data-m="velocity"]').click();
   assert.equal(await knobText(0), '100');
-  const box = await frame.locator('.knob svg').first().boundingBox();
+  const box = await frame.locator('#knobs .knob svg').first().boundingBox();
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + 60, { steps: 8 }); await page.mouse.up();
   const down = Number(await knobText(0));
@@ -176,14 +177,14 @@ test('DRUM NOTE: a knob sets a track\'s key, its pad\'s name follows', T, async 
   await strip(2);
   await frame.locator('.track').nth(2).locator('[data-m="note"]').click();
   assert.equal(await knobText(0), 'C2');
-  assert.equal(await frame.locator('.pad').nth(0).innerText(), 'BD');
-  const box = await frame.locator('.knob svg').first().boundingBox();
+  assert.equal(await frame.locator('.pad .lbl').nth(0).innerText(), 'BD');
+  const box = await frame.locator('#knobs .knob svg').first().boundingBox();
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 4, { steps: 2 }); await page.mouse.up();
   const key = await knobText(0);
   assert.notEqual(key, 'C2', 'the key moved');
-  assert.notEqual(await frame.locator('.pad').nth(0).innerText(), 'BD');
-  await frame.locator('.knob').first().dblclick();
+  assert.notEqual(await frame.locator('.pad .lbl').nth(0).innerText(), 'BD');
+  await frame.locator('#knobs .knob').first().dblclick();
   assert.equal(await knobText(0), 'C2', 'a double click: back to its first key');
   noErrors();
 });
@@ -201,5 +202,76 @@ test('the House demo plays its beat, shown on the steps, and stops', T, async ()
   await page.getByTestId('demo').first().click();
   await page.waitForTimeout(1200);
   assert.ok((await loudness(1000)) < 0.001, 'silent after it');
+  noErrors();
+});
+
+/** A knob of the page dragged by `dy` pixels (up: negative). */
+async function drag(knob, dy) {
+  const box = await knob.locator('svg').boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + dy, { steps: 8 }); await page.mouse.up();
+}
+
+test('MUTE: a muted strip lights its MUTE and is silent; unmuted it sounds again', T, async () => {
+  await open('MUTE: a muted strip lights its MUTE and is silent; unmuted it sounds again');
+  await strip(2);
+  await step(0).click(); await step(8).click();
+  await transport().click();
+  assert.ok((await loudness(2000)) > 0.05, 'the kick sounds');
+  const drum = frame.locator('.track').nth(2);
+  await drum.locator('.mute').click();
+  assert.match(await drum.getAttribute('class'), /\bmuted\b/);
+  // MUTE on another strip mutes it, and leaves the strip shown
+  await frame.locator('.track').nth(1).locator('.mute').click();
+  assert.equal(await frame.locator('.track.sel .name').innerText(), 'DRUM');
+  assert.match(await frame.locator('.track').nth(1).getAttribute('class'), /\bmuted\b/);
+  await page.waitForTimeout(1000);
+  assert.ok((await loudness(2000)) < 0.001, 'silent, muted');
+  await drum.locator('.mute').click();
+  assert.ok((await loudness(2500)) > 0.05, 'it sounds again');
+  await transport().click();
+  noErrors();
+});
+
+test("MUTE: a drum pad's M mutes its track alone", T, async () => {
+  await open("MUTE: a drum pad's M mutes its track alone");
+  await strip(2);
+  await step(0).click(); await step(8).click();              // BD
+  await frame.locator('.pad').nth(0).locator('.m').click();  // BD muted
+  assert.match(await frame.locator('.pad').nth(0).getAttribute('class'), /\bmuted\b/);
+  assert.match(await frame.locator('.pad').nth(0).getAttribute('class'), /\bsel\b/, 'BD stays the track shown');
+  await transport().click();
+  assert.ok((await loudness(2000)) < 0.001, 'the muted kick is silent');
+  await frame.locator('.pad').nth(3).click();                // CP
+  await step(4).click(); await step(12).click();
+  assert.ok((await loudness(2500)) > 0.05, 'the clap sounds');
+  await transport().click();
+  noErrors();
+});
+
+test('SWING, RANDOMNESS, PROBABILITY: three knobs at 50 %, 0 %, 100 %; dragged, a double click back', T, async () => {
+  await open('SWING, RANDOMNESS, PROBABILITY: three knobs at 50 %, 0 %, 100 %; dragged, a double click back');
+  const g = frame.locator('#globals .knob');
+  assert.deepEqual(await frame.locator('#globals .knob .n').allInnerTexts(), ['SWING', 'RANDOMNESS', 'PROBABILITY']);
+  assert.deepEqual(await frame.locator('#globals .knob .v').allInnerTexts(), ['50%', '0%', '100%']);
+  await drag(g.nth(0), -60);
+  assert.ok(parseInt(await g.nth(0).locator('.v').innerText()) > 55, 'swing up');
+  await g.nth(0).dblclick();
+  assert.equal(await g.nth(0).locator('.v').innerText(), '50%');
+  noErrors();
+});
+
+test('PROBABILITY at 0 % silences a running beat, back at 100 % it plays', T, async () => {
+  await open('PROBABILITY at 0 % silences a running beat, back at 100 % it plays');
+  await page.getByTestId('demo').first().click();
+  assert.ok((await loudness(2000)) > 0.05, 'the beat sounds');
+  const prob = frame.locator('#globals .knob').nth(2);
+  await drag(prob, 200);
+  assert.equal(await prob.locator('.v').innerText(), '0%');
+  await page.waitForTimeout(1000);
+  assert.ok((await loudness(2000)) < 0.001, 'silent at 0 %');
+  await prob.dblclick();
+  assert.ok((await loudness(2500)) > 0.05, 'it plays again at 100 %');
+  await page.getByTestId('demo').first().click();
   noErrors();
 });

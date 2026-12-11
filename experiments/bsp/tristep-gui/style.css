@@ -34,7 +34,7 @@ button:active { transform: translateY(1px); }
 .track .modes span { cursor: pointer; }
 .track .modes i { display: inline-block; width: 12px; height: 6px; margin-right: 5px; background: rgba(0,0,0,.35); vertical-align: middle; }
 .track .modes .on i { background: #fff; box-shadow: 0 0 5px #fff; }
-.track .name { flex: 1; height: 26px; letter-spacing: 1px; }
+.track .name { flex: 1; height: 26px; letter-spacing: .5px; white-space: nowrap; font-size: 10px; }
 .track .arrow { width: 34px; height: 22px; }
 
 .right { padding: 14px 18px; display: flex; flex-direction: column; gap: 14px; }
@@ -54,3 +54,15 @@ button:active { transform: translateY(1px); }
 .pad.empty { visibility: hidden; }
 .pad.sel { border: 2px solid var(--c); color: var(--ink); }
 .pad.hit { background: var(--c); color: #fff; box-shadow: 0 0 14px var(--c); }
+
+/* the knobs for all; mutes: a strip's MUTE lit, a muted drum's pad struck through */
+.globals { display: grid; grid-template-columns: repeat(3, 1fr); }
+.globals .n { font-size: 8px; letter-spacing: .5px; }
+.track .mute { width: 54px; height: 26px; font-size: 10px; letter-spacing: 1px; }
+.track.muted .mute { background: var(--red); color: #fff; box-shadow: 0 0 8px var(--red); }
+.track.muted .lcd b { opacity: .35; }
+.pad { position: relative; }
+.pad .m { display: none; position: absolute; top: 4px; right: 4px; width: 18px; height: 16px; border-radius: 3px; font-size: 9px; line-height: 16px; text-align: center; background: rgba(0,0,0,.08); color: var(--dim); }
+.pad.drum .m { display: block; }
+.pad.muted { opacity: .45; text-decoration: line-through; }
+.pad.muted .m { background: var(--red); color: #fff; }
