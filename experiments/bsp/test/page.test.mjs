@@ -682,3 +682,20 @@ test('POLYRHYTHM: SHIFT + Step 16 on DRUM — LST STEP sets the selected track\'
   assert.ok(seen.length >= 6 && seen.every((s) => s < 3), `track 1's steps seen: ${seen}`);
   noErrors();
 });
+
+test('PROJECT + a step loads that project (Tristep\'s presets); the step of the one loaded lit', T, async () => {
+  await open('PROJECT + a step loads that project (Tristep\'s presets); the step of the one loaded lit');
+  await frame.locator('#project').click();
+  assert.deepEqual(await onSteps(), ['1'], 'project 1 as Tristep begins');
+  await step(2).click();                                                 // Techno
+  // (a project loads every one of Tristep's ten thousand controls: it takes a moment)
+  const t0 = Date.now(); while ((await onSteps()).length === 0 && Date.now() - t0 < 5000) await page.waitForTimeout(50);
+  assert.doesNotMatch(await frame.locator('#project').getAttribute('class') ?? '', /\bon\b/, 'PROJECT lets go');
+  assert.deepEqual(await onSteps(), ['1', '2', '4', '5', '7', '9', '10', '12', '15'], 'SEQ1: Techno\'s line');
+  await strip(2);
+  assert.deepEqual(await onSteps(), ['1', '5', '9', '13'], 'DRUM: Techno\'s kick');
+  await frame.locator('#project').click();
+  assert.deepEqual(await onSteps(), ['3'], 'project 3 lit');
+  await frame.locator('#project').click();
+  noErrors();
+});

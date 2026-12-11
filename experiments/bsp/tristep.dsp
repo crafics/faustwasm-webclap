@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.16.0";
+declare version "0.17.2";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -144,6 +144,9 @@ sequencer(c) = environment {
 };
 // waiting to load (as the hardware's SHIFT + Step 14): a pattern asked for comes in at the end of the one playing — or
 // at once, on the step the song is on
+// the project loaded (as the hardware's PROJECT + a step): Tristep's presets are its projects, each sets this to its
+// number — the page lights it; it sounds nothing
+project = nentry("h:[0]global/[8]project[hidden:1]", 0, 0, PATTERNS - 1, 1);
 waitToLoad = nentry("h:[0]global/[7]wait to load[style:menu{'Off':0;'On':1}]", 1, 0, 1, 1);
 // the pattern that plays: the one asked for — or the chain's, by how many times the pattern has played from the song's
 // start — taken at the pattern's first step (or while the transport stands, or not waiting to load)
@@ -231,5 +234,5 @@ dplayingShown = dplaying : hbargraph("h:[3]DRUM/[0]playing[hidden:1]", 0, PATTER
 dmarker = par(t, TRACKS, (place(trackLength(t), dck, 20, dloop) : _, !) + 1 : *(play) : hbargraph("h:[3]DRUM/v:steps/T%2t[hidden:1]", 0, STEPS)) :> _;
 
 process = 0 : attach(_, notes(1)) : attach(_, notes(2)) : attach(_, drums) : attach(_, marker(1)) : attach(_, marker(2))
-  : attach(_, dmarker) : attach(_, clock) : attach(_, keys(1)) : attach(_, keys(2)) : attach(_, playingShown(1))
+  : attach(_, dmarker) : attach(_, project) : attach(_, clock) : attach(_, keys(1)) : attach(_, keys(2)) : attach(_, playingShown(1))
   : attach(_, playingShown(2)) : attach(_, dplayingShown);

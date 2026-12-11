@@ -146,12 +146,13 @@ test('a jump in the song lands on its step', { timeout: 20000 }, async () => {
 test('the presets: House and Broken load and play Lino Drum\'s kit', { timeout: 20000 }, async () => {
   const p = await plugin();
   const found = p.host.presets();
-  assert.deepEqual(found.presets.map((x) => x.name), ['House', 'Broken']);
+  assert.deepEqual(found.presets.map((x) => x.name).slice(0, 2), ['House', 'Broken']);
   assert.ok(p.host.loadPreset(found.presets[0]));
-  const keys = new Set(ons(p.play(16)).map((x) => x.key));
+  const drums = (n) => ons(n).filter((x) => x.ch === 10);   // (a project's lines play on channels 1 and 2)
+  const keys = new Set(drums(p.play(16)).map((x) => x.key));
   for (const k of [36, 82, 39, 63, 42, 46]) assert.ok(keys.has(k), `House plays key ${k}: ${[...keys]}`);
   assert.ok(p.host.loadPreset(found.presets[1]));
-  const broken = new Set(ons(p.play(16, { from: 16 })).map((x) => x.key));
+  const broken = new Set(drums(p.play(16, { from: 16 })).map((x) => x.key));
   assert.ok(broken.has(38) && broken.has(60) && !broken.has(82), `Broken: ${[...broken]}`);
 });
 
@@ -640,4 +641,36 @@ test('POLYRHYTHM: a pattern asked for comes in at the end of the longest track',
   p.play(2);
   p.set('DRUM/pattern', 1);
   assert.deepEqual(hitsOf(p.play(10, { from: 2 }), 41), [5, 10]);
+});
+
+// ---- projects -------------------------------------------------------------------------------------------------------
+test('PROJECTS: Tristep\'s presets, in order, each setting its number — the page\'s PROJECT + a step', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  const found = p.host.presets().presets;
+  assert.deepEqual(found.map((x) => x.name), ['House', 'Broken', 'Techno', 'Electro']);
+  const project = p.host.params.find((x) => /global/.test(x.module) && x.name === 'project').id;
+  for (const [k, preset] of found.entries()) { assert.ok(p.host.loadPreset(preset)); p.play(1); assert.equal(p.host.value(project), k, preset.name); }
+});
+
+test('PROJECTS: each plays all three — SEQ1 under the kit, SEQ2 over it, DRUM on Lino Drum\'s; the fill on the fourth bar', { timeout: 30000 }, async () => {
+  for (const preset of (await plugin()).host.presets().presets) {
+    const p = await plugin();
+    assert.ok(p.host.loadPreset(preset));
+    const n = ons(p.play(64));
+    const of = (ch) => n.filter((x) => x.ch === ch);
+    assert.ok(of(1).length && of(1).every((x) => x.key >= 48 && x.key < 60), `${preset.name}: SEQ1 ${of(1).map((x) => x.key)}`);
+    assert.ok(of(2).length && of(2).every((x) => x.key >= 72), `${preset.name}: SEQ2 ${of(2).map((x) => x.key)}`);
+    const bar = (b) => of(10).filter((x) => x.at >= 16 * b && x.at < 16 * b + 16).map((x) => `${Math.round(x.at - 16 * b)}:${x.key}`).sort().join(' ');
+    assert.equal(bar(1), bar(0), `${preset.name}: bars 1 and 2 alike`);
+    assert.equal(bar(2), bar(0), `${preset.name}: bars 1 and 3 alike`);
+    assert.notEqual(bar(3), bar(0), `${preset.name}: the fourth the fill`);
+  }
+});
+
+test('PROJECTS: a project loaded replaces what was — a step set before is gone', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('SEQ1/P0/on/15', 1); p.set('SEQ1/P0/pitch/15', 5);
+  assert.ok(ons(p.play(16)).some((x) => x.ch === 1 && Math.round(x.at) === 15));
+  assert.ok(p.host.loadPreset(p.host.presets().presets[0]));
+  assert.ok(!ons(p.play(16, { from: 16 })).some((x) => x.ch === 1 && Math.round(x.at) === 31));
 });

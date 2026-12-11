@@ -176,6 +176,7 @@ const steps = Array.from({ length: N }, (_, i) => {
     if (last) { tap(lenOf(cur), i + 1); last = false; draw(); return; }
     if (chaining === cur) { addToChain(cur, i); draw(); return; }
     if (saving) { saveOn(cur, i); saving = false; draw(); return; }
+    if (projecting) { plugin.loadPreset(i); projecting = false; draw(); return; }
     if (shift) { if (i === 0) clearPattern(cur, false); if (i === 1) clearPattern(cur, true); if (i === 8) tap(LOOPER, val(LOOPER) > 0.5 ? 0 : 1); if (i === 13) tap(WAIT, val(WAIT) > 0.5 ? 0 : 1); if (i === 15 && cur === 2) tap(POLY, val(POLY) > 0.5 ? 0 : 1); shift = false; draw(); return; }
     if (cur < 2) selStep[cur] = i;
     // a tied step clicked: untied (its tie ends before it)
@@ -183,7 +184,7 @@ const steps = Array.from({ length: N }, (_, i) => {
     const p = stepParam(i); tap(p, val(p) > 0.5 ? 0 : 1);
   });
   // pressed on one step, let go on a later one (as the hardware's Step + Step): the steps after it tied on to it
-  el.addEventListener('pointerdown', () => { tieFrom = cur < 2 && !last && !shift && !saving && chaining !== cur ? i : -1; });
+  el.addEventListener('pointerdown', () => { tieFrom = cur < 2 && !last && !shift && !saving && !projecting && chaining !== cur ? i : -1; });
   el.addEventListener('pointerup', () => {
     if (tieFrom < 0 || i <= tieFrom) return;
     const on = inPat(cur, `on/${tieFrom}`);
@@ -250,11 +251,16 @@ function shifted(k) {
   else if (what === 'TRIPLET') tap(t.triplet, val(t.triplet) > 0.5 ? 0 : 1);
   else if (what in SCALE_OF && t.scale) tap(t.scale, SCALE_OF[what]);
 }
-$('shift').onclick = () => { shift = chaining < 0 && !shift; chaining = -1; choosing = false; draw(); };
+$('shift').onclick = () => { shift = chaining < 0 && !shift; chaining = -1; choosing = false; projecting = false; draw(); };
 let last = false;
 // SAVE, then a step: the shown pattern saved on that pattern (as the hardware's Save + Step)
 let saving = false;
-$('save').onclick = () => { saving = !saving; last = false; shift = false; draw(); };
+$('save').onclick = () => { saving = !saving; last = false; shift = false; projecting = false; draw(); };
+// PROJECT, then a step: that project loaded (as the hardware's PROJECT + a step) — Tristep's presets, by their order;
+// the step of the one loaded lit
+const PROJECT = P('global/project');
+let projecting = false;
+$('project').onclick = () => { projecting = !projecting; saving = false; last = false; shift = false; chaining = -1; choosing = false; draw(); };
 const R16 = Array.from({ length: N }, (_, i) => i);
 // every control of a strip's pattern, by its path below the pattern; the steps' on/off first
 const FIELDS = (k) => (k < 2
@@ -270,7 +276,7 @@ function saveOn(k, q) {
   if (q === pat(k)) return;
   for (const rest of FIELDS(k)) { const from = val(inPattern(k, pat(k), rest)), to = inPattern(k, q, rest); if (val(to) !== from) tap(to, from); }
 }
-$('last').onclick = () => { last = !last; draw(); };
+$('last').onclick = () => { last = !last; projecting = false; draw(); };
 const ARROWS = ['▶', '◀', '⇄', '?'];
 const rateText = (t) => `${['1/4', '1/8', '1/16', '1/32'][val(t.rate)]}${val(t.triplet) > 0.5 ? 'T' : ''} ${ARROWS[val(t.direction)]}${t.scale ? SCALE_SHORT[val(t.scale)] : ''}`;
 
@@ -306,6 +312,7 @@ function paint() {
   $('shift').classList.toggle('on', shift);
   $('last').classList.toggle('on', last);
   $('save').classList.toggle('on', saving);
+  $('project').classList.toggle('on', projecting);
   zones.forEach((z, i) => z.classList.toggle('on', val(ROLLER) === i + 1));
   $('mode-roller').classList.toggle('on', val(LOOPER) < 0.5);
   $('mode-looper').classList.toggle('on', val(LOOPER) > 0.5);
@@ -328,12 +335,12 @@ function paint() {
 
   const len = Math.round(val(lenOf(cur))), now = playing ? Math.round(bars[markerOf(cur)] || 0) - 1 : -1;
   steps.forEach((el, i) => {
-    el.classList.toggle('tied', cur < 2 && chaining !== cur && val(inPat(cur, `tie/${i}`)) > 0.5);
+    el.classList.toggle('tied', cur < 2 && chaining !== cur && !projecting && val(inPat(cur, `tie/${i}`)) > 0.5);
     // (SHIFT: the steps' settings — 9 the Looper, 14 waiting to load)
-    el.classList.toggle('on', shift ? (i === 8 && val(LOOPER) > 0.5) || (i === 13 && val(WAIT) > 0.5) || (i === 15 && cur === 2 && val(POLY) > 0.5) : chaining === cur ? t.chain.slice(0, Math.round(val(t.chainLength))).some((p) => val(p) === i) : val(stepParam(i)) > 0.5);
-    el.classList.toggle('now', i === now);
+    el.classList.toggle('on', projecting ? val(PROJECT) === i : shift ? (i === 8 && val(LOOPER) > 0.5) || (i === 13 && val(WAIT) > 0.5) || (i === 15 && cur === 2 && val(POLY) > 0.5) : chaining === cur ? t.chain.slice(0, Math.round(val(t.chainLength))).some((p) => val(p) === i) : val(stepParam(i)) > 0.5);
+    el.classList.toggle('now', !projecting && i === now);
     el.classList.toggle('sel', cur < 2 && i === selStep[cur]);
-    el.classList.toggle('off', i >= len);
+    el.classList.toggle('off', !projecting && i >= len);
     el.style.setProperty('--c', t.color);
   });
 
