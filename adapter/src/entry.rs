@@ -26,7 +26,10 @@ pub(crate) unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, h
         }
         i += 1;
     }
-    // (its params' values and what it tells the page: as many as the patch has)
+    // (the params found once, for every instance; its params' values and what it tells the page: as many as the patch has)
+    if !make_index() {
+        return ptr::null();
+    }
     let n = params();
     let (Some(values), Some(mods), Some(moved), Some(told)) = (zeroed::<f64>(n), zeroed::<f64>(n), zeroed::<u64>(n.div_ceil(64)), zeroed::<u8>(TOLD_HEAD + n * TOLD_PARAM)) else {
         return ptr::null();

@@ -50,28 +50,11 @@ pub(crate) unsafe fn text_is(text: *const c_char, name: *const u8, cap: usize) -
 
 /** The controls (the config's params before its bargraphs — a bargraph is no CLAP param). */
 pub(crate) unsafe fn controls() -> usize {
-    let mut n = 0;
-    let mut i = 0;
-    while i < params() {
-        n += !is_output(i) as usize;
-        i += 1;
-    }
-    n
+    index().controls.len()
 }
 /** The config's place of the `k`th control (CLAP's param index `k`), whatever order the bargraphs lie in. */
 pub(crate) unsafe fn control_at(k: usize) -> usize {
-    let mut seen = 0;
-    let mut i = 0;
-    while i < params() {
-        if !is_output(i) {
-            if seen == k {
-                return i;
-            }
-            seen += 1;
-        }
-        i += 1;
-    }
-    usize::MAX
+    index().controls.get(k).map_or(usize::MAX, |&i| i as usize)
 }
 pub(crate) unsafe extern "C" fn params_count(_p: *const clap_plugin) -> u32 {
     controls() as u32

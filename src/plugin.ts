@@ -221,7 +221,9 @@ function controlsOf(faust: FaustJson, effect: FaustJson, instrument: boolean) {
     ...bargraphsOf(faust, effect),
   ];
   const ids = params.map(({ target, it }) => paramId(target as 0 | 1, it.path ?? ''));
-  const twice = ids.findIndex((id, i) => ids.indexOf(id) !== i);
+  // (each id against those seen: a sequencer has tens of thousands — against all of them was quadratic)
+  const seen = new Set<number>();
+  const twice = ids.findIndex((id) => seen.size === seen.add(id).size);
   if (twice >= 0) throw new Error(`two controls share a path — "${params[twice].it.address}"; name them apart`);
   return { roles, params, ids };
 }

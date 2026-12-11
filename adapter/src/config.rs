@@ -118,17 +118,79 @@ pub(crate) unsafe fn param(i: usize) -> usize {
 pub(crate) unsafe fn param_id(i: usize) -> u32 {
     cfg_u32(param(i) + 92)
 }
-/** A control by its CLAP id — its place in the config; usize::MAX when there is none — a bargraph is none: it is no param (CLAP's params are the host's to control, params.h),
- *  only the page is told its value). */
-pub(crate) unsafe fn index_of(id: u32) -> usize {
+/** The params by what they are, found once — the config is the module's, every instance's the same. What runs each
+ *  block, each event and each host's question goes through these, not through all the params (a sequencer has tens of
+ *  thousands: each block over all of them took most of its time). */
+pub(crate) struct Index {
+    /** The bargraphs' places. */
+    pub(crate) outs: &'static [u32],
+    /** The places of the controls that listen to MIDI or the transport (a key, a ctrl, the pitch wheel, a sync tag). */
+    pub(crate) heard: &'static [u32],
+    /** The controls' places in CLAP's order (its param index: the config's params, the bargraphs left out). */
+    pub(crate) controls: &'static [u32],
+    /** Each control's CLAP id and place, by id. */
+    pub(crate) by_id: &'static [(u32, u32)],
+}
+static mut INDEX: Index = Index { outs: &[], heard: &[], controls: &[], by_id: &[] };
+static mut INDEXED: bool = false;
+/** The index — made by the first instance (`make_index`: an instance is made only when it could be). */
+pub(crate) unsafe fn index() -> &'static Index {
+    &*ptr::addr_of!(INDEX)
+}
+/** Find the params once; false when the memory has no room for the lists. */
+pub(crate) unsafe fn make_index() -> bool {
+    if INDEXED {
+        return true;
+    }
+    let n = params();
+    let (mut outs, mut heard, mut controls) = (0, 0, 0);
     let mut i = 0;
-    while i < params() {
-        if param_id(i) == id && !is_output(i) {
-            return i;
+    while i < n {
+        if is_output(i) {
+            outs += 1;
+        } else {
+            controls += 1;
+            heard += listens(i) as usize;
         }
         i += 1;
     }
-    usize::MAX
+    let (Some(o), Some(h), Some(c), Some(b)) = (zeroed::<u32>(outs), zeroed::<u32>(heard), zeroed::<u32>(controls), zeroed::<(u32, u32)>(controls)) else {
+        return false;
+    };
+    let (mut ko, mut kh, mut kc) = (0, 0, 0);
+    let mut i = 0;
+    while i < n {
+        if is_output(i) {
+            o[ko] = i as u32;
+            ko += 1;
+        } else {
+            if listens(i) {
+                h[kh] = i as u32;
+                kh += 1;
+            }
+            c[kc] = i as u32;
+            b[kc] = (param_id(i), i as u32);
+            kc += 1;
+        }
+        i += 1;
+    }
+    b.sort_unstable_by_key(|e| e.0);
+    INDEX = Index { outs: o, heard: h, controls: c, by_id: b };
+    INDEXED = true;
+    true
+}
+/** Whether control `i` listens to MIDI or the transport: a key or a ctrl (bits 8..15), the pitch wheel, a sync tag. */
+unsafe fn listens(i: usize) -> bool {
+    cfg_u32(param(i) + 88) & (0xFF00 | PITCHWHEEL | SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) != 0
+}
+/** A control by its CLAP id — its place in the config; usize::MAX when there is none — a bargraph is none: it is no param (CLAP's params are the host's to control, params.h),
+ *  only the page is told its value). */
+pub(crate) unsafe fn index_of(id: u32) -> usize {
+    let by_id = index().by_id;
+    match by_id.binary_search_by_key(&id, |e| e.0) {
+        Ok(k) => by_id[k].1 as usize,
+        Err(_) => usize::MAX,
+    }
 }
 pub(crate) unsafe fn has_gui() -> bool {
     cfg_u32(284) & 1 != 0
