@@ -1,0 +1,205 @@
+// Tristep's page on the local site, in a Chrome window you can watch: every scenario a hand plays on it, Lino Drum
+// after it, what it sounds measured at the page's output. Each scenario's name is shown at the window's top.
+// Needs the local stack (website on :5180, hub, player) with the version of tristep.dsp pushed and published there.
+// Run:  node --test --test-concurrency=1 experiments/bsp/test/page.test.mjs
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
+const require = createRequire('C:/Users/Mani Weber/Projects/faustwave/faustwave-platform/packages/website/package.json');
+const { chromium } = require('playwright');
+const URL_ = 'http://localhost:5180/plugins/tristep';
+const VERSION = /declare version "([^"]+)"/.exec(readFileSync(new URL('../tristep.dsp', import.meta.url), 'utf8'))[1];
+const T = { timeout: 60000 };
+
+let browser, page, frame, errors;
+before(async () => {
+  browser = await chromium.launch({ channel: 'chrome', headless: false, slowMo: 120, args: ['--autoplay-policy=no-user-gesture-required', '--window-size=1500,1250'] });
+});
+after(async () => { await browser?.close(); });
+
+/** The page anew — a fresh plugin, Lino Drum after it — the scenario's name shown at the top. */
+async function open(name) {
+  await page?.close();
+  page = await browser.newPage({ viewport: { width: 1480, height: 1150 } });
+  errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  // the page's sound, heard where it leaves for the speakers
+  await page.addInitScript(() => {
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (dest, ...rest) {
+      if (dest instanceof AudioDestinationNode && !window.ear) { const ear = new AnalyserNode(this.context, { fftSize: 2048 }); connect.call(this, ear); window.ear = ear; }
+      return connect.call(this, dest, ...rest);
+    };
+  });
+  await page.goto(URL_);
+  await page.evaluate((name) => {
+    const b = document.createElement('div');
+    b.textContent = '▶ ' + name;
+    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;padding:10px 18px;background:#111;color:#7CFC9A;font:600 18px system-ui';
+    document.body.append(b);
+  }, name);
+  await page.getByRole('button', { name: 'Play the plugin' }).click();
+  await page.getByTestId('demo').first().waitFor({ timeout: 30000 });
+  frame = page.frames().find((f) => f.url().includes('/_wclap/'));
+  await frame.locator('.step').first().waitFor();
+  await page.locator('iframe').first().scrollIntoViewIfNeeded();
+  await page.waitForTimeout(800);
+}
+const loudness = (ms) => page.evaluate(async (ms) => {
+  const t = new Float32Array(2048); let peak = 0;
+  for (const end = performance.now() + ms; performance.now() < end; await new Promise((r) => setTimeout(r, 40))) {
+    window.ear?.getFloatTimeDomainData(t); for (const v of t) peak = Math.max(peak, Math.abs(v));
+  }
+  return peak;
+}, ms);
+const strip = (k) => frame.locator('.track .name').nth(k).click();
+const step = (i) => frame.locator('.step').nth(i);
+const knobText = (i) => frame.locator('.knob .v').nth(i).innerText();
+const transport = () => page.getByRole('button', { name: /^(Play|Stop)$/ });
+const noErrors = () => assert.deepEqual(errors, []);
+
+test('the page loads the version built, Lino Drum after it', T, async () => {
+  await open('the page loads the version built, Lino Drum after it');
+  assert.match(await page.locator('main').innerText(), new RegExp(`v${VERSION.replace(/\./g, '\\.')}`), `the site shows ${VERSION} — push and publish it locally`);
+  assert.match(await page.getByTestId('chain').innerText(), /Lino Drum/);
+  assert.equal(await frame.locator('.knob').count(), 16);
+  assert.equal(await frame.locator('.step').count(), 16);
+  assert.equal(await frame.locator('.pad').count(), 16);
+  noErrors();
+});
+
+test('a strip clicked is the one shown: SEQ2, DRUM, SEQ1', T, async () => {
+  await open('a strip clicked is the one shown: SEQ2, DRUM, SEQ1');
+  for (const k of [1, 2, 0]) {
+    await strip(k);
+    assert.equal(await frame.locator('.track.sel .name').innerText(), ['SEQUENCER 1', 'SEQUENCER 2', 'DRUM'][k]);
+  }
+  noErrors();
+});
+
+test('a step clicked turns on, clicked again off — each strip its own steps', T, async () => {
+  await open('a step clicked turns on, clicked again off — each strip its own steps');
+  await step(4).click();
+  assert.match(await step(4).getAttribute('class'), /\bon\b/);
+  await strip(2);
+  assert.doesNotMatch(await step(4).getAttribute('class'), /\bon\b/, 'DRUM has its own steps');
+  await strip(0);
+  await step(4).click();
+  assert.doesNotMatch(await step(4).getAttribute('class'), /\bon\b/);
+  noErrors();
+});
+
+test('an empty pattern is silent; a kick step sounds through Lino Drum; Stop silences', T, async () => {
+  await open('an empty pattern is silent; a kick step sounds through Lino Drum; Stop silences');
+  await transport().click();
+  assert.ok((await loudness(1500)) < 0.001, 'silent with nothing on');
+  await strip(2);
+  await step(0).click(); await step(8).click();
+  assert.ok((await loudness(2500)) > 0.05, 'the kick sounds');
+  await transport().click();
+  await page.waitForTimeout(1200);
+  assert.ok((await loudness(1000)) < 0.001, 'silent after Stop');
+  noErrors();
+});
+
+test('the running step moves with the transport, and stands when it stops', T, async () => {
+  await open('the running step moves with the transport, and stands when it stops');
+  await transport().click();
+  const seen = new Set();
+  for (let i = 0; i < 12; i++) { seen.add(await frame.locator('.step').evaluateAll((s) => s.findIndex((e) => e.classList.contains('now')))); await page.waitForTimeout(150); }
+  assert.ok(seen.size >= 5, `the steps it ran over: ${[...seen]}`);
+  await transport().click();
+  await page.waitForTimeout(500);
+  assert.equal(await frame.locator('.step.now').count(), 0);
+  noErrors();
+});
+
+test('the length arrows shorten and lengthen a strip; the steps past it dim', T, async () => {
+  await open('the length arrows shorten and lengthen a strip; the steps past it dim');
+  const drum = frame.locator('.track').nth(2);
+  for (let i = 0; i < 4; i++) await drum.locator('[data-d="-1"]').click();
+  assert.equal((await drum.locator('.lcd b').innerText()).trim(), '12');
+  await strip(2);
+  assert.equal(await frame.locator('.step.off').count(), 4);
+  await drum.locator('[data-d="1"]').click();
+  assert.equal((await drum.locator('.lcd b').innerText()).trim(), '13');
+  noErrors();
+});
+
+test('a knob dragged up and down changes its step\'s value (SEQ1 VELO)', T, async () => {
+  await open('a knob dragged up and down changes its step\'s value (SEQ1 VELO)');
+  await frame.locator('.track').nth(0).locator('[data-m="velocity"]').click();
+  assert.equal(await knobText(0), '100');
+  const box = await frame.locator('.knob svg').first().boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + 60, { steps: 8 }); await page.mouse.up();
+  const down = Number(await knobText(0));
+  assert.ok(down < 70, `dragged down: ${down}`);
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 30, { steps: 8 }); await page.mouse.up();
+  assert.ok(Number(await knobText(0)) > down, 'dragged up: higher');
+  noErrors();
+});
+
+test('a pad sets the selected step\'s note; the root moves every step', T, async () => {
+  await open('a pad sets the selected step\'s note; the root moves every step');
+  await step(2).click(); // selected (and on)
+  assert.match(await step(2).getAttribute('class'), /\bsel\b/);
+  await frame.locator('.pad').nth(12).click(); // G
+  assert.equal(await knobText(2), 'G3');
+  await frame.locator('.pad').nth(1).click(); // D#
+  assert.equal(await knobText(2), 'D#3');
+  await frame.locator('#root-up').click();
+  assert.equal(await frame.locator('#root').innerText(), 'C#3');
+  assert.equal(await knobText(2), 'E3', 'the step follows the root');
+  assert.equal(await knobText(0), 'C#3');
+  noErrors();
+});
+
+test('DRUM: a pad picks the track the steps show', T, async () => {
+  await open('DRUM: a pad picks the track the steps show');
+  await strip(2);
+  await step(0).click(); await step(4).click();      // BD
+  await frame.locator('.pad').nth(2).click();         // SD
+  assert.match(await frame.locator('.pad').nth(2).getAttribute('class'), /\bsel\b/);
+  assert.equal(await frame.locator('.step.on').count(), 0, 'SD\'s row is empty');
+  await step(12).click();
+  await frame.locator('.pad').nth(0).click();         // back to BD
+  assert.deepEqual(await frame.locator('.step').evaluateAll((s) => s.flatMap((e, i) => (e.classList.contains('on') ? [i] : []))), [0, 4]);
+  noErrors();
+});
+
+test('DRUM NOTE: a knob sets a track\'s key, its pad\'s name follows', T, async () => {
+  await open('DRUM NOTE: a knob sets a track\'s key, its pad\'s name follows');
+  await strip(2);
+  await frame.locator('.track').nth(2).locator('[data-m="note"]').click();
+  assert.equal(await knobText(0), 'C2');
+  assert.equal(await frame.locator('.pad').nth(0).innerText(), 'BD');
+  const box = await frame.locator('.knob svg').first().boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 4, { steps: 2 }); await page.mouse.up();
+  const key = await knobText(0);
+  assert.notEqual(key, 'C2', 'the key moved');
+  assert.notEqual(await frame.locator('.pad').nth(0).innerText(), 'BD');
+  await frame.locator('.knob').first().dblclick();
+  assert.equal(await knobText(0), 'C2', 'a double click: back to its first key');
+  noErrors();
+});
+
+test('the House demo plays its beat, shown on the steps, and stops', T, async () => {
+  await open('the House demo plays its beat, shown on the steps, and stops');
+  await page.getByTestId('demo').first().click();
+  await strip(2);
+  await page.waitForTimeout(800);
+  assert.deepEqual(await frame.locator('.step').evaluateAll((s) => s.flatMap((e, i) => (e.classList.contains('on') ? [i] : []))), [0, 4, 8, 12], 'the kick\'s row');
+  assert.ok((await loudness(3000)) > 0.05, 'it sounds');
+  let lit = 0;
+  for (let i = 0; i < 20 && !lit; i++) { lit = await frame.locator('.pad.hit').count(); await page.waitForTimeout(50); }
+  assert.ok(lit > 0, 'a pad lights with its track\'s hit');
+  await page.getByTestId('demo').first().click();
+  await page.waitForTimeout(1200);
+  assert.ok((await loudness(1000)) < 0.001, 'silent after it');
+  noErrors();
+});
