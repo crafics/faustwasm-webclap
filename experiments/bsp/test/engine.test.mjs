@@ -23,8 +23,9 @@ async function plugin() {
   };
   host.activate(SR, FRAMES); host.startProcessing();
   /** Plays from sixteenth `from` for `sixteenths` (the transport running, or standing): each note with its place. */
+  let carried = [];
   const play = (sixteenths, { from = 0, playing = true } = {}) => {
-    const notes = [];
+    const notes = carried.filter((x) => x.at >= from - 0.05);
     const blocks = Math.ceil((sixteenths / 4) * (60 / BPM) * SR / FRAMES);
     for (let b = 0; b < blocks; b++) {
       const beats = from / 4 + (b * FRAMES * BPM) / 60 / SR;
@@ -32,8 +33,10 @@ async function plugin() {
       host.process(pending.splice(0));
       for (const n of host.sentNotes()) notes.push({ at: +(beats * 4).toFixed(2), type: n.type, ch: n.channel + 1, key: n.key, vel: n.velocity });
     }
-    // (the last block reaches a hair past the end: a note that begins on the end is the next window's)
-    return notes.filter((x) => x.type !== 'on' || x.at < from + sixteenths - 0.05);
+    // (the last block reaches a hair past the end: a note that begins on the end is the next window's — kept for it)
+    const late = (x) => x.type === 'on' && x.at >= from + sixteenths - 0.05;
+    carried = notes.filter(late);
+    return notes.filter((x) => !late(x));
   };
   return { host, set, play };
 }
@@ -414,4 +417,71 @@ test('PATTERNS: each sequencer its own — the drums\' patterns too', { timeout:
   const n = ons(p.play(2));
   assert.deepEqual(n.map((x) => [x.ch, x.key]).sort((a, b) => a[0] - b[0]), [[1, 48], [10, 38]]);
   assert.equal(Math.round(n.find((x) => x.ch === 10).vel * 127), 50);
+});
+
+// ---- Roller/Looper ------------------------------------------------------------------------------------------------
+/** SEQ1 numbered, played to its 6th step; then the strip touched at a rate (1 = 1/4 … 4 = 1/32). */
+async function looped(rate, on = 0) {
+  const p = await numbered();
+  p.play(5);
+  p.set('global/roller on', on); p.set('global/roller', rate);
+  return p;
+}
+
+test('LOOPER 1/4 on SEQ1: the four steps from where it was, again and again; let go — where the song is', { timeout: 20000 }, async () => {
+  const p = await looped(1);
+  assert.deepEqual(stepsOf(p.play(7.5, { from: 5 })), [5, 6, 7, 8, 5, 6, 7, 8]);
+  p.set('global/roller', 0);                         // let go halfway into a step: the song's next one
+  assert.deepEqual(stepsOf(p.play(3.5, { from: 12.5 })), [13, 14, 15]);
+});
+
+test('LOOPER 1/8 and 1/16: two steps, one', { timeout: 20000 }, async () => {
+  assert.deepEqual(stepsOf((await looped(2)).play(6, { from: 5 })), [5, 6, 5, 6, 5, 6]);
+  assert.deepEqual(stepsOf((await looped(3)).play(4, { from: 5 })), [5, 5, 5, 5]);
+});
+
+test('LOOPER 1/32: the step twice in its time', { timeout: 20000 }, async () => {
+  const n = ons((await looped(4)).play(2, { from: 5 }));
+  assert.deepEqual(n.map((x) => x.key - 48), [5, 5, 5, 5]);
+  assert.deepEqual(n.map((x) => Math.round(x.at * 2) / 2), [5, 5.5, 6, 6.5]);
+});
+
+test('LOOPER: only the sequencer it is on — SEQ2 and the drums play on', { timeout: 20000 }, async () => {
+  const p = await looped(3, 1);                      // on SEQ2: SEQ1 goes on
+  assert.deepEqual(stepsOf(p.play(3, { from: 5 })), [5, 6, 7]);
+});
+
+/** Drum track t hits on step t: its key (36 + t) says the step. */
+async function drumSteps() {
+  const p = await plugin();
+  for (let t = 0; t < 16; t++) p.set(`DRUM/P0/tracks/T${t}/${t}`, 1);
+  return p;
+}
+const drumStepsOf = (notes) => ons(notes).filter((x) => x.ch === 10).map((x) => x.key - 36);
+
+test('LOOPER on DRUM: its steps loop', { timeout: 20000 }, async () => {
+  const p = await drumSteps();
+  p.play(4);
+  p.set('global/roller on', 2); p.set('global/roller', 2);
+  assert.deepEqual(drumStepsOf(p.play(6, { from: 4 })), [4, 5, 4, 5, 4, 5]);
+});
+
+test('ROLLER: a pad held on DRUM — its track hits on each of the rate\'s notes; the rest plays on, unlooped', { timeout: 20000 }, async () => {
+  const p = await drumSteps();
+  p.set('DRUM/note/T3', 70);                         // the rolled track on a key of its own
+  p.play(4);
+  p.set('global/roller on', 2); p.set('global/roller', 3); p.set('DRUM/hold/T3', 1);
+  const n = ons(p.play(4, { from: 4 })).filter((x) => x.ch === 10);
+  assert.deepEqual(n.filter((x) => x.key === 70).map((x) => Math.round(x.at)), [4, 5, 6, 7]);
+  assert.deepEqual(n.filter((x) => x.key !== 70).map((x) => x.key - 36), [4, 5, 6, 7]);
+  p.set('global/roller', 4);
+  assert.deepEqual(ons(p.play(1.25, { from: 8 })).filter((x) => x.key === 70).map((x) => Math.round(x.at * 2) / 2), [8, 8.5, 9], '1/32: two a sixteenth');
+  p.set('DRUM/hold/T3', 0);
+  assert.equal(ons(p.play(2, { from: 9.25 })).filter((x) => x.key === 70).length, 0, 'let go: T3 has no steps there');
+});
+
+test('ROLLER: a pad held does nothing while the strip is untouched', { timeout: 20000 }, async () => {
+  const p = await drumSteps();
+  p.set('DRUM/note/T3', 70); p.set('DRUM/hold/T3', 1);
+  assert.deepEqual(ons(p.play(8)).filter((x) => x.key === 70).map((x) => Math.round(x.at)), [3]);
 });

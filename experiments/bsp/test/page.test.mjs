@@ -458,3 +458,63 @@ test("PATTERN on the pads: the strip's name again, then a pad — the pattern as
   assert.equal(await frame.locator('.pad.pattern').count(), 0);
   noErrors();
 });
+
+test('LOOPER: the strip at 1/8 — the strip shown loops two steps; clicked again it lets go', T, async () => {
+  await open('LOOPER: the strip at 1/8 — the strip shown loops two steps; clicked again it lets go');
+  const zone = (name) => frame.locator('#roller button', { hasText: new RegExp(`^${name}$`) });
+  await transport().click();
+  await page.waitForTimeout(600);
+  await zone('1/8').click();
+  assert.match(await zone('1/8').getAttribute('class'), /\bon\b/);
+  const looped = await runningSteps(2500);
+  assert.ok(new Set(looped.slice(1)).size <= 2 && looped.length >= 6, `steps seen looping: ${looped}`);
+  await zone('1/8').click();
+  assert.doesNotMatch(await zone('1/8').getAttribute('class') ?? '', /\bon\b/);
+  const free = await runningSteps(2000);
+  assert.ok(new Set(free).size >= 8, `steps seen let go: ${free}`);
+  await transport().click();
+  noErrors();
+});
+
+test('ROLLER: on DRUM with the strip at 1/16, a pad held rolls its track — let go, it stops', T, async () => {
+  await open('ROLLER: on DRUM with the strip at 1/16, a pad held rolls its track — let go, it stops');
+  const zone = (name) => frame.locator('#roller button', { hasText: new RegExp(`^${name}$`) });
+  await strip(2);
+  await transport().click();
+  await page.waitForTimeout(600);
+  await zone('1/16').click();
+  const pad = frame.locator('.pad').nth(2);           // SD — no steps of its own
+  const lit = async (ms) => {
+    let on = 0, flips = 0, was = false;
+    for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(25)) {
+      const now = /\bhit\b/.test(await pad.getAttribute('class'));
+      if (now && !was) flips++;
+      if (now) on++;
+      was = now;
+    }
+    return flips;
+  };
+  const box = await pad.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  const rolled = await lit(2000);
+  await page.mouse.up();
+  assert.ok(rolled >= 6, `SD lit ${rolled} times in 2 s held`);
+  await page.waitForTimeout(300);
+  assert.equal(await lit(1500), 0, 'let go: SD silent');
+  await zone('1/16').click();
+  await transport().click();
+  noErrors();
+});
+
+test('the page fits its window: nothing cut off, nothing stretched', T, async () => {
+  await open('the page fits its window: nothing cut off, nothing stretched');
+  const fit = await frame.locator('body').evaluate(() => {
+    const out = [...document.querySelectorAll('.left > *, .pad, .knob, .step, .track')]
+      .filter((e) => e.getBoundingClientRect().bottom > innerHeight + 0.5).map((e) => e.className || e.tagName);
+    return { out, scroll: document.documentElement.scrollHeight, height: innerHeight };
+  });
+  assert.deepEqual(fit.out, [], 'below the window');
+  assert.ok(fit.scroll <= fit.height, `the page ${fit.scroll} px high in ${fit.height}`);
+  noErrors();
+});

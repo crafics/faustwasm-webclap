@@ -49,6 +49,10 @@ let cur = 0;          // the strip selected
 // the strip's name clicked while it is shown: the pads are its sixteen patterns, until one is chosen (on the hardware:
 // the strip's button held)
 let choosing = false;
+// the Roller/Looper strip: a rate clicked holds it (as a finger on the hardware's strip), clicked again lets go; it is on
+// the strip shown. On DRUM a pad held down rolls its track
+const ROLLER = P('global/roller'), ROLLER_ON = P('global/rolleron');
+const ROLLS = ['1/4', '1/8', '1/16', '1/32'];
 let shift = false;    // SHIFT: the pads are the strip's rate and direction
 let drumTrack = 0;    // DRUM: the track the steps show
 const selStep = [0, 0]; // SEQ1, SEQ2: the step a pad sets the note of
@@ -76,6 +80,7 @@ const strips = TRACKS.map((t, k) => {
     if (m) t.mode = t.modes.indexOf(m.dataset.m);
     choosing = !!e.target.closest('.name') && cur === k && !choosing;
     if (choosing) shift = false;
+    if (val(ROLLER) > 0 && cur !== k) tap(ROLLER_ON, k);
     cur = k; draw();
   });
   $('tracks').append(el);
@@ -141,6 +146,9 @@ const pads = Array.from({ length: N }, (_, k) => {
   const el = document.createElement('button');
   el.className = 'pad';
   el.innerHTML = '<span class="lbl"></span><span class="m" title="mute the track">M</span>';
+  el.addEventListener('pointerdown', () => {
+    if (cur === 2 && !shift && !choosing && val(ROLLER) > 0) { letGo(); held = k; tap(P(`DRUM/hold/T${k}`), 1); }
+  });
   el.addEventListener('click', (e) => {
     if (choosing) { tap(TRACKS[cur].pattern, k); choosing = false; draw(); return; }
     if (shift) { shifted(k); return; }
@@ -190,6 +198,20 @@ $('last').onclick = () => { last = !last; draw(); };
 const ARROWS = ['▶', '◀', '⇄', '?'];
 const rateText = (t) => `${['1/4', '1/8', '1/16', '1/32'][val(t.rate)]}${val(t.triplet) > 0.5 ? 'T' : ''} ${ARROWS[val(t.direction)]}${t.scale ? SCALE_SHORT[val(t.scale)] : ''}`;
 
+const zones = ROLLS.map((name, i) => {
+  const el = document.createElement('button');
+  el.textContent = name;
+  el.onclick = () => {
+    if (val(ROLLER) === i + 1) { tap(ROLLER, 0); return; }
+    tap(ROLLER_ON, cur); tap(ROLLER, i + 1);
+  };
+  $('roller').append(el);
+  return el;
+});
+let held = -1;
+const letGo = () => { if (held >= 0) { tap(P(`DRUM/hold/T${held}`), 0); held = -1; } };
+document.addEventListener('pointerup', letGo);
+
 // ---------- drawing ----------
 const notesOf = (ch) => D.bargraphs.map((b, i) => [norm(b.path), i]).filter(([p]) => p.startsWith(`notes${ch}/`));
 const NOTE_BG = [notesOf(1), notesOf(2)];
@@ -207,6 +229,7 @@ function paint() {
   $('led-play').className = playing ? 'on' : '';
   $('shift').classList.toggle('on', shift);
   $('last').classList.toggle('on', last);
+  zones.forEach((z, i) => z.classList.toggle('on', val(ROLLER) === i + 1));
   const oct = cur < 2 ? val(t.octave) : 0;
   $('root').textContent = cur < 2 ? noteName(val(P(`${t.key}/root`))) + (oct ? ` ${oct > 0 ? '+' : ''}${oct}` : '') : '--';
   document.documentElement.style.setProperty('--c', t.color);

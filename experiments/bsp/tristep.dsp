@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.7.7";
+declare version "0.8.5";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -59,18 +59,34 @@ drumClock = environment {
   direction = nentry("h:[3]DRUM/[7]direction[style:menu{'Forward':0;'Reverse':1;'Alternate':2;'Random':3}]", 0, 0, 3, 1);
   span = spanOf(rate, triplet);
 };
-// a die for each of a sequencer's steps (0..1): a hash of the step's number from the song's start and the die's own
-// number — the same place throws the same; a control as the step is, so what hangs on it is computed once a block
-dice(k, n) = ma.frac(sin(n * 12.9898 + k * 78.233) * 43758.5453);
+// the Roller/Looper strip, as on the hardware: touched at a rate, the sequencer it is on (the strip shown on the page)
+// loops what it plays that long from the step it was on — back where the song is when let go; on DRUM with a pad held
+// it rolls that pad's track instead: a hit on each of the rate's notes
+roller = nentry("h:[0]global/[4]roller[style:menu{'Off':0;'1/4':1;'1/8':2;'1/16':3;'1/32':4}]", 0, 0, 4, 1);
+rollerOn = nentry("h:[0]global/[5]roller on[style:menu{'SEQ1':0;'SEQ2':1;'DRUM':2}]", 0, 0, 2, 1);
+rollerSpan = spanOf(roller - 1, 0);
+// a sequencer's loop: how many of its steps (0: none) — none while a pad rolls
+loopOf(target, ck, rolling) = ba.if((roller > 0) & (rollerOn == target) & (1 - rolling), rollerSpan / ck.span, 0);
+
+// a die thrown anew on each of a sequencer's steps (0..1, held for the step)
+dice(k, n) = no.noises(64, k) * 0.5 + 0.5 : ba.sAndH((n != n') | (1 - 1'));
 // a sequencer's place: the step it plays and how far into its sounding part (below 0: before a swung step begins).
 // `n` counts its steps from the song's start (the step changes once a block, as the host's place does: a step begins
 // on the block it falls in); its direction picks the step of the pattern; randomness (dice k, k+1) one at random
-place(len, ck, k) = ix, (fr - late) / (1 - late)
+place(len, ck, k, loop) = ix, (fr - late) / (1 - late)
 with {
   L = int(max(1, len));
-  n = int(floor(songpos / ck.span + 0.001));
+  song = songpos / ck.span + 0.001;
+  ns = int(floor(song));
   // (how far into the step only ever grows inside it: the host's next place may lie behind the one counted on)
-  fr = min(0.999, pos / ck.span - n) : loop ~ _ with { loop(prev, x) = select2(n != n', max(prev, x), x); };
+  frs = min(0.999, pos / ck.span - ns) : grow ~ _ with { grow(prev, x) = select2(ns != ns', max(prev, x), x); };
+  // looping: from the step it was on when the loop began, that many steps (half a one: the step twice as fast)
+  from = floor(song) : ba.sAndH((loop > 0) & (loop' == 0));
+  whole = max(0.001, min(1, loop));
+  nl = int(floor(from + fmod(song - from, max(loop, 0.001))));
+  frl = min(0.999, fmod(max(0, pos / ck.span - from), whole) / whole);
+  n = select2(loop > 0, ns, nl);
+  fr = select2(loop > 0, frs, frl);
   P = max(1, 2 * L - 2);
   m = n % P;
   way = (n % L), (L - 1 - n % L), ba.if(L < 2, 0, ba.if(m < L, m, P - m)), (int(dice(k + 1, n) * L) % L) : sel(4, ck.direction);
@@ -114,6 +130,7 @@ sequencer(c) = environment {
   scale = nentry("h:[%c]SEQ%c/[8]scale[style:menu{'Chromatic':0;'Major':1;'Minor':2;'Dorian':3;'Mixolydian':4;'Harmonic minor':5;'Blues':6}]", 0, 0, 6, 1);
   octave = nentry("h:[%c]SEQ%c/[9]octave", 0, -3, 3, 1);
   playing = active(pattern, len, ck);
+  loop = loopOf(c - 1, ck, 0);
 };
 // the pattern that plays: the one asked for, taken at the pattern's first step (or while the transport stands)
 active(pattern, len, ck) = pattern : ba.sAndH((1 - play) | ((n != n') & (n % int(max(1, len)) == 0)) | (1 - 1'))
@@ -121,7 +138,7 @@ with { n = stepNo(ck); };
 // a field of the pattern playing, at step ix: the step in each pattern, then the pattern
 field(f, ix, q) = par(p, PATTERNS, par(i, STEPS, f(p, i)) : sel(STEPS, ix)) : sel(PATTERNS, q);
 // its note: the key and how loud (0: none) — the step's, while its gate is open
-voice(c) = place(s.len, s.ck, 3 * c) : \(ix, fr).(
+voice(c) = place(s.len, s.ck, 3 * c, s.loop) : \(ix, fr).(
     field(s.on, ix, s.playing), field(s.pitch, ix, s.playing), field(s.velocity, ix, s.playing), field(s.gate, ix, s.playing)
     : \(on, p, v, g).(s.root + 12 * s.octave + onScale(s.scale, p), on * play * (1 - s.mute) * chance(3 * c + 2, stepNo(s.ck)) * sounds(fr, g / 100) * v / 127))
 with { s = sequencer(c); };
@@ -133,7 +150,7 @@ keys(c) = par(i, STEPS, par(q, PATTERNS, s.pitch(q, i)) : sel(PATTERNS, s.patter
           : \(p).(s.root + 12 * s.octave + onScale(s.scale, p)) : hbargraph("h:[%c]SEQ%c/v:keys/k%2i[hidden:1]", 0, 127)) :> _
 with { s = sequencer(c); };
 playingShown(c) = sequencer(c).playing : hbargraph("h:[%c]SEQ%c/[0]playing[hidden:1]", 0, PATTERNS);
-marker(c) = (place(s.len, s.ck, 3 * c) : _, !) + 1 : *(play) with { s = sequencer(c); } : hbargraph("h:[%c]SEQ%c/[0]step[hidden:1]", 0, STEPS);
+marker(c) = (place(s.len, s.ck, 3 * c, s.loop) : _, !) + 1 : *(play) with { s = sequencer(c); } : hbargraph("h:[%c]SEQ%c/[0]step[hidden:1]", 0, STEPS);
 
 // ---- DRUM -----------------------------------------------------------------------------------------------------------
 // sixteen patterns of sixteen tracks on channel 10, each sixteen steps, each with its velocity (as on the hardware);
@@ -143,9 +160,16 @@ dmute = checkbox("h:[3]DRUM/[2]mute");
 dpattern = nentry("h:[3]DRUM/[0]pattern", 0, 0, PATTERNS - 1, 1);
 dck = drumClock;
 dplaying = active(dpattern, dlen, dck);
-track(t) = place(dlen, dck, 20) : \(ix, fr).(field(hit, ix, dplaying) * play * (1 - dmute) * (1 - tmute) * chance(30 + t, stepNo(dck)) * sounds(fr, 0.5) * field(vel, ix, dplaying) / 127)
+// a pad held: its track rolls (the strip on DRUM) — not saved, the hand's
+hold(t) = button("h:[3]DRUM/h:[6]hold/T%2t");
+rolling = par(t, TRACKS, hold(t)) :> >(0);
+dloop = loopOf(2, dck, rolling);
+track(t) = place(dlen, dck, 20, dloop) : \(ix, fr).(play * (1 - dmute) * (1 - tmute) * select2(rolls,
+    field(hit, ix, dplaying) * chance(30 + t, stepNo(dck)) * sounds(fr, 0.5) * field(vel, ix, dplaying) / 127,
+    sounds(ma.frac(pos / rollerSpan), 0.5) * 100 / 127))
 with {
   tmute = checkbox("h:[3]DRUM/h:[5]mute/T%2t");
+  rolls = (roller > 0) & (rollerOn == 2) & hold(t);
   hit(q, i) = checkbox("h:[3]DRUM/v:[2]P%2q/v:tracks/h:T%2t/%2i");
   vel(q, i) = hslider("h:[3]DRUM/v:[2]P%2q/v:velocity/h:T%2t/%2i", 100, 1, 127, 1);
 };
@@ -154,7 +178,7 @@ dkey(t) = nentry("h:[3]DRUM/h:[4]note/T%2t", 36 + t, 0, 127, 1);
 drums = par(t, TRACKS, track(t)) <: par(m, KEYS, (par(t, TRACKS, *(dkey(t) == m)) : ba.parallelMax(TRACKS))
         : hbargraph("v:drumnotes/n%m[midi:keyon %m 10][hidden:1]", 0, 1)) :> _;
 dplayingShown = dplaying : hbargraph("h:[3]DRUM/[0]playing[hidden:1]", 0, PATTERNS);
-dmarker = (place(dlen, dck, 20) : _, !) + 1 : *(play) : hbargraph("h:[3]DRUM/[0]step[hidden:1]", 0, STEPS);
+dmarker = (place(dlen, dck, 20, dloop) : _, !) + 1 : *(play) : hbargraph("h:[3]DRUM/[0]step[hidden:1]", 0, STEPS);
 
 process = 0 : attach(_, notes(1)) : attach(_, notes(2)) : attach(_, drums) : attach(_, marker(1)) : attach(_, marker(2))
   : attach(_, dmarker) : attach(_, clock) : attach(_, keys(1)) : attach(_, keys(2)) : attach(_, playingShown(1))
