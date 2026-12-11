@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.4.0";
+declare version "0.5.1";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -19,13 +19,9 @@ KEYS = 128;
 
 // ---- the host's transport -----------------------------------------------------------------------------------------
 play = checkbox("h:sync/play[midi:start][midi:stop]");
-clock = checkbox("h:sync/clock[midi:clock]");
 songpos = hslider("h:sync/songpos[midi:songpos]", 0, 0, 1e9, 0.0001);
-tick = (clock != clock') * play;
-// between two ticks (six a sixteenth): how far on, so a gate ends inside its step, not on a tick
-since = (*(1 - tick) : +(1)) ~ _;
-interval = since' : ba.sAndH(tick);
-between = ba.if(interval > 0, min((since - 1) / max(1, interval), 0.999), 0);
+// (read by nothing — attached: the adapter moves the song position on, tick by tick, only for a patch with a clock)
+clock = checkbox("h:sync/clock[midi:clock]");
 
 // a selection as a sum — each value times (index == its place): cheaper than ba.selectn's nested ifs
 sel(n, i) = par(k, n, *(int(i) == k)) :> _;
@@ -37,17 +33,53 @@ swing = hslider("h:[0]global/[1]swing[unit:%]", 50, 50, 75, 1);
 randomness = hslider("h:[0]global/[2]randomness[unit:%]", 0, 0, 100, 1);
 probability = hslider("h:[0]global/[3]probability[unit:%]", 100, 0, 100, 1);
 
-// the sixteenth the song is on (a control, once a block), and a die thrown anew on each (0..1, held for the step)
-base = int(floor(songpos + 0.01));
-dice(k) = no.noises(64, k) * 0.5 + 0.5 : ba.sAndH((base != base') | (1 - 1'));
-// how late a swung sixteenth begins (a part of it)
-late = ba.if(base % 2 == 1, (swing - 50) / 50, 0);
-// a sequencer's place: the step it plays (dice k, k+1: whether one at random, which) and how far into its sounding part
-// (below 0: before a swung step begins)
-place(len, k) = select2(dice(k) < randomness / 100, base % L, int(dice(k + 1) * L) % L), (ma.frac(songpos + between / 6) - late) / (1 - late)
-with { L = int(max(1, len)); };
+// the song's place in sixteenths, moving on inside a block: the host says it once a block (songpos); how fast it goes
+// on is how far it went from the block before — a jump (backwards, or a sixteenth and more at once) is no speed
+sinceSongpos = (+(1) : *(songpos == songpos')) ~ _;
+moved = songpos != songpos';
+step16 = songpos - songpos';
+speed = step16 / (sinceSongpos' + 1) : ba.sAndH(moved & (step16 > 0) & (step16 < 1));
+pos = songpos + sinceSongpos * speed;
+
+// a sequencer's clock — its rate (1/4 … 1/32 of a bar's whole note), triplets (three in the time of two), its
+// direction (forward, reverse, there and back, at random) — as on the hardware's shifted pads
+// (a label is no argument in Faust: SEQ's and DRUM's written out)
+// a step's length in sixteenths
+spanOf(rate, triplet) = 4 / pow(2, rate) * ba.if(triplet, 2 / 3, 1);
+seqClock(c) = environment {
+  rate = nentry("h:[%c]SEQ%c/[5]rate[style:menu{'1/4':0;'1/8':1;'1/16':2;'1/32':3}]", 2, 0, 3, 1);
+  triplet = checkbox("h:[%c]SEQ%c/[6]triplet");
+  direction = nentry("h:[%c]SEQ%c/[7]direction[style:menu{'Forward':0;'Reverse':1;'Alternate':2;'Random':3}]", 0, 0, 3, 1);
+  span = spanOf(rate, triplet);
+};
+drumClock = environment {
+  rate = nentry("h:[3]DRUM/[5]rate[style:menu{'1/4':0;'1/8':1;'1/16':2;'1/32':3}]", 2, 0, 3, 1);
+  triplet = checkbox("h:[3]DRUM/[6]triplet");
+  direction = nentry("h:[3]DRUM/[7]direction[style:menu{'Forward':0;'Reverse':1;'Alternate':2;'Random':3}]", 0, 0, 3, 1);
+  span = spanOf(rate, triplet);
+};
+// a die thrown anew on each of a sequencer's steps (0..1, held for the step)
+dice(k, n) = no.noises(64, k) * 0.5 + 0.5 : ba.sAndH((n != n') | (1 - 1'));
+// a sequencer's place: the step it plays and how far into its sounding part (below 0: before a swung step begins).
+// `n` counts its steps from the song's start (the step changes once a block, as the host's place does: a step begins
+// on the block it falls in); its direction picks the step of the pattern; randomness (dice k, k+1) one at random
+place(len, ck, k) = ix, (fr - late) / (1 - late)
+with {
+  L = int(max(1, len));
+  n = int(floor(songpos / ck.span + 0.001));
+  // (how far into the step only ever grows inside it: the host's next place may lie behind the one counted on)
+  fr = min(0.999, pos / ck.span - n) : loop ~ _ with { loop(prev, x) = select2(n != n', max(prev, x), x); };
+  P = max(1, 2 * L - 2);
+  m = n % P;
+  way = (n % L), (L - 1 - n % L), ba.if(L < 2, 0, ba.if(m < L, m, P - m)), (int(dice(k + 1, n) * L) % L) : sel(4, ck.direction);
+  ix = select2(dice(k, n) < randomness / 100, way, int(dice(k + 1, n) * L) % L);
+  // swing: every second step late, by up to half a step
+  late = ba.if(n % 2 == 1, (swing - 50) / 50, 0);
+};
+// the number of the step a sequencer is on (for the dice of its probability)
+stepNo(ck) = int(floor(songpos / ck.span + 0.001));
 sounds(fr, g) = (fr >= 0) * (fr < g);
-chance(k) = dice(k) < probability / 100;
+chance(k, n) = dice(k, n) < probability / 100;
 
 // ---- SEQ1, SEQ2 -----------------------------------------------------------------------------------------------------
 // each step: on, pitch (semitones from the root), velocity, gate (% of the step; 100 ties into the next)
@@ -59,22 +91,24 @@ sequencer(c) = environment {
   velocity = par(i, STEPS, hslider("h:[%c]SEQ%c/v:[3]steps/h:velocity/%2i", 100, 1, 127, 1));
   gate = par(i, STEPS, hslider("h:[%c]SEQ%c/v:[3]steps/h:gate/%2i[unit:%]", 50, 1, 100, 1));
   mute = checkbox("h:[%c]SEQ%c/[4]mute");
+  ck = seqClock(c);
 };
 // its note: the key and how loud (0: none) — the step's, while its gate is open
-voice(c) = place(s.len, 3 * c) : \(ix, fr).(
+voice(c) = place(s.len, s.ck, 3 * c) : \(ix, fr).(
     (s.ons : sel(STEPS, ix)), (s.pitch : sel(STEPS, ix)), (s.velocity : sel(STEPS, ix)), (s.gate : sel(STEPS, ix))
-    : \(on, p, v, g).(s.root + p, on * play * (1 - s.mute) * chance(3 * c + 2) * sounds(fr, g / 100) * v / 127))
+    : \(on, p, v, g).(s.root + p, on * play * (1 - s.mute) * chance(3 * c + 2, stepNo(s.ck)) * sounds(fr, g / 100) * v / 127))
 with { s = sequencer(c); };
 // each key on the sequencer's channel: its velocity while the note sounds there, 0 else
 notes(c) = voice(c) : \(key, vel).(par(m, KEYS, (key == m) * vel : hbargraph("v:notes%c/n%m[midi:keyon %m %c][hidden:1]", 0, 1)) :> _);
-marker(c) = (int(floor(songpos + 0.01)) % int(max(1, sequencer(c).len)) + 1) * play : hbargraph("h:[%c]SEQ%c/v:[3]steps/[0]step[device:steps:SEQ%c]", 0, STEPS);
+marker(c) = (place(s.len, s.ck, 3 * c) : _, !) + 1 : *(play) with { s = sequencer(c); } : hbargraph("h:[%c]SEQ%c/v:[3]steps/[0]step[device:steps:SEQ%c]", 0, STEPS);
 
 // ---- DRUM -----------------------------------------------------------------------------------------------------------
 // sixteen tracks on channel 10, each sixteen steps (each with its velocity, as on the hardware) and its key (General MIDI's 36–51 at first);
 // one length for all; the whole sequencer muted, or a track
 dlen = hslider("h:[3]DRUM/[1]length[device:steps:DRUM]", STEPS, 1, STEPS, 1);
 dmute = checkbox("h:[3]DRUM/[2]mute");
-track(t) = place(dlen, 20) : \(ix, fr).((row : sel(STEPS, ix)) * play * (1 - dmute) * (1 - tmute) * chance(30 + t) * sounds(fr, 0.5) * (vels : sel(STEPS, ix)) / 127)
+dck = drumClock;
+track(t) = place(dlen, dck, 20) : \(ix, fr).((row : sel(STEPS, ix)) * play * (1 - dmute) * (1 - tmute) * chance(30 + t, stepNo(dck)) * sounds(fr, 0.5) * (vels : sel(STEPS, ix)) / 127)
 with {
   tmute = checkbox("h:[3]DRUM/h:[5]mute/T%2t");
   row = par(i, STEPS, checkbox("h:[3]DRUM/v:[2]tracks/h:T%2t/%2i[device:steps:DRUM]"));
@@ -84,6 +118,6 @@ dkey(t) = nentry("h:[3]DRUM/h:[4]note/T%2t", 36 + t, 0, 127, 1);
 // each key on channel 10: the loudest track that plays it now, 0 when none does
 drums = par(t, TRACKS, track(t)) <: par(m, KEYS, (par(t, TRACKS, *(dkey(t) == m)) : ba.parallelMax(TRACKS))
         : hbargraph("v:drumnotes/n%m[midi:keyon %m 10][hidden:1]", 0, 1)) :> _;
-dmarker = (int(floor(songpos + 0.01)) % int(max(1, dlen)) + 1) * play : hbargraph("h:[3]DRUM/v:[2]tracks/[0]step[device:steps:DRUM]", 0, STEPS);
+dmarker = (place(dlen, dck, 20) : _, !) + 1 : *(play) : hbargraph("h:[3]DRUM/v:[2]tracks/[0]step[device:steps:DRUM]", 0, STEPS);
 
-process = attach(attach(attach(attach(attach(attach(0, notes(1)), notes(2)), drums), marker(1)), marker(2)), dmarker);
+process = attach(attach(attach(attach(attach(attach(attach(0, notes(1)), notes(2)), drums), marker(1)), marker(2)), dmarker), clock);

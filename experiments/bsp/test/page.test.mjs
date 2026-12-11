@@ -296,3 +296,64 @@ test('DRUM VELO: the knobs are the selected track\'s steps — each its own velo
   assert.equal(await knobText(4), String(low));
   noErrors();
 });
+
+const info = (k) => frame.locator('.track').nth(k).locator('.info').innerText();
+// (by its label: a pad's text holds its hidden M too)
+const shiftPad = (name) => frame.locator('.pad.shifted').filter({ has: frame.locator('.lbl', { hasText: new RegExp(`^${name}$`) }) });
+/** The running steps seen over `ms`, in order (a step once each time it comes). */
+async function runningSteps(ms) {
+  const seen = [];
+  for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(60)) {
+    const now = await frame.locator('.step').evaluateAll((s) => s.findIndex((e) => e.classList.contains('now')));
+    if (now >= 0 && seen.at(-1) !== now) seen.push(now);
+  }
+  return seen;
+}
+
+test('SHIFT: the pads are the strip\'s rate, triplets and direction — shown on the strip', T, async () => {
+  await open('SHIFT: the pads are the strip\'s rate, triplets and direction — shown on the strip');
+  assert.equal(await info(0), '1/16 ▶');
+  await frame.locator('#shift').click();
+  assert.deepEqual((await frame.locator('.pad .lbl').allInnerTexts()).filter(Boolean),
+    ['RANDOM', 'FORWARD', 'REVERSE', 'ALTERNATE', 'TRIPLET', '1/4', '1/8', '1/16', '1/32']);
+  await shiftPad('1/8').click();
+  assert.equal(await info(0), '1/8 ▶');
+  assert.match(await shiftPad('1/8').getAttribute('class'), /\bsel\b/);
+  await shiftPad('TRIPLET').click();
+  assert.equal(await info(0), '1/8T ▶');
+  await shiftPad('REVERSE').click();
+  assert.equal(await info(0), '1/8T ◀');
+  await strip(2);                                   // DRUM: its own
+  assert.equal(await info(2), '1/16 ▶');
+  await shiftPad('1/4').click();
+  assert.equal(await info(2), '1/4 ▶');
+  assert.equal(await info(0), '1/8T ◀', 'SEQ1 keeps its own');
+  await frame.locator('#shift').click();            // SHIFT off: the drum pads again
+  assert.equal(await frame.locator('.pad .lbl').nth(0).innerText(), 'BD');
+  noErrors();
+});
+
+test('RATE on the page: at 1/4 the running step goes a quarter as fast as at 1/16', T, async () => {
+  await open('RATE on the page: at 1/4 the running step goes a quarter as fast as at 1/16');
+  await transport().click();
+  const fast = await runningSteps(2000);
+  await frame.locator('#shift').click();
+  await shiftPad('1/4').click();
+  await page.waitForTimeout(500);
+  const slow = await runningSteps(2000);
+  await transport().click();
+  assert.ok(fast.length >= 12 && slow.length <= 5, `steps in 2 s — 1/16: ${fast.length}, 1/4: ${slow.length}`);
+  noErrors();
+});
+
+test('REVERSE on the page: the running step goes backwards', T, async () => {
+  await open('REVERSE on the page: the running step goes backwards');
+  await frame.locator('#shift').click();
+  await shiftPad('REVERSE').click();
+  await transport().click();
+  const seen = await runningSteps(2500);
+  await transport().click();
+  const back = seen.slice(1).filter((s, i) => s === (seen[i] + 15) % 16).length;
+  assert.ok(back >= seen.length - 3, `steps seen: ${seen}`);
+  noErrors();
+});

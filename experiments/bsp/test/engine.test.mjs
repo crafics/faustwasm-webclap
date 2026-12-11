@@ -32,7 +32,8 @@ async function plugin() {
       host.process(pending.splice(0));
       for (const n of host.sentNotes()) notes.push({ at: +(beats * 4).toFixed(2), type: n.type, ch: n.channel + 1, key: n.key, vel: n.velocity });
     }
-    return notes;
+    // (the last block reaches a hair past the end: a note that begins on the end is the next window's)
+    return notes.filter((x) => x.type !== 'on' || x.at < from + sixteenths - 0.05);
   };
   return { host, set, play };
 }
@@ -235,4 +236,83 @@ test('DRUM: each step its own velocity, each track its own steps\' velocities', 
   const vel = (key) => n.filter((x) => x.key === key).map((x) => Math.round(x.vel * 127));
   assert.deepEqual(vel(36), [127, 64, 20]);
   assert.deepEqual(vel(38), [100, 10, 100]);
+});
+
+// ---- rate and direction ---------------------------------------------------------------------------------------------
+/** SEQ1 with all sixteen steps on, each step's pitch its number: the keys played say the steps (48 + step). */
+async function numbered(len = 16) {
+  const p = await plugin();
+  for (let s = 0; s < 16; s++) { p.set(`SEQ1/steps/on/${s}`, 1); p.set(`SEQ1/steps/pitch/${s}`, s); }
+  p.set('SEQ1/length', len);
+  return p;
+}
+const stepsOf = (notes) => ons(notes).map((x) => x.key - 48);
+
+test('RATE: 1/4, 1/8, 1/16, 1/32 — a step four, two, one, half a sixteenth long', { timeout: 20000 }, async () => {
+  for (const [rate, span] of [[0, 4], [1, 2], [2, 1], [3, 0.5]]) {
+    const p = await numbered();
+    p.set('SEQ1/rate', rate);
+    const n = ons(p.play(8));
+    assert.equal(n.length, 8 / span, `rate ${rate}: ${n.length} notes`);
+    n.forEach((x, i) => { near(x.at, i * span, `rate ${rate}, step ${i + 1}`); assert.equal(x.key - 48, i); });
+  }
+});
+
+test('RATE: triplets — three steps in the time of two', { timeout: 20000 }, async () => {
+  const p = await numbered();
+  p.set('SEQ1/triplet', 1);
+  const n = ons(p.play(4));
+  assert.equal(n.length, 6);
+  n.forEach((x, i) => near(x.at, (i * 2) / 3, `triplet step ${i + 1}`));
+});
+
+test('RATE: the gate is a part of the step at any rate', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('SEQ1/steps/on/0', 1); p.set('SEQ1/steps/gate/0', 50); p.set('SEQ1/rate', 0);
+  const off = p.play(4).find((x) => x.type === 'off');
+  near(off.at, 2, 'half of a quarter');
+});
+
+test('RATE: each sequencer its own — SEQ1 in eighths, DRUM in sixteenths', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  for (let s = 0; s < 4; s++) { p.set(`SEQ1/steps/on/${s}`, 1); p.set(`DRUM/tracks/T0/${s}`, 1); }
+  p.set('SEQ1/rate', 1);
+  const n = ons(p.play(4));
+  assert.deepEqual(n.filter((x) => x.ch === 1).map((x) => Math.round(x.at)), [0, 2]);
+  assert.deepEqual(n.filter((x) => x.ch === 10).map((x) => Math.round(x.at)), [0, 1, 2, 3]);
+});
+
+test('DIRECTION: reverse plays the pattern from its last step back', { timeout: 20000 }, async () => {
+  const p = await numbered(4);
+  p.set('SEQ1/direction', 1);
+  assert.deepEqual(stepsOf(p.play(8)), [3, 2, 1, 0, 3, 2, 1, 0]);
+});
+
+test('DIRECTION: alternate goes there and back, the ends once', { timeout: 20000 }, async () => {
+  const p = await numbered(4);
+  p.set('SEQ1/direction', 2);
+  assert.deepEqual(stepsOf(p.play(10)), [0, 1, 2, 3, 2, 1, 0, 1, 2, 3]);
+});
+
+test('DIRECTION: random plays steps of the pattern, not in order', { timeout: 20000 }, async () => {
+  const p = await numbered(8);
+  p.set('SEQ1/direction', 3);
+  const steps = stepsOf(p.play(32));
+  assert.equal(steps.length, 32);
+  assert.ok(steps.every((s) => s < 8), `steps: ${steps}`);
+  assert.notDeepEqual(steps.slice(0, 8), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.ok(new Set(steps).size >= 5, `steps: ${steps}`);
+});
+
+test('DIRECTION: the drums turn too', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('DRUM/tracks/T0/0', 1); p.set('DRUM/tracks/T2/3', 1); p.set('DRUM/length', 4); p.set('DRUM/direction', 1);
+  assert.deepEqual(ons(p.play(4)).map((x) => x.key), [38, 36]);
+});
+
+test('SWING at another rate: every second step late, by a part of its own length', { timeout: 20000 }, async () => {
+  const p = await numbered();
+  p.set('SEQ1/rate', 1); p.set('global/swing', 75);
+  const at = ons(p.play(8)).map((x) => x.at);
+  near(at[0], 0, 'step 1'); near(at[1], 3, 'step 2: an eighth late by half an eighth'); near(at[2], 4, 'step 3');
 });

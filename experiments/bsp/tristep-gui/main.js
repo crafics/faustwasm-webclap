@@ -21,6 +21,7 @@ const TRACKS = [
 for (const t of TRACKS) {
   t.len = P(`${t.key}/length`);
   t.mute = P(`${t.key}/mute`);
+  t.rate = P(`${t.key}/rate`); t.triplet = P(`${t.key}/triplet`); t.direction = P(`${t.key}/direction`);
   t.marker = bgIndex.get(t.key === 'DRUM' ? 'DRUM/tracks/step' : `${t.key}/steps/step`);
   t.mode = 0;
 }
@@ -43,6 +44,7 @@ function put(p, v) {
 function tap(p, v) { plugin.begin(p.id); put(p, v); plugin.end(p.id); }
 
 let cur = 0;          // the strip selected
+let shift = false;    // SHIFT: the pads are the strip's rate and direction
 let drumTrack = 0;    // DRUM: the track the steps show
 const selStep = [0, 0]; // SEQ1, SEQ2: the step a pad sets the note of
 
@@ -56,7 +58,7 @@ const strips = TRACKS.map((t, k) => {
   const el = document.createElement('div');
   el.className = 'track'; el.style.background = t.color;
   el.innerHTML = `<div class="row"><div class="lcd"><b></b></div><div class="modes">${t.modes.map((m) => `<span data-m="${m}"><i></i>${m === 'velocity' ? 'VELO' : m.toUpperCase()}</span>`).join('')}</div></div>
-    <div class="row"><button class="arrow" data-d="-1">&lsaquo;</button><button class="arrow" data-d="1">&rsaquo;</button><span style="color:#fff;font-size:9px">LENGTH</span></div>
+    <div class="row"><button class="arrow" data-d="-1">&lsaquo;</button><button class="arrow" data-d="1">&rsaquo;</button><span class="len-label">LENGTH</span><span class="info"></span></div>
     <div class="row"><button class="name">${t.name}</button><button class="mute">MUTE</button></div>`;
   el.addEventListener('click', (e) => {
     const d = e.target.closest('[data-d]'), m = e.target.closest('[data-m]');
@@ -128,6 +130,7 @@ const pads = Array.from({ length: N }, (_, k) => {
   el.className = 'pad';
   el.innerHTML = '<span class="lbl"></span><span class="m" title="mute the track">M</span>';
   el.addEventListener('click', (e) => {
+    if (shift) { shifted(k); return; }
     if (cur === 2 && e.target.closest('.m')) { const p = P(`DRUM/mute/T${k}`); tap(p, val(p) > 0.5 ? 0 : 1); return; }
     if (cur === 2) { drumTrack = k; draw(); return; }
     const semi = (k < 8 ? TOP : BOTTOM)[k % 8];
@@ -151,6 +154,20 @@ const rootStep = (d) => { if (cur < 2) { const p = P(`${TRACKS[cur].key}/root`);
 $('root-dn').onclick = () => rootStep(-1);
 $('root-up').onclick = () => rootStep(1);
 
+// SHIFT, as on the hardware: the lower pads the strip's direction, triplets and rate; Random above, first
+const SHIFTED = ['RANDOM', null, null, null, null, null, null, null, 'FORWARD', 'REVERSE', 'ALTERNATE', 'TRIPLET', '1/4', '1/8', '1/16', '1/32'];
+const DIRECTION_OF = { FORWARD: 0, REVERSE: 1, ALTERNATE: 2, RANDOM: 3 };
+const RATE_OF = { '1/4': 0, '1/8': 1, '1/16': 2, '1/32': 3 };
+function shifted(k) {
+  const t = TRACKS[cur], what = SHIFTED[k];
+  if (what in DIRECTION_OF) tap(t.direction, DIRECTION_OF[what]);
+  else if (what in RATE_OF) tap(t.rate, RATE_OF[what]);
+  else if (what === 'TRIPLET') tap(t.triplet, val(t.triplet) > 0.5 ? 0 : 1);
+}
+$('shift').onclick = () => { shift = !shift; draw(); };
+const ARROWS = ['▶', '◀', '⇄', '?'];
+const rateText = (t) => `${['1/4', '1/8', '1/16', '1/32'][val(t.rate)]}${val(t.triplet) > 0.5 ? 'T' : ''} ${ARROWS[val(t.direction)]}`;
+
 // ---------- drawing ----------
 const notesOf = (ch) => D.bargraphs.map((b, i) => [norm(b.path), i]).filter(([p]) => p.startsWith(`notes${ch}/`));
 const NOTE_BG = [notesOf(1), notesOf(2)];
@@ -164,6 +181,7 @@ function paint() {
   const t = TRACKS[cur];
   $('tempo').textContent = tempo > 0 ? Math.round(tempo) : '---';
   $('led-play').className = playing ? 'on' : '';
+  $('shift').classList.toggle('on', shift);
   $('root').textContent = cur < 2 ? noteName(val(P(`${t.key}/root`))) : '--';
   document.documentElement.style.setProperty('--c', t.color);
 
@@ -173,6 +191,7 @@ function paint() {
     el.querySelector('.lcd b').textContent = String(Math.round(val(tr.len))).padStart(2, ' ');
     el.querySelectorAll('[data-m]').forEach((m) => m.classList.toggle('on', m.dataset.m === tr.modes[tr.mode]));
     el.classList.toggle('muted', val(tr.mute) > 0.5);
+    el.querySelector('.info').textContent = rateText(tr);
   });
 
   const len = Math.round(val(t.len)), now = playing ? Math.round(bars[t.marker] || 0) - 1 : -1;
@@ -198,7 +217,16 @@ function paint() {
   const selKey = cur < 2 ? val(P(`${t.key}/root`)) + val(P(`${t.key}/steps/pitch/${selStep[cur]}`)) : -1;
   pads.forEach((el, k) => {
     el.style.setProperty('--c', t.color);
-    el.classList.toggle('drum', cur === 2);
+    el.classList.toggle('drum', cur === 2 && !shift);
+    el.classList.toggle('shifted', shift);
+    if (shift) {
+      const what = SHIFTED[k];
+      el.classList.toggle('empty', what === null);
+      el.classList.remove('muted', 'hit');
+      el.querySelector('.lbl').textContent = what ?? '';
+      el.classList.toggle('sel', (what in DIRECTION_OF && val(t.direction) === DIRECTION_OF[what]) || (what in RATE_OF && val(t.rate) === RATE_OF[what]) || (what === 'TRIPLET' && val(t.triplet) > 0.5));
+      return;
+    }
     if (cur === 2) {
       el.classList.remove('empty');
       el.querySelector('.lbl').textContent = drumName(k);
