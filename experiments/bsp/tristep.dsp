@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.13.0";
+declare version "0.14.3";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -142,9 +142,12 @@ sequencer(c) = environment {
   playing = active(pattern, len, ck, chainLength, chain);
   loop = loopOf(c - 1, ck, 0);
 };
+// waiting to load (as the hardware's SHIFT + Step 14): a pattern asked for comes in at the end of the one playing — or
+// at once, on the step the song is on
+waitToLoad = nentry("h:[0]global/[7]wait to load[style:menu{'Off':0;'On':1}]", 1, 0, 1, 1);
 // the pattern that plays: the one asked for — or the chain's, by how many times the pattern has played from the song's
-// start — taken at the pattern's first step (or while the transport stands)
-active(pattern, len, ck, chainLength, chain) = asked : ba.sAndH((1 - play) | ((n != n') & (n % L == 0)) | (1 - 1'))
+// start — taken at the pattern's first step (or while the transport stands, or not waiting to load)
+active(pattern, len, ck, chainLength, chain) = asked : ba.sAndH((1 - play) | (1 - waitToLoad) | ((n != n') & (n % L == 0)) | (1 - 1'))
 with {
   n = stepNo(ck);
   L = int(max(1, len));

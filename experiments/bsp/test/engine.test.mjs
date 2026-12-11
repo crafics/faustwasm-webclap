@@ -593,3 +593,20 @@ test('TIE: none — each step its own (the steps tied to are off: silent)', { ti
   const off = n.find((x) => x.type === 'off' && x.key === 53);
   assert.ok(off && off.at < 0.7, `step 1 alone: its own gate — off at ${off?.at}`);
 });
+
+// ---- wait to load ---------------------------------------------------------------------------------------------------
+test('WAIT TO LOAD off: a pattern asked for plays at once, on the step the song is on', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  for (const s of [0, 4, 8, 12]) p.set(`SEQ1/P0/on/${s}`, 1);
+  for (const s of [0, 4, 8, 12]) { p.set(`SEQ1/P1/on/${s + 2}`, 1); p.set(`SEQ1/P1/pitch/${s + 2}`, 7); }
+  p.set('global/wait to load', 0);
+  assert.deepEqual(stepsOf(p.play(6)), [0, 0]);     // P0: steps 1, 5
+  p.set('SEQ1/pattern', 1);
+  // P1 at once: its steps 7, 11, 15 — not P0's 9, 13
+  assert.deepEqual(ons(p.play(10, { from: 6 })).map((x) => [Math.round(x.at), x.key - 48]), [[6, 7], [10, 7], [14, 7]]);
+});
+
+test('WAIT TO LOAD is on as Tristep begins: the change waits for the pattern\'s end', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  assert.equal(p.host.params.find((x) => /wait to load/.test(x.name)).init, 1);
+});

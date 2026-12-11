@@ -52,7 +52,7 @@ let cur = 0;          // the strip selected
 let choosing = false;
 // the Roller/Looper strip: a rate clicked holds it (as a finger on the hardware's strip), clicked again lets go; it is on
 // the strip shown. On DRUM a pad held down rolls its track
-const ROLLER = P('global/roller'), ROLLER_ON = P('global/rolleron'), LOOPER = P('global/rollermode');
+const ROLLER = P('global/roller'), ROLLER_ON = P('global/rolleron'), LOOPER = P('global/rollermode'), WAIT = P('global/waittoload');
 const ROLLS = ['1/4', '1/8', '1/16', '1/32'];
 let shift = false;    // SHIFT: the pads are the strip's rate and direction
 let drumTrack = 0;    // DRUM: the track the steps show
@@ -171,7 +171,7 @@ const steps = Array.from({ length: N }, (_, i) => {
     if (last) { tap(TRACKS[cur].len, i + 1); last = false; draw(); return; }
     if (chaining === cur) { addToChain(cur, i); draw(); return; }
     if (saving) { saveOn(cur, i); saving = false; draw(); return; }
-    if (shift) { if (i === 0) clearPattern(cur, false); if (i === 1) clearPattern(cur, true); if (i === 8) tap(LOOPER, val(LOOPER) > 0.5 ? 0 : 1); shift = false; draw(); return; }
+    if (shift) { if (i === 0) clearPattern(cur, false); if (i === 1) clearPattern(cur, true); if (i === 8) tap(LOOPER, val(LOOPER) > 0.5 ? 0 : 1); if (i === 13) tap(WAIT, val(WAIT) > 0.5 ? 0 : 1); shift = false; draw(); return; }
     if (cur < 2) selStep[cur] = i;
     // a tied step clicked: untied (its tie ends before it)
     if (cur < 2 && val(inPat(cur, `tie/${i}`)) > 0.5) { tap(inPat(cur, `tie/${i}`), 0); return; }
@@ -314,7 +314,7 @@ function paint() {
     el.querySelector('.name').classList.toggle('on', (k === cur && choosing) || k === chaining);
     // the pattern asked for; blinking until it plays
     el.querySelector('.lcd b').textContent = String(pat(k) + 1).padStart(2, ' ');
-    el.querySelector('.lcd').classList.toggle('pending', !chained(k) && playing && Math.round(bars[tr.playing] ?? 0) !== pat(k));
+    el.querySelector('.lcd').classList.toggle('pending', !chained(k) && val(WAIT) > 0.5 && playing && Math.round(bars[tr.playing] ?? 0) !== pat(k));
     el.querySelectorAll('[data-m]').forEach((m) => m.classList.toggle('on', m.dataset.m === tr.modes[tr.mode]));
     el.classList.toggle('muted', val(tr.mute) > 0.5);
     el.querySelector('.info').textContent = rateText(tr);
@@ -324,7 +324,8 @@ function paint() {
   const len = Math.round(val(t.len)), now = playing ? Math.round(bars[t.marker] || 0) - 1 : -1;
   steps.forEach((el, i) => {
     el.classList.toggle('tied', cur < 2 && chaining !== cur && val(inPat(cur, `tie/${i}`)) > 0.5);
-    el.classList.toggle('on', chaining === cur ? t.chain.slice(0, Math.round(val(t.chainLength))).some((p) => val(p) === i) : val(stepParam(i)) > 0.5);
+    // (SHIFT: the steps' settings — 9 the Looper, 14 waiting to load)
+    el.classList.toggle('on', shift ? (i === 8 && val(LOOPER) > 0.5) || (i === 13 && val(WAIT) > 0.5) : chaining === cur ? t.chain.slice(0, Math.round(val(t.chainLength))).some((p) => val(p) === i) : val(stepParam(i)) > 0.5);
     el.classList.toggle('now', i === now);
     el.classList.toggle('sel', cur < 2 && i === selStep[cur]);
     el.classList.toggle('off', i >= len);

@@ -641,3 +641,23 @@ test('TIE: pressed on one step, let go on a later one — the steps after it tie
   assert.deepEqual(await tied(), []);
   noErrors();
 });
+
+test('SHIFT + Step 14: waiting to load off — a pattern chosen plays at once; SHIFT shows it on step 14', T, async () => {
+  await open('SHIFT + Step 14: waiting to load off — a pattern chosen plays at once; SHIFT shows it on step 14');
+  const seq = frame.locator('.track').nth(0);
+  await frame.locator('#shift').click();
+  assert.deepEqual(await onSteps(), ['14'], 'SHIFT: waiting to load is on');
+  await step(13).click();                                                // off (SHIFT lets go)
+  await frame.locator('#shift').click();
+  assert.deepEqual(await onSteps(), [], 'SHIFT: and off now');
+  await frame.locator('#shift').click();
+  await transport().click();
+  await page.waitForTimeout(400);
+  await seq.locator('[data-d="1"]').click();                             // pattern 2, a bar before pattern 1 ends
+  await strip(0);                                                        // the pads: the pattern playing lit
+  await page.waitForTimeout(250);
+  assert.match(await frame.locator('.pad').nth(1).getAttribute('class'), /\bhit\b/, 'pattern 2 plays at once');
+  await strip(0);
+  await transport().click();
+  noErrors();
+});
