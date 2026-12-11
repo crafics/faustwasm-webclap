@@ -661,3 +661,24 @@ test('SHIFT + Step 14: waiting to load off — a pattern chosen plays at once; S
   await transport().click();
   noErrors();
 });
+
+test('POLYRHYTHM: SHIFT + Step 16 on DRUM — LST STEP sets the selected track\'s length; its steps run their own loop', T, async () => {
+  await open('POLYRHYTHM: SHIFT + Step 16 on DRUM — LST STEP sets the selected track\'s length; its steps run their own loop');
+  await strip(2);
+  await frame.locator('#shift').click(); await step(15).click();          // polyrhythm on
+  await frame.locator('#shift').click();
+  assert.deepEqual(await onSteps(), ['14', '16'], 'SHIFT: polyrhythm on (and waiting to load, as it begins)');
+  await frame.locator('#shift').click();
+  await frame.locator('.pad').nth(0).click();                              // track 1 …
+  await frame.locator('#last').click(); await step(2).click();             // … three steps long
+  assert.equal(await frame.locator('.step.off').count(), 13);
+  await frame.locator('.pad').nth(1).click();
+  assert.equal(await frame.locator('.step.off').count(), 0, 'track 2 keeps sixteen');
+  await frame.locator('.pad').nth(0).click();
+  await transport().click();
+  await page.waitForTimeout(400);
+  const seen = await runningSteps(2000);
+  await transport().click();
+  assert.ok(seen.length >= 6 && seen.every((s) => s < 3), `track 1's steps seen: ${seen}`);
+  noErrors();
+});

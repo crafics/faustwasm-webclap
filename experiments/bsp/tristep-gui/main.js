@@ -23,7 +23,7 @@ for (const t of TRACKS) {
   t.mute = P(`${t.key}/mute`);
   if (t.key !== 'DRUM') { t.scale = P(`${t.key}/scale`); t.octave = P(`${t.key}/octave`); }
   t.rate = P(`${t.key}/rate`); t.triplet = P(`${t.key}/triplet`); t.direction = P(`${t.key}/direction`);
-  t.marker = bgIndex.get(`${t.key}/step`);
+  t.marker = t.key === 'DRUM' ? null : bgIndex.get(`${t.key}/step`);
   t.pattern = P(`${t.key}/pattern`); t.playing = bgIndex.get(`${t.key}/playing`);
   t.chainLength = P(`${t.key}/chainlength`); t.chain = Array.from({ length: 16 }, (_, j) => P(`${t.key}/chain/${j}`));
   t.mode = 0;
@@ -53,6 +53,11 @@ let choosing = false;
 // the Roller/Looper strip: a rate clicked holds it (as a finger on the hardware's strip), clicked again lets go; it is on
 // the strip shown. On DRUM a pad held down rolls its track
 const ROLLER = P('global/roller'), ROLLER_ON = P('global/rolleron'), LOOPER = P('global/rollermode'), WAIT = P('global/waittoload');
+// DRUM's polyrhythm (SHIFT + Step 16): each track its own length — LST STEP sets the selected track's; the steps run
+// as that track's do
+const POLY = P('DRUM/polyrhythm');
+const lenOf = (k) => (k === 2 && val(POLY) > 0.5 ? P(`DRUM/length/T${drumTrack}`) : TRACKS[k].len);
+const markerOf = (k) => (k === 2 ? bgIndex.get(`DRUM/steps/T${drumTrack}`) : TRACKS[k].marker);
 const ROLLS = ['1/4', '1/8', '1/16', '1/32'];
 let shift = false;    // SHIFT: the pads are the strip's rate and direction
 let drumTrack = 0;    // DRUM: the track the steps show
@@ -168,10 +173,10 @@ const steps = Array.from({ length: N }, (_, i) => {
   el.className = 'step'; el.textContent = i + 1;
   el.addEventListener('click', () => {
     // LST STEP, then a step: the strip's length ends there
-    if (last) { tap(TRACKS[cur].len, i + 1); last = false; draw(); return; }
+    if (last) { tap(lenOf(cur), i + 1); last = false; draw(); return; }
     if (chaining === cur) { addToChain(cur, i); draw(); return; }
     if (saving) { saveOn(cur, i); saving = false; draw(); return; }
-    if (shift) { if (i === 0) clearPattern(cur, false); if (i === 1) clearPattern(cur, true); if (i === 8) tap(LOOPER, val(LOOPER) > 0.5 ? 0 : 1); if (i === 13) tap(WAIT, val(WAIT) > 0.5 ? 0 : 1); shift = false; draw(); return; }
+    if (shift) { if (i === 0) clearPattern(cur, false); if (i === 1) clearPattern(cur, true); if (i === 8) tap(LOOPER, val(LOOPER) > 0.5 ? 0 : 1); if (i === 13) tap(WAIT, val(WAIT) > 0.5 ? 0 : 1); if (i === 15 && cur === 2) tap(POLY, val(POLY) > 0.5 ? 0 : 1); shift = false; draw(); return; }
     if (cur < 2) selStep[cur] = i;
     // a tied step clicked: untied (its tie ends before it)
     if (cur < 2 && val(inPat(cur, `tie/${i}`)) > 0.5) { tap(inPat(cur, `tie/${i}`), 0); return; }
@@ -321,11 +326,11 @@ function paint() {
     el.querySelector('.chain').textContent = k === chaining || chained(k) ? chainText(k) : '';
   });
 
-  const len = Math.round(val(t.len)), now = playing ? Math.round(bars[t.marker] || 0) - 1 : -1;
+  const len = Math.round(val(lenOf(cur))), now = playing ? Math.round(bars[markerOf(cur)] || 0) - 1 : -1;
   steps.forEach((el, i) => {
     el.classList.toggle('tied', cur < 2 && chaining !== cur && val(inPat(cur, `tie/${i}`)) > 0.5);
     // (SHIFT: the steps' settings — 9 the Looper, 14 waiting to load)
-    el.classList.toggle('on', shift ? (i === 8 && val(LOOPER) > 0.5) || (i === 13 && val(WAIT) > 0.5) : chaining === cur ? t.chain.slice(0, Math.round(val(t.chainLength))).some((p) => val(p) === i) : val(stepParam(i)) > 0.5);
+    el.classList.toggle('on', shift ? (i === 8 && val(LOOPER) > 0.5) || (i === 13 && val(WAIT) > 0.5) || (i === 15 && cur === 2 && val(POLY) > 0.5) : chaining === cur ? t.chain.slice(0, Math.round(val(t.chainLength))).some((p) => val(p) === i) : val(stepParam(i)) > 0.5);
     el.classList.toggle('now', i === now);
     el.classList.toggle('sel', cur < 2 && i === selStep[cur]);
     el.classList.toggle('off', i >= len);

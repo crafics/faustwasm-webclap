@@ -610,3 +610,34 @@ test('WAIT TO LOAD is on as Tristep begins: the change waits for the pattern\'s 
   const p = await plugin();
   assert.equal(p.host.params.find((x) => /wait to load/.test(x.name)).init, 1);
 });
+
+// ---- polyrhythm -----------------------------------------------------------------------------------------------------
+/** Tracks 1–3 three, four, five steps long, each hitting its first step (keys 36, 37, 38). */
+async function poly(on) {
+  const p = await plugin();
+  [3, 4, 5].forEach((len, t) => { p.set(`DRUM/P0/tracks/T${t}/0`, 1); p.set(`DRUM/length/T${t}`, len); });
+  p.set('DRUM/polyrhythm', on);
+  return p;
+}
+const hitsOf = (notes, key) => ons(notes).filter((x) => x.ch === 10 && x.key === key).map((x) => Math.round(x.at));
+
+test('POLYRHYTHM: each track loops its own length (the manual\'s 3 × 4 × 5)', { timeout: 20000 }, async () => {
+  const n = (await poly(1)).play(20);
+  assert.deepEqual(hitsOf(n, 36), [0, 3, 6, 9, 12, 15, 18]);
+  assert.deepEqual(hitsOf(n, 37), [0, 4, 8, 12, 16]);
+  assert.deepEqual(hitsOf(n, 38), [0, 5, 10, 15]);
+});
+
+test('POLYRHYTHM off: the tracks\' lengths wait — all the pattern\'s', { timeout: 20000 }, async () => {
+  const n = (await poly(0)).play(20);
+  for (const key of [36, 37, 38]) assert.deepEqual(hitsOf(n, key), [0, 16]);
+});
+
+test('POLYRHYTHM: a pattern asked for comes in at the end of the longest track', { timeout: 20000 }, async () => {
+  const p = await poly(1);
+  for (let t = 3; t < 16; t++) p.set(`DRUM/length/T${t}`, 5); // the longest five steps (the pattern sixteen)
+  p.set('DRUM/P1/tracks/T5/0', 1);                  // pattern 2: key 41 on its first step
+  p.play(2);
+  p.set('DRUM/pattern', 1);
+  assert.deepEqual(hitsOf(p.play(10, { from: 2 }), 41), [5, 10]);
+});

@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.14.3";
+declare version "0.15.2";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -198,16 +198,21 @@ marker(c) = (place(s.len, s.ck, 3 * c, s.loop) : _, !) + 1 : *(play) with { s = 
 // each track its key (General MIDI's 36–51 at first); one length for all; the whole sequencer muted, or a track
 dlen = hslider("h:[3]DRUM/[1]length", STEPS, 1, STEPS, 1);
 dmute = checkbox("h:[3]DRUM/[2]mute");
+// polyrhythm (as the hardware's SHIFT + Step 16): each track its own length — a pattern then as long as its longest
+polyrhythm = checkbox("h:[3]DRUM/[8]polyrhythm");
+tlen(t) = hslider("h:[3]DRUM/h:[9]length/T%2t", STEPS, 1, STEPS, 1);
+trackLength(t) = select2(polyrhythm, dlen, tlen(t));
+longest = par(t, TRACKS, trackLength(t)) : ba.parallelMax(TRACKS);
 dpattern = nentry("h:[3]DRUM/[0]pattern", 0, 0, PATTERNS - 1, 1);
 dck = drumClock;
 dchainLength = nentry("h:[3]DRUM/[0]chain length", 0, 0, PATTERNS, 1);
 dchain = par(j, PATTERNS, nentry("h:[3]DRUM/v:chain/%2j", 0, 0, PATTERNS - 1, 1));
-dplaying = active(dpattern, dlen, dck, dchainLength, dchain);
+dplaying = active(dpattern, longest, dck, dchainLength, dchain);
 // a pad held: its track rolls (the strip on DRUM) — not saved, the hand's
 hold(t) = button("h:[3]DRUM/h:[6]hold/T%2t");
 rolling = (par(t, TRACKS, hold(t)) :> >(0)) * (1 - looper);
 dloop = loopOf(2, dck, rolling);
-track(t) = place(dlen, dck, 20, dloop) : \(ix, fr).(play * (1 - dmute) * (1 - tmute) * select2(rolls,
+track(t) = place(trackLength(t), dck, 20, dloop) : \(ix, fr).(play * (1 - dmute) * (1 - tmute) * select2(rolls,
     flags(hit, ix, dplaying) * chance(30 + t, stepNo(dck)) * sounds(fr, 0.5) * field(vel, ix, dplaying) / 127,
     sounds(ma.frac(pos / rollerSpan), 0.5) * 100 / 127))
 with {
@@ -221,7 +226,8 @@ dkey(t) = nentry("h:[3]DRUM/h:[4]note/T%2t", 36 + t, 0, 127, 1);
 drums = par(t, TRACKS, track(t)) <: par(m, KEYS, (par(t, TRACKS, *(dkey(t) == m)) : ba.parallelMax(TRACKS))
         : hbargraph("v:drumnotes/n%m[midi:keyon %m 10][hidden:1]", 0, 1)) :> _;
 dplayingShown = dplaying : hbargraph("h:[3]DRUM/[0]playing[hidden:1]", 0, PATTERNS);
-dmarker = (place(dlen, dck, 20, dloop) : _, !) + 1 : *(play) : hbargraph("h:[3]DRUM/[0]step[hidden:1]", 0, STEPS);
+// each track's step (all one while no polyrhythm)
+dmarker = par(t, TRACKS, (place(trackLength(t), dck, 20, dloop) : _, !) + 1 : *(play) : hbargraph("h:[3]DRUM/v:steps/T%2t[hidden:1]", 0, STEPS)) :> _;
 
 process = 0 : attach(_, notes(1)) : attach(_, notes(2)) : attach(_, drums) : attach(_, marker(1)) : attach(_, marker(2))
   : attach(_, dmarker) : attach(_, clock) : attach(_, keys(1)) : attach(_, keys(2)) : attach(_, playingShown(1))
