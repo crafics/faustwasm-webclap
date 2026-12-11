@@ -1,0 +1,65 @@
+// Tristep — a step sequencer after the BeatStep Pro's way of working: two melodic sequencers (SEQ1, SEQ2) and a drum
+// sequencer of sixteen tracks (DRUM), sixteen steps each, in time with the host. It sounds nothing: it plays notes —
+// SEQ1 on MIDI channel 1, SEQ2 on 2, DRUM on 10 (keys 36–51, one a track).
+//
+// Notes sent as Faust sends them (a `[midi:keyon N M]` bargraph: key N on channel M, its value the velocity, 0 its
+// end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
+// controls), at the song's place — a loop or a jump lands on the right step.
+declare name "Tristep";
+declare version "0.1.1";
+declare author "FaustWave";
+declare license "CC0-1.0";
+declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
+import("stdfaust.lib");
+
+STEPS = 16;
+TRACKS = 16;
+KEYS = 128;
+
+// ---- the host's transport -----------------------------------------------------------------------------------------
+play = checkbox("h:sync/play[midi:start][midi:stop]");
+clock = checkbox("h:sync/clock[midi:clock]");
+songpos = hslider("h:sync/songpos[midi:songpos]", 0, 0, 1e9, 0.0001);
+tick = (clock != clock') * play;
+// between two ticks (six a sixteenth): how far on, so a gate ends inside its step, not on a tick
+since = (*(1 - tick) : +(1)) ~ _;
+interval = since' : ba.sAndH(tick);
+between = ba.if(interval > 0, min((since - 1) / max(1, interval), 0.999), 0);
+
+// a selection as a sum — each value times (index == its place): cheaper than ba.selectn's nested ifs
+sel(n, i) = par(k, n, *(int(i) == k)) :> _;
+
+// a sequencer's place: its step (from the song's place — a control, once a block) and how far into it (0..1)
+place(len) = int(floor(songpos + 0.01)) % int(max(1, len)), ma.frac(songpos + between / 6);
+
+// ---- SEQ1, SEQ2 -----------------------------------------------------------------------------------------------------
+// each step: on, pitch (semitones from the root), velocity, gate (% of the step; 100 ties into the next)
+sequencer(c) = environment {
+  root = nentry("h:[%c]SEQ%c/[1]root", 48, 24, 84, 1);
+  len = hslider("h:[%c]SEQ%c/[2]length[device:steps:SEQ%c]", STEPS, 1, STEPS, 1);
+  ons = par(i, STEPS, checkbox("h:[%c]SEQ%c/v:[3]steps/h:on/%2i[device:steps:SEQ%c]"));
+  pitch = par(i, STEPS, hslider("h:[%c]SEQ%c/v:[3]steps/h:pitch/%2i", 0, -24, 24, 1));
+  velocity = par(i, STEPS, hslider("h:[%c]SEQ%c/v:[3]steps/h:velocity/%2i", 100, 1, 127, 1));
+  gate = par(i, STEPS, hslider("h:[%c]SEQ%c/v:[3]steps/h:gate/%2i[unit:%]", 50, 1, 100, 1));
+};
+// its note: the key and how loud (0: none) — the step's, while its gate is open
+voice(c) = place(s.len) : \(ix, fr).(
+    (s.ons : sel(STEPS, ix)), (s.pitch : sel(STEPS, ix)), (s.velocity : sel(STEPS, ix)), (s.gate : sel(STEPS, ix))
+    : \(on, p, v, g).(s.root + p, on * play * (fr < g / 100) * v / 127))
+with { s = sequencer(c); };
+// each key on the sequencer's channel: its velocity while the note sounds there, 0 else
+notes(c) = voice(c) : \(key, vel).(par(m, KEYS, (key == m) * vel : hbargraph("v:notes%c/n%m[midi:keyon %m %c][hidden:1]", 0, 1)) :> _);
+marker(c) = (int(floor(songpos + 0.01)) % int(max(1, sequencer(c).len)) + 1) * play : hbargraph("h:[%c]SEQ%c/v:[3]steps/[0]step[device:steps:SEQ%c]", 0, STEPS);
+
+// ---- DRUM -----------------------------------------------------------------------------------------------------------
+// sixteen tracks — keys 36–51 on channel 10 —, each sixteen steps and its velocity; one length for all
+dlen = hslider("h:[3]DRUM/[1]length[device:steps:DRUM]", STEPS, 1, STEPS, 1);
+track(t) = place(dlen) : \(ix, fr).((row : sel(STEPS, ix)) * play * (fr < 0.5) * vel / 127)
+with {
+  row = par(i, STEPS, checkbox("h:[3]DRUM/v:[2]tracks/h:T%2t/%2i[device:steps:DRUM]"));
+  vel = hslider("h:[3]DRUM/h:[3]velocity/T%2t", 100, 1, 127, 1);
+};
+drums = par(t, TRACKS, track(t) : hbargraph("v:drumnotes/d%t[midi:keyon %k 10][hidden:1]", 0, 1) with { k = 36 + t; }) :> _;
+dmarker = (int(floor(songpos + 0.01)) % int(max(1, dlen)) + 1) * play : hbargraph("h:[3]DRUM/v:[2]tracks/[0]step[device:steps:DRUM]", 0, STEPS);
+
+process = attach(attach(attach(attach(attach(attach(0, notes(1)), notes(2)), drums), marker(1)), marker(2)), dmarker);

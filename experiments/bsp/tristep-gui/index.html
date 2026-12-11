@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tristep</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <section class="left">
+    <div class="logo">TRISTEP</div>
+    <div class="leds"><span><i id="led-play"></i>PLAY</span><span><i class="on"></i>HOST</span></div>
+    <div class="lcd big"><b id="tempo">---</b><small>TEMPO</small></div>
+    <div class="root"><span>ROOT</span><button id="root-dn">&lsaquo;</button><b id="root">C3</b><button id="root-up">&rsaquo;</button></div>
+    <div class="help">click a step: on/off<br>drag a knob: its value<br>a pad: the selected step's note (SEQ) · the track (DRUM)</div>
+  </section>
+  <section class="mid" id="tracks"></section>
+  <section class="right">
+    <div class="knobs" id="knobs"></div>
+    <div class="steps" id="steps"></div>
+    <div class="pads" id="pads"></div>
+  </section>
+</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

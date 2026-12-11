@@ -1,0 +1,194 @@
+// Tristep's own page: the hardware's face — three sequencer strips, sixteen knobs, sixteen steps, sixteen pads —
+// talking to the plugin through faustwasm-webclap's gui.
+import { connect } from '@faustwave/faustwasm-webclap/gui';
+
+const plugin = await connect();
+const D = plugin.description;
+const $ = (id) => document.getElementById(id);
+const N = 16;
+
+// ---------- the plugin's controls, by their path (spaces left out: "T 0", "T_0" are T0) ----------
+const norm = (path) => path.replace(/[\s_]+/g, '').replace(/^Tristep\//, '');
+const byPath = new Map(D.params.map((p) => [norm(p.path), p]));
+const P = (path) => { const p = byPath.get(path); if (!p) throw new Error(`no control ${path}`); return p; };
+const bgIndex = new Map(D.bargraphs.map((b, i) => [norm(b.path), i]));
+
+const TRACKS = [
+  { name: 'SEQUENCER 1', key: 'SEQ1', color: 'var(--seq1)', modes: ['pitch', 'velocity', 'gate'] },
+  { name: 'SEQUENCER 2', key: 'SEQ2', color: 'var(--seq2)', modes: ['pitch', 'velocity', 'gate'] },
+  { name: 'DRUM', key: 'DRUM', color: 'var(--drum)', modes: ['velocity'] },
+];
+for (const t of TRACKS) {
+  t.len = P(`${t.key}/length`);
+  t.marker = bgIndex.get(t.key === 'DRUM' ? 'DRUM/tracks/step' : `${t.key}/steps/step`);
+  t.mode = 0;
+}
+
+// ---------- what we show: the plugin's values, our own hand's ahead of its answer ----------
+const vals = new Map(D.params.map((p) => [p.id, p.init]));
+const mine = new Map();
+let bars = [], playing = false, tempo = 0;
+plugin.onState((s) => {
+  const now = performance.now();
+  for (const [id, v] of s.values) if (!(mine.get(id) > now - 400)) vals.set(id, v);
+  bars = s.bargraphs; playing = s.playing; tempo = s.tempo;
+  draw();
+});
+const val = (p) => vals.get(p.id);
+function put(p, v) {
+  v = Math.min(p.max, Math.max(p.min, Math.round(v / (p.step || 1)) * (p.step || 1)));
+  plugin.set(p.id, v); vals.set(p.id, v); mine.set(p.id, performance.now()); draw();
+}
+function tap(p, v) { plugin.begin(p.id); put(p, v); plugin.end(p.id); }
+
+let cur = 0;          // the strip selected
+let drumTrack = 0;    // DRUM: the track the steps show
+const selStep = [0, 0]; // SEQ1, SEQ2: the step a pad sets the note of
+
+// what the steps, knobs and pads of the selected strip are
+const stepParam = (i) => (cur === 2 ? P(`DRUM/tracks/T${drumTrack}/${i}`) : P(`${TRACKS[cur].key}/steps/on/${i}`));
+const knobParam = (i) => (cur === 2 ? P(`DRUM/velocity/T${i}`) : P(`${TRACKS[cur].key}/steps/${TRACKS[cur].modes[TRACKS[cur].mode]}/${i}`));
+
+// ---------- the strips ----------
+const strips = TRACKS.map((t, k) => {
+  const el = document.createElement('div');
+  el.className = 'track'; el.style.background = t.color;
+  el.innerHTML = `<div class="row"><div class="lcd"><b></b></div><div class="modes">${t.modes.map((m) => `<span data-m="${m}"><i></i>${m === 'velocity' ? 'VELO' : m.toUpperCase()}</span>`).join('')}</div></div>
+    <div class="row"><button class="arrow" data-d="-1">&lsaquo;</button><button class="arrow" data-d="1">&rsaquo;</button><span style="color:#fff;font-size:9px">LENGTH</span></div>
+    <div class="row"><button class="name">${t.name}</button></div>`;
+  el.addEventListener('click', (e) => {
+    const d = e.target.closest('[data-d]'), m = e.target.closest('[data-m]');
+    if (d) tap(t.len, val(t.len) + Number(d.dataset.d));
+    if (m) t.mode = t.modes.indexOf(m.dataset.m);
+    cur = k; draw();
+  });
+  $('tracks').append(el);
+  return el;
+});
+
+// ---------- knobs ----------
+const ARC = 270, R = 22;
+const polar = (a) => [29 + R * Math.sin(a), 29 - R * Math.cos(a)];
+const arc = (from, to) => {
+  const [x0, y0] = polar(from), [x1, y1] = polar(to);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${R} ${R} 0 ${to - from > Math.PI ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+};
+const knobs = Array.from({ length: N }, (_, i) => {
+  const el = document.createElement('div');
+  el.className = 'knob';
+  el.innerHTML = `<svg viewBox="0 0 58 58"><path class="track-arc" fill="none" stroke="#c4c9cd" stroke-width="4" stroke-linecap="round"/><path class="val-arc" fill="none" stroke-width="4" stroke-linecap="round"/><circle cx="29" cy="29" r="16" fill="var(--knob)" stroke="var(--knob-hi)" stroke-width="2"/><line class="ptr" x1="29" y1="29" x2="29" y2="15" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg><span class="v"></span><span class="n">${i + 1}</span>`;
+  el.querySelector('.track-arc').setAttribute('d', arc(-ARC / 2 * Math.PI / 180, ARC / 2 * Math.PI / 180));
+  el.addEventListener('pointerdown', (e) => {
+    const p = knobParam(i), y0 = e.clientY, v0 = val(p);
+    el.setPointerCapture(e.pointerId); plugin.begin(p.id);
+    const move = (m) => put(p, v0 + ((y0 - m.clientY) / 150) * (p.max - p.min));
+    const up = () => { plugin.end(p.id); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
+  });
+  el.addEventListener('dblclick', () => { const p = knobParam(i); tap(p, p.init); });
+  $('knobs').append(el);
+  return el;
+});
+
+// ---------- steps ----------
+const steps = Array.from({ length: N }, (_, i) => {
+  const el = document.createElement('button');
+  el.className = 'step'; el.textContent = i + 1;
+  el.addEventListener('click', () => {
+    if (cur < 2) selStep[cur] = i;
+    const p = stepParam(i); tap(p, val(p) > 0.5 ? 0 : 1);
+  });
+  $('steps').append(el);
+  return el;
+});
+
+// ---------- pads: SEQ — an octave of keys (the selected step's note); DRUM — the sixteen tracks ----------
+// the hardware's pads: the black keys above, the white below
+const TOP = [1, 3, null, 6, 8, 10, null, null], BOTTOM = [0, 2, 4, 5, 7, 9, 11, 12];
+const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const noteName = (m) => NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+const pads = Array.from({ length: N }, (_, k) => {
+  const el = document.createElement('button');
+  el.className = 'pad';
+  el.addEventListener('click', () => {
+    if (cur === 2) { drumTrack = k; draw(); return; }
+    const semi = (k < 8 ? TOP : BOTTOM)[k % 8];
+    if (semi === null) return;
+    const t = TRACKS[cur], root = val(P(`${t.key}/root`));
+    const old = val(P(`${t.key}/steps/pitch/${selStep[cur]}`));
+    // the pad's key in the octave the step is in now
+    const oct = Math.floor((root + old) / 12) * 12;
+    tap(P(`${t.key}/steps/pitch/${selStep[cur]}`), oct + semi - root);
+  });
+  $('pads').append(el);
+  return el;
+});
+const DRUM_NAMES = ['BD', 'RS', 'SD', 'CP', 'SD2', 'LT', 'CH', 'LT2', 'PH', 'MT', 'OH', 'MT2', 'HT', 'CR', 'HT2', 'RD'];
+
+// the root: the selected melodic strip's
+const rootStep = (d) => { if (cur < 2) { const p = P(`${TRACKS[cur].key}/root`); tap(p, val(p) + d); } };
+$('root-dn').onclick = () => rootStep(-1);
+$('root-up').onclick = () => rootStep(1);
+
+// ---------- drawing ----------
+const notesOf = (ch) => D.bargraphs.map((b, i) => [norm(b.path), i]).filter(([p]) => p.startsWith(`notes${ch}/`));
+const NOTE_BG = [notesOf(1), notesOf(2)];
+const DRUM_BG = Array.from({ length: N }, (_, t) => bgIndex.get(`drumnotes/d${t}`));
+function sounding(c) { for (const [p, i] of NOTE_BG[c]) if (bars[i] > 0) return Number(p.slice(p.indexOf('/n') + 2)); return -1; }
+
+let queued = false;
+function draw() { if (!queued) { queued = true; requestAnimationFrame(paint); } }
+function paint() {
+  queued = false;
+  const t = TRACKS[cur];
+  $('tempo').textContent = tempo > 0 ? Math.round(tempo) : '---';
+  $('led-play').className = playing ? 'on' : '';
+  $('root').textContent = cur < 2 ? noteName(val(P(`${t.key}/root`))) : '--';
+  document.documentElement.style.setProperty('--c', t.color);
+
+  TRACKS.forEach((tr, k) => {
+    const el = strips[k];
+    el.classList.toggle('sel', k === cur);
+    el.querySelector('.lcd b').textContent = String(Math.round(val(tr.len))).padStart(2, ' ');
+    el.querySelectorAll('[data-m]').forEach((m) => m.classList.toggle('on', m.dataset.m === tr.modes[tr.mode]));
+  });
+
+  const len = Math.round(val(t.len)), now = playing ? Math.round(bars[t.marker] || 0) - 1 : -1;
+  steps.forEach((el, i) => {
+    el.classList.toggle('on', val(stepParam(i)) > 0.5);
+    el.classList.toggle('now', i === now);
+    el.classList.toggle('sel', cur < 2 && i === selStep[cur]);
+    el.classList.toggle('off', i >= len);
+    el.style.setProperty('--c', t.color);
+  });
+
+  knobs.forEach((el, i) => {
+    const p = knobParam(i), v = val(p), f = (v - p.min) / (p.max - p.min || 1);
+    const a0 = -ARC / 2 * Math.PI / 180, a = a0 + f * ARC * Math.PI / 180;
+    el.querySelector('.val-arc').setAttribute('d', f > 0.005 ? arc(a0, a) : '');
+    el.querySelector('.val-arc').setAttribute('stroke', t.color);
+    el.querySelector('.ptr').setAttribute('transform', `rotate(${(a * 180) / Math.PI} 29 29)`);
+    const mode = t.modes[t.mode];
+    el.querySelector('.v').textContent = cur === 2 ? v : mode === 'pitch' ? noteName(val(P(`${t.key}/root`)) + v) : mode === 'gate' ? `${v}%` : v;
+    el.querySelector('.n').textContent = cur === 2 ? DRUM_NAMES[i] : i + 1;
+  });
+
+  const playingKey = cur < 2 ? sounding(cur) : -1;
+  const selKey = cur < 2 ? val(P(`${t.key}/root`)) + val(P(`${t.key}/steps/pitch/${selStep[cur]}`)) : -1;
+  pads.forEach((el, k) => {
+    el.style.setProperty('--c', t.color);
+    if (cur === 2) {
+      el.classList.remove('empty');
+      el.textContent = DRUM_NAMES[k];
+      el.classList.toggle('sel', k === drumTrack);
+      el.classList.toggle('hit', bars[DRUM_BG[k]] > 0);
+      return;
+    }
+    const semi = (k < 8 ? TOP : BOTTOM)[k % 8];
+    el.classList.toggle('empty', semi === null);
+    el.textContent = semi === null ? '' : NAMES[semi % 12];
+    el.classList.toggle('sel', semi !== null && ((selKey % 12) + 12) % 12 === semi % 12 && (semi !== 12 || false));
+    el.classList.toggle('hit', semi !== null && playingKey >= 0 && playingKey % 12 === semi % 12 && semi !== 12);
+  });
+}
+draw();

@@ -1,0 +1,56 @@
+/* Tristep: the hardware's face — a pale case, three coloured sequencer strips, red seven-segment displays. */
+:root {
+  --case: #eceeef; --panel: #dcdfe1; --edge: #b9bec2; --ink: #2b2f33; --dim: #7d858c;
+  --knob: #3d454c; --knob-hi: #59636b; --lcd: #17191b; --red: #ff3b30;
+  --seq1: #1fae8b; --seq2: #f08a1c; --drum: #9b4fb0;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 100%; height: 100%; background: var(--case); color: var(--ink); font: 500 11px/1.2 "Helvetica Neue", Arial, sans-serif; user-select: none; overflow: hidden; }
+#app { display: grid; grid-template-columns: 250px 180px 1fr; height: 100%; }
+button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--edge); border-radius: 4px; cursor: pointer; box-shadow: 0 1px 0 #fff inset, 0 1px 2px rgba(0,0,0,.15); }
+button:active { transform: translateY(1px); }
+
+.left { padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+.logo { font: 700 26px/1 Arial, sans-serif; letter-spacing: 3px; color: var(--ink); }
+.leds { display: flex; gap: 14px; color: var(--dim); }
+.leds i { display: inline-block; width: 10px; height: 6px; margin-right: 4px; background: #555; border-radius: 1px; vertical-align: middle; }
+.leds i.on { background: var(--red); box-shadow: 0 0 6px var(--red); }
+.lcd { background: var(--lcd); border-radius: 6px; padding: 10px 12px; display: flex; align-items: baseline; justify-content: space-between; }
+.lcd b { font: 400 30px/1 "DSEG7 Classic", "Courier New", monospace; color: var(--red); text-shadow: 0 0 8px rgba(255,59,48,.6); letter-spacing: 2px; }
+.lcd small { color: #8a9096; font-size: 9px; letter-spacing: 1px; }
+.lcd.big b { font-size: 40px; }
+.root { display: flex; align-items: center; gap: 8px; color: var(--dim); }
+.root b { min-width: 44px; text-align: center; font-size: 15px; color: var(--ink); }
+.root button { width: 30px; height: 24px; }
+.help { color: var(--dim); line-height: 1.6; margin-top: auto; }
+
+.mid { display: flex; flex-direction: column; }
+.track { flex: 1; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; opacity: .8; cursor: pointer; }
+.track.sel { opacity: 1; box-shadow: inset 4px 0 0 rgba(255,255,255,.85); }
+.track .row { display: flex; gap: 8px; align-items: center; }
+.track .lcd { flex: 1; padding: 6px 10px; }
+.track .lcd b { font-size: 26px; }
+.track .modes { display: flex; flex-direction: column; gap: 3px; color: #fff; font-size: 9px; letter-spacing: 1px; }
+.track .modes span { cursor: pointer; }
+.track .modes i { display: inline-block; width: 12px; height: 6px; margin-right: 5px; background: rgba(0,0,0,.35); vertical-align: middle; }
+.track .modes .on i { background: #fff; box-shadow: 0 0 5px #fff; }
+.track .name { flex: 1; height: 26px; letter-spacing: 1px; }
+.track .arrow { width: 34px; height: 22px; }
+
+.right { padding: 14px 18px; display: flex; flex-direction: column; gap: 14px; }
+.knobs { background: var(--panel); border-radius: 8px; padding: 12px 18px; display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px 0; }
+.knob { display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: ns-resize; }
+.knob svg { width: 58px; height: 58px; }
+.knob .v { font-size: 10px; color: var(--ink); min-height: 12px; }
+.knob .n { font-size: 9px; color: var(--dim); }
+.steps { display: grid; grid-template-columns: repeat(16, 1fr); gap: 8px; }
+.step { height: 40px; position: relative; }
+.step.on { background: var(--c); color: #fff; border-color: rgba(0,0,0,.2); }
+.step.now { outline: 3px solid var(--ink); outline-offset: 1px; }
+.step.sel { box-shadow: 0 0 0 2px #fff inset, 0 0 0 4px var(--c) inset; }
+.step.off { opacity: .35; }
+.pads { display: grid; grid-template-columns: repeat(8, 1fr); gap: 10px 14px; flex: 1; }
+.pad { border-radius: 6px; background: #d3d6d9; border: 1px solid var(--edge); display: flex; align-items: flex-end; padding: 6px 8px; color: var(--dim); font-size: 10px; min-height: 56px; }
+.pad.empty { visibility: hidden; }
+.pad.sel { border: 2px solid var(--c); color: var(--ink); }
+.pad.hit { background: var(--c); color: #fff; box-shadow: 0 0 14px var(--c); }
