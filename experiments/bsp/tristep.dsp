@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.3.1";
+declare version "0.4.0";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -70,15 +70,15 @@ notes(c) = voice(c) : \(key, vel).(par(m, KEYS, (key == m) * vel : hbargraph("v:
 marker(c) = (int(floor(songpos + 0.01)) % int(max(1, sequencer(c).len)) + 1) * play : hbargraph("h:[%c]SEQ%c/v:[3]steps/[0]step[device:steps:SEQ%c]", 0, STEPS);
 
 // ---- DRUM -----------------------------------------------------------------------------------------------------------
-// sixteen tracks on channel 10, each sixteen steps, its velocity and its key (General MIDI's 36–51 at first);
+// sixteen tracks on channel 10, each sixteen steps (each with its velocity, as on the hardware) and its key (General MIDI's 36–51 at first);
 // one length for all; the whole sequencer muted, or a track
 dlen = hslider("h:[3]DRUM/[1]length[device:steps:DRUM]", STEPS, 1, STEPS, 1);
 dmute = checkbox("h:[3]DRUM/[2]mute");
-track(t) = place(dlen, 20) : \(ix, fr).((row : sel(STEPS, ix)) * play * (1 - dmute) * (1 - tmute) * chance(30 + t) * sounds(fr, 0.5) * vel / 127)
+track(t) = place(dlen, 20) : \(ix, fr).((row : sel(STEPS, ix)) * play * (1 - dmute) * (1 - tmute) * chance(30 + t) * sounds(fr, 0.5) * (vels : sel(STEPS, ix)) / 127)
 with {
   tmute = checkbox("h:[3]DRUM/h:[5]mute/T%2t");
   row = par(i, STEPS, checkbox("h:[3]DRUM/v:[2]tracks/h:T%2t/%2i[device:steps:DRUM]"));
-  vel = hslider("h:[3]DRUM/h:[3]velocity/T%2t", 100, 1, 127, 1);
+  vels = par(i, STEPS, hslider("h:[3]DRUM/v:[3]velocity/h:T%2t/%2i", 100, 1, 127, 1));
 };
 dkey(t) = nentry("h:[3]DRUM/h:[4]note/T%2t", 36 + t, 0, 127, 1);
 // each key on channel 10: the loudest track that plays it now, 0 when none does

@@ -106,16 +106,16 @@ test('DRUM: a track\'s note knob sets its key', { timeout: 20000 }, async () => 
 
 test('DRUM: two tracks on one key play one note, the louder', { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('DRUM/tracks/T0/0', 1); p.set('DRUM/velocity/T0', 40);
-  p.set('DRUM/tracks/T1/0', 1); p.set('DRUM/note/T1', 36); p.set('DRUM/velocity/T1', 120);
+  p.set('DRUM/tracks/T0/0', 1); p.set('DRUM/velocity/T0/0', 40);
+  p.set('DRUM/tracks/T1/0', 1); p.set('DRUM/note/T1', 36); p.set('DRUM/velocity/T1/0', 120);
   const n = ons(p.play(2));
   assert.equal(n.length, 1);
   assert.ok(Math.abs(n[0].vel - 120 / 127) < 0.01, `velocity ${n[0].vel}`);
 });
 
-test('DRUM: a track\'s velocity, and the length looping all tracks', { timeout: 20000 }, async () => {
+test("DRUM: a step's velocity, and the length looping all tracks", { timeout: 20000 }, async () => {
   const p = await plugin();
-  p.set('DRUM/tracks/T0/0', 1); p.set('DRUM/velocity/T0', 30); p.set('DRUM/length', 8);
+  p.set('DRUM/tracks/T0/0', 1); p.set('DRUM/velocity/T0/0', 30); p.set('DRUM/length', 8);
   const n = ons(p.play(16));
   assert.equal(n.length, 2);
   near(n[1].at, 8, 'second round');
@@ -224,4 +224,15 @@ test('RANDOMNESS keeps within the length', { timeout: 20000 }, async () => {
   const steps = ons(p.play(32)).map((x) => x.key - 48);
   assert.ok(steps.every((s) => s < 4), `steps: ${steps}`);
   assert.ok(new Set(steps).size > 1, 'more than one step');
+});
+
+test('DRUM: each step its own velocity, each track its own steps\' velocities', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  for (const s of [0, 4, 8]) { p.set(`DRUM/tracks/T0/${s}`, 1); p.set(`DRUM/tracks/T2/${s}`, 1); }
+  p.set('DRUM/velocity/T0/0', 127); p.set('DRUM/velocity/T0/4', 64); p.set('DRUM/velocity/T0/8', 20);
+  p.set('DRUM/velocity/T2/4', 10);
+  const n = ons(p.play(12));
+  const vel = (key) => n.filter((x) => x.key === key).map((x) => Math.round(x.vel * 127));
+  assert.deepEqual(vel(36), [127, 64, 20]);
+  assert.deepEqual(vel(38), [100, 10, 100]);
 });

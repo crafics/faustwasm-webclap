@@ -48,7 +48,8 @@ const selStep = [0, 0]; // SEQ1, SEQ2: the step a pad sets the note of
 
 // what the steps, knobs and pads of the selected strip are
 const stepParam = (i) => (cur === 2 ? P(`DRUM/tracks/T${drumTrack}/${i}`) : P(`${TRACKS[cur].key}/steps/on/${i}`));
-const knobParam = (i) => (cur === 2 ? P(`DRUM/${TRACKS[2].modes[TRACKS[2].mode]}/T${i}`) : P(`${TRACKS[cur].key}/steps/${TRACKS[cur].modes[TRACKS[cur].mode]}/${i}`));
+// (DRUM: VELO — the selected track's sixteen steps, as on the hardware; NOTE — the sixteen tracks' keys)
+const knobParam = (i) => (cur === 2 ? (TRACKS[2].mode === 0 ? P(`DRUM/velocity/T${drumTrack}/${i}`) : P(`DRUM/note/T${i}`)) : P(`${TRACKS[cur].key}/steps/${TRACKS[cur].modes[TRACKS[cur].mode]}/${i}`));
 
 // ---------- the strips ----------
 const strips = TRACKS.map((t, k) => {
@@ -188,7 +189,7 @@ function paint() {
     paintKnob(el, p, t.color);
     const mode = t.modes[t.mode];
     el.querySelector('.v').textContent = cur === 2 ? (mode === 'note' ? noteName(v) : v) : mode === 'pitch' ? noteName(val(P(`${t.key}/root`)) + v) : mode === 'gate' ? `${v}%` : v;
-    el.querySelector('.n').textContent = cur === 2 ? drumName(i) : i + 1;
+    el.querySelector('.n').textContent = cur === 2 && mode === 'note' ? drumName(i) : i + 1;
   });
 
   for (const g of GLOBALS) { paintKnob(g.el, g.p, 'var(--red)'); g.el.querySelector('.v').textContent = `${val(g.p)}%`; }

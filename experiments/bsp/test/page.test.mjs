@@ -64,6 +64,11 @@ const noErrors = () => assert.deepEqual(errors, []);
 
 test('the page loads the version built, Lino Drum after it', T, async () => {
   await open('the page loads the version built, Lino Drum after it');
+  // (the site keeps a plugin's page a few seconds: a version published just now may show after a reload)
+  for (let i = 0; i < 5 && !(await page.locator('main').innerText()).includes(`v${VERSION}`); i++) {
+    await page.waitForTimeout(3000);
+    await open('the page loads the version built, Lino Drum after it');
+  }
   assert.match(await page.locator('main').innerText(), new RegExp(`v${VERSION.replace(/\./g, '\\.')}`), `the site shows ${VERSION} — push and publish it locally`);
   assert.match(await page.getByTestId('chain').innerText(), /Lino Drum/);
   assert.equal(await frame.locator('#knobs .knob').count(), 16);
@@ -273,5 +278,21 @@ test('PROBABILITY at 0 % silences a running beat, back at 100 % it plays', T, as
   await prob.dblclick();
   assert.ok((await loudness(2500)) > 0.05, 'it plays again at 100 %');
   await page.getByTestId('demo').first().click();
+  noErrors();
+});
+
+test('DRUM VELO: the knobs are the selected track\'s steps — each its own velocity', T, async () => {
+  await open('DRUM VELO: the knobs are the selected track\'s steps — each its own velocity');
+  await strip(2);
+  assert.deepEqual(await frame.locator('#knobs .knob .n').allInnerTexts(), Array.from({ length: 16 }, (_, i) => String(i + 1)));
+  const k5 = frame.locator('#knobs .knob').nth(4);
+  await drag(k5, 80);
+  const low = Number(await k5.locator('.v').innerText());
+  assert.ok(low < 80, `step 5 of BD: ${low}`);
+  assert.equal(await knobText(3), '100', 'step 4 keeps its own');
+  await frame.locator('.pad').nth(2).click();      // SD: its own steps' velocities
+  assert.equal(await knobText(4), '100');
+  await frame.locator('.pad').nth(0).click();      // back to BD
+  assert.equal(await knobText(4), String(low));
   noErrors();
 });
