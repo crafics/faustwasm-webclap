@@ -1,1 +1,6 @@
 out/
+min/*.dsp
+min/*.json
+min/*.wasm
+min/*.cpp
+min/*.txt
