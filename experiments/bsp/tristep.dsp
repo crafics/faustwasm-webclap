@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.5.1";
+declare version "0.6.2";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -81,6 +81,21 @@ stepNo(ck) = int(floor(songpos / ck.span + 0.001));
 sounds(fr, g) = (fr >= 0) * (fr < g);
 chance(k, n) = dice(k, n) < probability / 100;
 
+// ---- scales --------------------------------------------------------------------------------------------------------
+// a step's pitch on the scale: each of an octave's twelve semitones down to the scale's next note — chromatic, major,
+// minor, dorian, mixolydian, harmonic minor, blues (the hardware's shifted pads; its user scale not here)
+SCALES = waveform{
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+  0, 0, 2, 2, 4, 5, 5, 7, 7, 9, 9, 11,
+  0, 0, 2, 3, 3, 5, 5, 7, 8, 8, 10, 10,
+  0, 0, 2, 3, 3, 5, 5, 7, 7, 9, 10, 10,
+  0, 0, 2, 2, 4, 5, 5, 7, 7, 9, 10, 10,
+  0, 0, 2, 3, 3, 5, 5, 7, 8, 8, 8, 11,
+  0, 0, 0, 3, 3, 5, 6, 7, 7, 7, 10, 10
+};
+onScale(scale, p) = 12 * o + ((SCALES, int(scale) * 12 + int(p - 12 * o)) : rdtable)
+with { o = floor(p / 12); };
+
 // ---- SEQ1, SEQ2 -----------------------------------------------------------------------------------------------------
 // each step: on, pitch (semitones from the root), velocity, gate (% of the step; 100 ties into the next)
 sequencer(c) = environment {
@@ -92,14 +107,19 @@ sequencer(c) = environment {
   gate = par(i, STEPS, hslider("h:[%c]SEQ%c/v:[3]steps/h:gate/%2i[unit:%]", 50, 1, 100, 1));
   mute = checkbox("h:[%c]SEQ%c/[4]mute");
   ck = seqClock(c);
+  scale = nentry("h:[%c]SEQ%c/[8]scale[style:menu{'Chromatic':0;'Major':1;'Minor':2;'Dorian':3;'Mixolydian':4;'Harmonic minor':5;'Blues':6}]", 0, 0, 6, 1);
+  octave = nentry("h:[%c]SEQ%c/[9]octave", 0, -3, 3, 1);
 };
 // its note: the key and how loud (0: none) — the step's, while its gate is open
 voice(c) = place(s.len, s.ck, 3 * c) : \(ix, fr).(
     (s.ons : sel(STEPS, ix)), (s.pitch : sel(STEPS, ix)), (s.velocity : sel(STEPS, ix)), (s.gate : sel(STEPS, ix))
-    : \(on, p, v, g).(s.root + p, on * play * (1 - s.mute) * chance(3 * c + 2, stepNo(s.ck)) * sounds(fr, g / 100) * v / 127))
+    : \(on, p, v, g).(s.root + 12 * s.octave + onScale(s.scale, p), on * play * (1 - s.mute) * chance(3 * c + 2, stepNo(s.ck)) * sounds(fr, g / 100) * v / 127))
 with { s = sequencer(c); };
 // each key on the sequencer's channel: its velocity while the note sounds there, 0 else
 notes(c) = voice(c) : \(key, vel).(par(m, KEYS, (key == m) * vel : hbargraph("v:notes%c/n%m[midi:keyon %m %c][hidden:1]", 0, 1)) :> _);
+// each step's key as it plays (root, octave, scale): for the page to show — a page computes no note itself
+keys(c) = s.pitch : par(i, STEPS, \(p).(s.root + 12 * s.octave + onScale(s.scale, p)) : hbargraph("h:[%c]SEQ%c/v:keys/k%2i[hidden:1]", 0, 127)) :> _
+with { s = sequencer(c); };
 marker(c) = (place(s.len, s.ck, 3 * c) : _, !) + 1 : *(play) with { s = sequencer(c); } : hbargraph("h:[%c]SEQ%c/v:[3]steps/[0]step[device:steps:SEQ%c]", 0, STEPS);
 
 // ---- DRUM -----------------------------------------------------------------------------------------------------------
@@ -120,4 +140,4 @@ drums = par(t, TRACKS, track(t)) <: par(m, KEYS, (par(t, TRACKS, *(dkey(t) == m)
         : hbargraph("v:drumnotes/n%m[midi:keyon %m 10][hidden:1]", 0, 1)) :> _;
 dmarker = (place(dlen, dck, 20) : _, !) + 1 : *(play) : hbargraph("h:[3]DRUM/v:[2]tracks/[0]step[device:steps:DRUM]", 0, STEPS);
 
-process = attach(attach(attach(attach(attach(attach(attach(0, notes(1)), notes(2)), drums), marker(1)), marker(2)), dmarker), clock);
+process = attach(attach(attach(attach(attach(attach(attach(attach(attach(0, notes(1)), notes(2)), drums), marker(1)), marker(2)), dmarker), clock), keys(1)), keys(2));

@@ -21,6 +21,7 @@ const TRACKS = [
 for (const t of TRACKS) {
   t.len = P(`${t.key}/length`);
   t.mute = P(`${t.key}/mute`);
+  if (t.key !== 'DRUM') { t.scale = P(`${t.key}/scale`); t.octave = P(`${t.key}/octave`); }
   t.rate = P(`${t.key}/rate`); t.triplet = P(`${t.key}/triplet`); t.direction = P(`${t.key}/direction`);
   t.marker = bgIndex.get(t.key === 'DRUM' ? 'DRUM/tracks/step' : `${t.key}/steps/step`);
   t.mode = 0;
@@ -133,6 +134,8 @@ const pads = Array.from({ length: N }, (_, k) => {
     if (shift) { shifted(k); return; }
     if (cur === 2 && e.target.closest('.m')) { const p = P(`DRUM/mute/T${k}`); tap(p, val(p) > 0.5 ? 0 : 1); return; }
     if (cur === 2) { drumTrack = k; draw(); return; }
+    // OCT− and OCT+: the sequencer an octave down or up
+    if (k === 6 || k === 7) { const o = TRACKS[cur].octave; tap(o, val(o) + (k === 6 ? -1 : 1)); return; }
     const semi = (k < 8 ? TOP : BOTTOM)[k % 8];
     if (semi === null) return;
     const t = TRACKS[cur], root = val(P(`${t.key}/root`));
@@ -154,8 +157,12 @@ const rootStep = (d) => { if (cur < 2) { const p = P(`${TRACKS[cur].key}/root`);
 $('root-dn').onclick = () => rootStep(-1);
 $('root-up').onclick = () => rootStep(1);
 
-// SHIFT, as on the hardware: the lower pads the strip's direction, triplets and rate; Random above, first
-const SHIFTED = ['RANDOM', null, null, null, null, null, null, null, 'FORWARD', 'REVERSE', 'ALTERNATE', 'TRIPLET', '1/4', '1/8', '1/16', '1/32'];
+// SHIFT, as on the hardware: the upper pads the melodic strip's scale (Random where the hardware's user scale is), the
+// lower ones its direction, triplets and rate
+const SCALE_NAMES = ['CHROMATIC', 'MAJOR', 'MINOR', 'DORIAN', 'MIXOLYDIAN', 'HARM MINOR', 'BLUES'];
+const SHIFTED = [...SCALE_NAMES, 'RANDOM', 'FORWARD', 'REVERSE', 'ALTERNATE', 'TRIPLET', '1/4', '1/8', '1/16', '1/32'];
+const SCALE_OF = Object.fromEntries(SCALE_NAMES.map((n, i) => [n, i]));
+const SCALE_SHORT = ['', ' MAJ', ' MIN', ' DOR', ' MIX', ' HMIN', ' BLUES'];
 const DIRECTION_OF = { FORWARD: 0, REVERSE: 1, ALTERNATE: 2, RANDOM: 3 };
 const RATE_OF = { '1/4': 0, '1/8': 1, '1/16': 2, '1/32': 3 };
 function shifted(k) {
@@ -163,14 +170,17 @@ function shifted(k) {
   if (what in DIRECTION_OF) tap(t.direction, DIRECTION_OF[what]);
   else if (what in RATE_OF) tap(t.rate, RATE_OF[what]);
   else if (what === 'TRIPLET') tap(t.triplet, val(t.triplet) > 0.5 ? 0 : 1);
+  else if (what in SCALE_OF && t.scale) tap(t.scale, SCALE_OF[what]);
 }
 $('shift').onclick = () => { shift = !shift; draw(); };
 const ARROWS = ['▶', '◀', '⇄', '?'];
-const rateText = (t) => `${['1/4', '1/8', '1/16', '1/32'][val(t.rate)]}${val(t.triplet) > 0.5 ? 'T' : ''} ${ARROWS[val(t.direction)]}`;
+const rateText = (t) => `${['1/4', '1/8', '1/16', '1/32'][val(t.rate)]}${val(t.triplet) > 0.5 ? 'T' : ''} ${ARROWS[val(t.direction)]}${t.scale ? SCALE_SHORT[val(t.scale)] : ''}`;
 
 // ---------- drawing ----------
 const notesOf = (ch) => D.bargraphs.map((b, i) => [norm(b.path), i]).filter(([p]) => p.startsWith(`notes${ch}/`));
 const NOTE_BG = [notesOf(1), notesOf(2)];
+// each melodic step's key as it plays — Faust's (root, octave, scale): the page computes no note
+const keyOf = (c, i) => Math.round(bars[bgIndex.get(`SEQ${c + 1}/keys/k${i}`)] ?? 0);
 const DRUM_BG = Array.from({ length: 128 }, (_, m) => bgIndex.get(`drumnotes/n${m}`));
 function sounding(c) { for (const [p, i] of NOTE_BG[c]) if (bars[i] > 0) return Number(p.slice(p.indexOf('/n') + 2)); return -1; }
 
@@ -182,7 +192,8 @@ function paint() {
   $('tempo').textContent = tempo > 0 ? Math.round(tempo) : '---';
   $('led-play').className = playing ? 'on' : '';
   $('shift').classList.toggle('on', shift);
-  $('root').textContent = cur < 2 ? noteName(val(P(`${t.key}/root`))) : '--';
+  const oct = cur < 2 ? val(t.octave) : 0;
+  $('root').textContent = cur < 2 ? noteName(val(P(`${t.key}/root`))) + (oct ? ` ${oct > 0 ? '+' : ''}${oct}` : '') : '--';
   document.documentElement.style.setProperty('--c', t.color);
 
   TRACKS.forEach((tr, k) => {
@@ -207,24 +218,24 @@ function paint() {
     const p = knobParam(i), v = val(p);
     paintKnob(el, p, t.color);
     const mode = t.modes[t.mode];
-    el.querySelector('.v').textContent = cur === 2 ? (mode === 'note' ? noteName(v) : v) : mode === 'pitch' ? noteName(val(P(`${t.key}/root`)) + v) : mode === 'gate' ? `${v}%` : v;
+    el.querySelector('.v').textContent = cur === 2 ? (mode === 'note' ? noteName(v) : v) : mode === 'pitch' ? noteName(keyOf(cur, i)) : mode === 'gate' ? `${v}%` : v;
     el.querySelector('.n').textContent = cur === 2 && mode === 'note' ? drumName(i) : i + 1;
   });
 
   for (const g of GLOBALS) { paintKnob(g.el, g.p, 'var(--red)'); g.el.querySelector('.v').textContent = `${val(g.p)}%`; }
 
   const playingKey = cur < 2 ? sounding(cur) : -1;
-  const selKey = cur < 2 ? val(P(`${t.key}/root`)) + val(P(`${t.key}/steps/pitch/${selStep[cur]}`)) : -1;
+  const selKey = cur < 2 ? keyOf(cur, selStep[cur]) : -1;
   pads.forEach((el, k) => {
     el.style.setProperty('--c', t.color);
     el.classList.toggle('drum', cur === 2 && !shift);
     el.classList.toggle('shifted', shift);
     if (shift) {
       const what = SHIFTED[k];
-      el.classList.toggle('empty', what === null);
       el.classList.remove('muted', 'hit');
       el.querySelector('.lbl').textContent = what ?? '';
-      el.classList.toggle('sel', (what in DIRECTION_OF && val(t.direction) === DIRECTION_OF[what]) || (what in RATE_OF && val(t.rate) === RATE_OF[what]) || (what === 'TRIPLET' && val(t.triplet) > 0.5));
+      el.classList.toggle('empty', what === null || (cur === 2 && what in SCALE_OF));
+      el.classList.toggle('sel', (what in SCALE_OF && t.scale && val(t.scale) === SCALE_OF[what]) || (what in DIRECTION_OF && val(t.direction) === DIRECTION_OF[what]) || (what in RATE_OF && val(t.rate) === RATE_OF[what]) || (what === 'TRIPLET' && val(t.triplet) > 0.5));
       return;
     }
     if (cur === 2) {
@@ -233,6 +244,11 @@ function paint() {
       el.classList.toggle('muted', val(P(`DRUM/mute/T${k}`)) > 0.5);
       el.classList.toggle('sel', k === drumTrack);
       el.classList.toggle('hit', bars[DRUM_BG[drumKey(k)]] > 0);
+      return;
+    }
+    if (k === 6 || k === 7) {
+      el.classList.remove('empty', 'muted', 'hit', 'sel');
+      el.querySelector('.lbl').textContent = k === 6 ? 'OCT−' : 'OCT+';
       return;
     }
     const semi = (k < 8 ? TOP : BOTTOM)[k % 8];

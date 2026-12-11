@@ -316,3 +316,50 @@ test('SWING at another rate: every second step late, by a part of its own length
   const at = ons(p.play(8)).map((x) => x.at);
   near(at[0], 0, 'step 1'); near(at[1], 3, 'step 2: an eighth late by half an eighth'); near(at[2], 4, 'step 3');
 });
+
+// ---- scales and octaves ---------------------------------------------------------------------------------------------
+/** The twelve semitones of an octave (and a step below and above it) as SEQ1 plays them in a scale. */
+async function inScale(scale, pitches) {
+  const p = await plugin();
+  pitches.forEach((x, s) => { p.set(`SEQ1/steps/on/${s}`, 1); p.set(`SEQ1/steps/pitch/${s}`, x); });
+  p.set('SEQ1/length', pitches.length); p.set('SEQ1/scale', scale);
+  return ons(p.play(pitches.length)).map((x) => x.key - 48);
+}
+const OCTAVE = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+test('SCALE: chromatic plays every semitone', { timeout: 20000 }, async () => {
+  assert.deepEqual(await inScale(0, OCTAVE), OCTAVE);
+});
+
+test('SCALE: each scale sets a semitone off it down to its next note', { timeout: 30000 }, async () => {
+  const want = {
+    1: [0, 0, 2, 2, 4, 5, 5, 7, 7, 9, 9, 11],     // major
+    2: [0, 0, 2, 3, 3, 5, 5, 7, 8, 8, 10, 10],    // minor
+    3: [0, 0, 2, 3, 3, 5, 5, 7, 7, 9, 10, 10],    // dorian
+    4: [0, 0, 2, 2, 4, 5, 5, 7, 7, 9, 10, 10],    // mixolydian
+    5: [0, 0, 2, 3, 3, 5, 5, 7, 8, 8, 8, 11],     // harmonic minor
+    6: [0, 0, 0, 3, 3, 5, 6, 7, 7, 7, 10, 10],    // blues
+  };
+  for (const [scale, keys] of Object.entries(want)) assert.deepEqual(await inScale(Number(scale), OCTAVE), keys, `scale ${scale}`);
+});
+
+test('SCALE: below the root and an octave up the scale holds too', { timeout: 20000 }, async () => {
+  // minor: B below the root is B♭, C# an octave up is C, E two octaves down is E♭
+  assert.deepEqual(await inScale(2, [-1, 13, -20]), [-2, 12, -21]);
+});
+
+test('OCTAVE: a sequencer an octave up or two down — the other one stays, the drums too', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('SEQ1/steps/on/0', 1); p.set('SEQ2/steps/on/0', 1); p.set('DRUM/tracks/T0/0', 1);
+  p.set('SEQ1/octave', 1); p.set('SEQ2/octave', -2);
+  const n = ons(p.play(2));
+  assert.deepEqual(n.map((x) => [x.ch, x.key]).sort((a, b) => a[0] - b[0]), [[1, 60], [2, 24], [10, 36]]);
+});
+
+test('SCALE is a sequencer\'s own: SEQ2 stays chromatic', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  p.set('SEQ1/steps/on/0', 1); p.set('SEQ1/steps/pitch/0', 1);
+  p.set('SEQ2/steps/on/0', 1); p.set('SEQ2/steps/pitch/0', 1);
+  p.set('SEQ1/scale', 1);
+  assert.deepEqual(ons(p.play(2)).map((x) => [x.ch, x.key]).sort(), [[1, 48], [2, 49]]);
+});

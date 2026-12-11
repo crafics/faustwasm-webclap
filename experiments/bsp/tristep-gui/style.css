@@ -49,7 +49,7 @@ button:active { transform: translateY(1px); }
 .step.now { outline: 3px solid var(--ink); outline-offset: 1px; }
 .step.sel { box-shadow: 0 0 0 2px #fff inset, 0 0 0 4px var(--c) inset; }
 .step.off { opacity: .35; }
-.pads { display: grid; grid-template-columns: repeat(8, 1fr); gap: 10px 14px; flex: 1; }
+.pads { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px 14px; flex: 1; }
 .pad { border-radius: 6px; background: #d3d6d9; border: 1px solid var(--edge); display: flex; align-items: flex-end; padding: 6px 8px; color: var(--dim); font-size: 10px; min-height: 56px; }
 .pad.empty { visibility: hidden; }
 .pad.sel { border: 2px solid var(--c); color: var(--ink); }
@@ -70,7 +70,7 @@ button:active { transform: translateY(1px); }
 /* SHIFT and its pads; a strip's rate and direction */
 #shift { width: 70px; height: 30px; background: #1b1d20; color: #fff; letter-spacing: 1px; }
 #shift.on { background: #fff; color: #1b1d20; box-shadow: 0 0 0 2px #1b1d20 inset; }
-.pad.shifted { font-size: 9px; letter-spacing: .5px; }
+.pad.shifted { font-size: 8px; letter-spacing: 0; }
 .pad.shifted.sel { background: #1b1d20; color: #fff; border-color: #1b1d20; }
 .track .len-label { color: #fff; font-size: 9px; }
 .track .info { margin-left: auto; color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; }

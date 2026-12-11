@@ -315,7 +315,7 @@ test('SHIFT: the pads are the strip\'s rate, triplets and direction — shown on
   assert.equal(await info(0), '1/16 ▶');
   await frame.locator('#shift').click();
   assert.deepEqual((await frame.locator('.pad .lbl').allInnerTexts()).filter(Boolean),
-    ['RANDOM', 'FORWARD', 'REVERSE', 'ALTERNATE', 'TRIPLET', '1/4', '1/8', '1/16', '1/32']);
+    ['CHROMATIC', 'MAJOR', 'MINOR', 'DORIAN', 'MIXOLYDIAN', 'HARM MINOR', 'BLUES', 'RANDOM', 'FORWARD', 'REVERSE', 'ALTERNATE', 'TRIPLET', '1/4', '1/8', '1/16', '1/32']);
   await shiftPad('1/8').click();
   assert.equal(await info(0), '1/8 ▶');
   assert.match(await shiftPad('1/8').getAttribute('class'), /\bsel\b/);
@@ -355,5 +355,47 @@ test('REVERSE on the page: the running step goes backwards', T, async () => {
   await transport().click();
   const back = seen.slice(1).filter((s, i) => s === (seen[i] + 15) % 16).length;
   assert.ok(back >= seen.length - 3, `steps seen: ${seen}`);
+  noErrors();
+});
+
+test('SCALE: on SHIFT the upper pads; a step\'s note shown as the scale plays it', T, async () => {
+  await open('SCALE: on SHIFT the upper pads; a step\'s note shown as the scale plays it');
+  await step(2).click();                             // step 3, selected
+  await frame.locator('.pad').nth(10).click();       // E
+  assert.equal(await knobText(2), 'E3');
+  await frame.locator('#shift').click();
+  await shiftPad('MINOR').click();
+  assert.match(await shiftPad('MINOR').getAttribute('class'), /\bsel\b/);
+  assert.equal(await info(0), '1/16 ▶ MIN');
+  await frame.locator('#shift').click();
+  assert.equal(await knobText(2), 'D#3', 'E is no note of C minor: D#');
+  await frame.locator('#shift').click();
+  await shiftPad('CHROMATIC').click();
+  await frame.locator('#shift').click();
+  assert.equal(await knobText(2), 'E3');
+  noErrors();
+});
+
+test('OCT− and OCT+: the sequencer an octave down or up, shown at the root', T, async () => {
+  await open('OCT− and OCT+: the sequencer an octave down or up, shown at the root');
+  // (the upper row's last two pads, as on the hardware)
+  const pad = (name) => frame.locator('.pad').nth(name === 'OCT−' ? 6 : 7);
+  assert.equal(await pad('OCT+').innerText(), 'OCT+');
+  await pad('OCT+').click();
+  assert.equal(await frame.locator('#root').innerText(), 'C3 +1');
+  assert.equal(await knobText(0), 'C4');
+  await pad('OCT−').click(); await pad('OCT−').click();
+  assert.equal(await frame.locator('#root').innerText(), 'C3 -1');
+  assert.equal(await knobText(0), 'C2');
+  await strip(1);
+  assert.equal(await frame.locator('#root').innerText(), 'C3', 'SEQ2 keeps its own');
+  noErrors();
+});
+
+test('SCALE pads stand empty for DRUM', T, async () => {
+  await open('SCALE pads stand empty for DRUM');
+  await strip(2);
+  await frame.locator('#shift').click();
+  assert.equal(await frame.locator('.pad.shifted.empty').count(), 7);
   noErrors();
 });
