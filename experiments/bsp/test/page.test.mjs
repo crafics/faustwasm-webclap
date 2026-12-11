@@ -462,6 +462,7 @@ test("PATTERN on the pads: the strip's name again, then a pad — the pattern as
 test('LOOPER: the strip at 1/8 — the strip shown loops two steps; clicked again it lets go', T, async () => {
   await open('LOOPER: the strip at 1/8 — the strip shown loops two steps; clicked again it lets go');
   const zone = (name) => frame.locator('#roller button', { hasText: new RegExp(`^${name}$`) });
+  await frame.locator('#shift').click(); await step(8).click();      // SHIFT + Step 9: the Looper
   await transport().click();
   await page.waitForTimeout(600);
   await zone('1/8').click();
@@ -576,5 +577,24 @@ test('SHIFT + Knob 1 offsets the value of all active steps, SHIFT + Knob 2 sets 
   assert.equal(await knobText(3), await knobText(7));
   assert.equal(await knobText(5), '100');
   await frame.locator('#shift').click();
+  noErrors();
+});
+
+test('SHIFT + Step 9 switches the strip between Roller and Looper; the Roller repeats the step it was on', T, async () => {
+  await open('SHIFT + Step 9 switches the strip between Roller and Looper; the Roller repeats the step it was on');
+  const lit = () => frame.locator('.roller small span.on').innerText();
+  assert.equal(await lit(), 'ROLLER');
+  await frame.locator('#shift').click(); await step(8).click();
+  assert.equal(await lit(), 'LOOPER');
+  assert.deepEqual(await onSteps(), [], 'SHIFT + Step 9 sets no step');
+  await frame.locator('#shift').click(); await step(8).click();
+  assert.equal(await lit(), 'ROLLER');
+  await transport().click();
+  await page.waitForTimeout(600);
+  await frame.locator('#roller button', { hasText: /^1\/16$/ }).click();
+  const held = await runningSteps(2000);
+  assert.ok(held.length === 1, `steps seen rolling: ${held}`);
+  await frame.locator('#roller button', { hasText: /^1\/16$/ }).click();
+  await transport().click();
   noErrors();
 });

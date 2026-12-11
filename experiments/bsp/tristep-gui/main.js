@@ -51,7 +51,7 @@ let cur = 0;          // the strip selected
 let choosing = false;
 // the Roller/Looper strip: a rate clicked holds it (as a finger on the hardware's strip), clicked again lets go; it is on
 // the strip shown. On DRUM a pad held down rolls its track
-const ROLLER = P('global/roller'), ROLLER_ON = P('global/rolleron');
+const ROLLER = P('global/roller'), ROLLER_ON = P('global/rolleron'), LOOPER = P('global/rollermode');
 const ROLLS = ['1/4', '1/8', '1/16', '1/32'];
 let shift = false;    // SHIFT: the pads are the strip's rate and direction
 let drumTrack = 0;    // DRUM: the track the steps show
@@ -152,7 +152,7 @@ const steps = Array.from({ length: N }, (_, i) => {
     // LST STEP, then a step: the strip's length ends there
     if (last) { tap(TRACKS[cur].len, i + 1); last = false; draw(); return; }
     if (saving) { saveOn(cur, i); saving = false; draw(); return; }
-    if (shift) { if (i === 0) clearPattern(cur, false); if (i === 1) clearPattern(cur, true); shift = false; draw(); return; }
+    if (shift) { if (i === 0) clearPattern(cur, false); if (i === 1) clearPattern(cur, true); if (i === 8) tap(LOOPER, val(LOOPER) > 0.5 ? 0 : 1); shift = false; draw(); return; }
     if (cur < 2) selStep[cur] = i;
     const p = stepParam(i); tap(p, val(p) > 0.5 ? 0 : 1);
   });
@@ -170,7 +170,7 @@ const pads = Array.from({ length: N }, (_, k) => {
   el.className = 'pad';
   el.innerHTML = '<span class="lbl"></span><span class="m" title="mute the track">M</span>';
   el.addEventListener('pointerdown', () => {
-    if (cur === 2 && !shift && !choosing && val(ROLLER) > 0) { letGo(); held = k; tap(P(`DRUM/hold/T${k}`), 1); }
+    if (cur === 2 && !shift && !choosing && val(ROLLER) > 0 && val(LOOPER) < 0.5) { letGo(); held = k; tap(P(`DRUM/hold/T${k}`), 1); }
   });
   el.addEventListener('click', (e) => {
     if (choosing) { tap(TRACKS[cur].pattern, k); choosing = false; draw(); return; }
@@ -272,6 +272,8 @@ function paint() {
   $('last').classList.toggle('on', last);
   $('save').classList.toggle('on', saving);
   zones.forEach((z, i) => z.classList.toggle('on', val(ROLLER) === i + 1));
+  $('mode-roller').classList.toggle('on', val(LOOPER) < 0.5);
+  $('mode-looper').classList.toggle('on', val(LOOPER) > 0.5);
   const oct = cur < 2 ? val(t.octave) : 0;
   $('root').textContent = cur < 2 ? noteName(val(P(`${t.key}/root`))) + (oct ? ` ${oct > 0 ? '+' : ''}${oct}` : '') : '--';
   document.documentElement.style.setProperty('--c', t.color);

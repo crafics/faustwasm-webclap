@@ -421,10 +421,10 @@ test('PATTERNS: each sequencer its own — the drums\' patterns too', { timeout:
 
 // ---- Roller/Looper ------------------------------------------------------------------------------------------------
 /** SEQ1 numbered, played to its 6th step; then the strip touched at a rate (1 = 1/4 … 4 = 1/32). */
-async function looped(rate, on = 0) {
+async function looped(rate, on = 0, mode = 1) {
   const p = await numbered();
   p.play(5);
-  p.set('global/roller on', on); p.set('global/roller', rate);
+  p.set('global/roller mode', mode); p.set('global/roller on', on); p.set('global/roller', rate);
   return p;
 }
 
@@ -462,7 +462,8 @@ const drumStepsOf = (notes) => ons(notes).filter((x) => x.ch === 10).map((x) => 
 test('LOOPER on DRUM: its steps loop', { timeout: 20000 }, async () => {
   const p = await drumSteps();
   p.play(4);
-  p.set('global/roller on', 2); p.set('global/roller', 2);
+  p.set('global/roller mode', 1); p.set('global/roller on', 2); p.set('global/roller', 2);
+  p.set('DRUM/hold/T9', 1);                          // a pad held rolls nothing in the Looper
   assert.deepEqual(drumStepsOf(p.play(6, { from: 4 })), [4, 5, 4, 5, 4, 5]);
 });
 
@@ -484,4 +485,19 @@ test('ROLLER: a pad held does nothing while the strip is untouched', { timeout: 
   const p = await drumSteps();
   p.set('DRUM/note/T3', 70); p.set('DRUM/hold/T3', 1);
   assert.deepEqual(ons(p.play(8)).filter((x) => x.key === 70).map((x) => Math.round(x.at)), [3]);
+});
+
+test("ROLLER on SEQ1: the step it was on, again on each of the rate's notes — let go, where the song is", { timeout: 20000 }, async () => {
+  const p = await looped(3, 0, 0);                   // 1/16: the step each sixteenth
+  assert.deepEqual(stepsOf(p.play(3.5, { from: 5 })), [5, 5, 5, 5]);
+  p.set('global/roller', 0);
+  assert.deepEqual(stepsOf(p.play(2.5, { from: 8.5 })), [9, 10]);
+  const q = await looped(1, 0, 0);                   // 1/4: the step each beat
+  assert.deepEqual(ons(q.play(8, { from: 5 })).map((x) => [x.key - 48, Math.round(x.at)]), [[5, 5], [5, 9]]);
+});
+
+test('ROLLER is the strip as it begins', { timeout: 20000 }, async () => {
+  const p = await plugin();
+  const mode = p.host.params.find((x) => /roller mode/.test(x.name));
+  assert.equal(mode.init, 0);
 });

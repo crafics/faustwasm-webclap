@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.9.3";
+declare version "0.10.2";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -60,12 +60,14 @@ drumClock = environment {
   span = spanOf(rate, triplet);
 };
 // the Roller/Looper strip, as on the hardware: touched at a rate, the sequencer it is on (the strip shown on the page)
-// loops what it plays that long from the step it was on — back where the song is when let go; on DRUM with a pad held
-// it rolls that pad's track instead: a hit on each of the rate's notes
+// plays on — until let go, then where the song is — as the hardware's SHIFT + Step 9 switches it:
+// a Roller: the step it was on, again on each of the rate's notes (on DRUM a pad held: that pad's track alone)
+// a Looper: what it plays that long from the step it was on, again and again
 roller = nentry("h:[0]global/[4]roller[style:menu{'Off':0;'1/4':1;'1/8':2;'1/16':3;'1/32':4}]", 0, 0, 4, 1);
 rollerOn = nentry("h:[0]global/[5]roller on[style:menu{'SEQ1':0;'SEQ2':1;'DRUM':2}]", 0, 0, 2, 1);
+looper = nentry("h:[0]global/[6]roller mode[style:menu{'Roller':0;'Looper':1}]", 0, 0, 1, 1);
 rollerSpan = spanOf(roller - 1, 0);
-// a sequencer's loop: how many of its steps (0: none) — none while a pad rolls
+// a sequencer's roll or loop: how many of its steps (0: none) — none while a pad rolls
 loopOf(target, ck, rolling) = ba.if((roller > 0) & (rollerOn == target) & (1 - rolling), rollerSpan / ck.span, 0);
 
 // a die thrown anew on each of a sequencer's steps (0..1, held for the step)
@@ -80,11 +82,12 @@ with {
   ns = int(floor(song));
   // (how far into the step only ever grows inside it: the host's next place may lie behind the one counted on)
   frs = min(0.999, pos / ck.span - ns) : grow ~ _ with { grow(prev, x) = select2(ns != ns', max(prev, x), x); };
-  // looping: from the step it was on when the loop began, that many steps (half a one: the step twice as fast)
+  // from the step it was on when the strip was touched: the Looper that many steps (half a one: the step twice as
+  // fast), the Roller that step again, each time that many steps on
   from = floor(song) : ba.sAndH((loop > 0) & (loop' == 0));
-  whole = max(0.001, min(1, loop));
-  nl = int(floor(from + fmod(song - from, max(loop, 0.001))));
-  frl = min(0.999, fmod(max(0, pos / ck.span - from), whole) / whole);
+  unit = max(0.001, ba.if(looper, min(1, loop), loop));
+  nl = int(ba.if(looper, floor(from + fmod(song - from, max(loop, 0.001))), from));
+  frl = min(0.999, fmod(max(0, pos / ck.span - from), unit) / unit);
   n = select2(loop > 0, ns, nl);
   fr = select2(loop > 0, frs, frl);
   P = max(1, 2 * L - 2);
@@ -162,14 +165,14 @@ dck = drumClock;
 dplaying = active(dpattern, dlen, dck);
 // a pad held: its track rolls (the strip on DRUM) — not saved, the hand's
 hold(t) = button("h:[3]DRUM/h:[6]hold/T%2t");
-rolling = par(t, TRACKS, hold(t)) :> >(0);
+rolling = (par(t, TRACKS, hold(t)) :> >(0)) * (1 - looper);
 dloop = loopOf(2, dck, rolling);
 track(t) = place(dlen, dck, 20, dloop) : \(ix, fr).(play * (1 - dmute) * (1 - tmute) * select2(rolls,
     field(hit, ix, dplaying) * chance(30 + t, stepNo(dck)) * sounds(fr, 0.5) * field(vel, ix, dplaying) / 127,
     sounds(ma.frac(pos / rollerSpan), 0.5) * 100 / 127))
 with {
   tmute = checkbox("h:[3]DRUM/h:[5]mute/T%2t");
-  rolls = (roller > 0) & (rollerOn == 2) & hold(t);
+  rolls = (roller > 0) & (rollerOn == 2) & (1 - looper) & hold(t);
   hit(q, i) = checkbox("h:[3]DRUM/v:[2]P%2q/v:tracks/h:T%2t/%2i");
   vel(q, i) = hslider("h:[3]DRUM/v:[2]P%2q/v:velocity/h:T%2t/%2i", 100, 1, 127, 1);
 };
