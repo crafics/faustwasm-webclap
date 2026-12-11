@@ -22,7 +22,7 @@ use crate::*;
 // the menus' table (config 52, from the block's start): menus × { 0 param u32 (its place above), 8 value f64, 16 label[24] }
 // — a control's named values (`[style:menu{…}]`, `[style:radio{…}]`)
 // (64 KB: about 400 controls)
-pub const CFG_LEN: usize = 65536;
+pub const CFG_LEN: usize = 16777216;
 pub(crate) const CFG_FREQ: usize = 320;
 pub(crate) const CFG_PARAMS: usize = 1344;
 pub(crate) const CFG_PARAM: usize = 160;
@@ -31,6 +31,27 @@ pub(crate) const MAX_PARAMS: usize = (CFG_LEN - CFG_PARAMS) / CFG_PARAM;
 pub(crate) const NONE: u32 = u32::MAX;
 pub(crate) const MAX_VOICES: usize = 32;
 pub(crate) const MAX_CH: usize = 8;
+/** (S0) the bargraphs' places and the sync controls' places, found once */
+pub(crate) static mut OUTS: [u32; MAX_PARAMS] = [0; MAX_PARAMS];
+pub(crate) static mut N_OUTS: usize = 0;
+pub(crate) static mut SYNCS: [u32; 64] = [0; 64];
+pub(crate) static mut N_SYNCS: usize = 0;
+pub(crate) unsafe fn index_params() {
+    N_OUTS = 0;
+    N_SYNCS = 0;
+    let mut i = 0;
+    while i < params() {
+        if is_output(i) {
+            OUTS[N_OUTS] = i as u32;
+            N_OUTS += 1;
+        }
+        if cfg_u32(param(i) + 88) & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) != 0 && N_SYNCS < 64 {
+            SYNCS[N_SYNCS] = i as u32;
+            N_SYNCS += 1;
+        }
+        i += 1;
+    }
+}
 /** faustwasm's VOICE_STOP_LEVEL: a released voice whose RMS over a block falls below it (-90 dB) is free. */
 pub(crate) const STOP_LEVEL: f64 = 3162e-8;
 

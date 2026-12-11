@@ -140,6 +140,7 @@ pub(crate) unsafe fn start(s: &mut Inst, sample_rate: i32, fresh: bool) {
 
 pub(crate) unsafe extern "C" fn plugin_init(p: *const clap_plugin) -> bool {
     let s = inst(p);
+    index_params();
     let size = cfg_u32(12) as usize;
     let mut v = 0;
     while v < voices() {

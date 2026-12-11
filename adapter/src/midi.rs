@@ -55,8 +55,10 @@ pub(crate) unsafe fn sends_notes() -> bool {
  *  (uiConverter, LinearValueConverter) — a key-on of velocity 0 is MIDI's note off, CLAP's NOTE_OFF (events.h: a CLAP
  *  NOTE_ON of velocity 0 is no off). Port 0, no note id. */
 pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, time: u32) {
-    let mut i = 0;
-    while i < params() {
+    let mut k = 0;
+    while k < N_OUTS {
+        let i = OUTS[k] as usize;
+        k += 1;
         if let Some((key, channel, which)) = sent_key(i) {
             let v = output_value(s, i);
             if v != s.values[i] && !out.is_null() {
@@ -76,7 +78,6 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
                 ((*out).try_push)(out, ptr::addr_of!(e).cast());
             }
         }
-        i += 1;
     }
 }
 /** The patch's channel (`[midichannel:N]`, config 316): 0 hears every channel, else only N (1..16) — faustwasm's

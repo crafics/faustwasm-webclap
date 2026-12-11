@@ -88,7 +88,7 @@ const PRESET_NAME = 32;
 
 const MAGIC = 'FAUSTWC2';
 /** 64 KB: about 400 controls. */
-const CFG_LEN = 65536;
+const CFG_LEN = 16777216;
 const CFG_FREQ = 320;
 const CFG_PARAMS = 1344;
 const CFG_PARAM = 160;
