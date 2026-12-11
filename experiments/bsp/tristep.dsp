@@ -6,7 +6,7 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.15.2";
+declare version "0.16.0";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -156,15 +156,16 @@ with {
 // a field of the pattern playing, at step ix. A sample picking among all patterns' steps (256 of them) costs the most of
 // all here: a pattern's sixteen are packed into words instead — a sum of controls, once a block — and a sample picks
 // among sixteen words, then unpacks its step. Three values a word (-128..127, a byte each: 24 bits, as many as a
-// single-precision float holds whole); an on/off field's sixteen in one word, a bit each
+// single-precision float holds whole); an on/off field's sixteen in one word, a bit each. Unpacked by floor and shifts:
+// fmod and pow are no WebAssembly instructions but calls, and cost the most here once each track has its own step
 field(f, ix, q) = par(w, WORDS, par(p, PATTERNS, word(p, w)) : sel(PATTERNS, q)) : sel(WORDS, int(floor(ix / 3)))
-  : \(x).(fmod(floor(x / (1, 256, 65536 : sel(3, int(ix) % 3))), 256) - 128)
+  : \(x).(floor(x / d) - 256 * floor(x / (256 * d)) - 128 with { d = 1 << (8 * (int(ix) % 3)); })
 with {
   WORDS = 6;
   word(p, w) = sum(j, 3, ba.if(3 * w + j < STEPS, f(p, min(STEPS - 1, 3 * w + j)) + 128, 0) * pow(256, j));
 };
 flags(f, ix, q) = par(p, PATTERNS, sum(i, STEPS, (f(p, i) > 0.5) * pow(2, i))) : sel(PATTERNS, q)
-  : \(x).(fmod(floor(x / pow(2, int(ix))), 2));
+  : \(x).(floor(x / d) - 2 * floor(x / (2 * d)) with { d = 1 << int(ix); });
 // its note: the key and how loud (0: none) — the step's, while its gate is open
 // (a tied step plays its tie's first step's note — whole while the next step is tied on — from its swung start's
 // wait on too — and the die of the step before: a tie plays whole or not at all)
