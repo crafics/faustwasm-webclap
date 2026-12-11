@@ -800,6 +800,13 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     expect(synced.value(run.id)).toBe(1);
     expect(synced.loadPreset(synced.presets()!.presets[0])).toBe(true);
     expect(synced.value(run.id)).toBe(1);
+    // and what the keys play ([midi:key N]): a key held stays held — an arpeggiator's chord goes on through a preset
+    const keyed = await pluginOf(EFFECT.replace('process = ', 'held = checkbox("held[midi:key 60]");\nprocess = *(1 - held * 0.5) <: '), 0, { presets: [{ name: 'P', values: {} }] });
+    const held = keyed.params.find((p) => p.name === 'held')!;
+    keyed.flush([{ time: 0, type: 'on', key: 60, velocity: 0.8 }]);
+    expect(keyed.value(held.id)).toBeGreaterThan(0);
+    expect(keyed.loadPreset(keyed.presets()!.presets[0])).toBe(true);
+    expect(keyed.value(held.id)).toBeGreaterThan(0);
     // a plugin without presets offers no factory: the tests skip
     expect((await validate(await bytesOf(SYNTH, 2), { only: ['preset-discovery-crawl'] }))[0].status).toBe('skipped');
     expect((await pluginOf(SYNTH, 2)).presets()).toBeNull();
