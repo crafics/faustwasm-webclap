@@ -183,9 +183,60 @@ describe('what cannot send notes is no plugin', () => {
   }, 180_000);
 });
 
-describe('test/patches/arp.dsp — an arpeggiator', () => {
+describe('examples/chord.dsp — a chord from each key', () => {
+  const key = (type: 'on' | 'off', k: number): ClapEvent => ({ time: 0, type, key: k, velocity: type === 'on' ? 0.8 : 0 });
+  const notes = (host: ClapHost) => host.sentNotes().map((n) => `${n.type} ${n.key}`).sort();
+  it("plays the key held and its chord's notes above it — the chord changed while held, its notes change; let go, all end", async () => {
+    const host = await hostOf(readFileSync(path.join(import.meta.dirname, '..', 'examples', 'chord.dsp'), 'utf8'));
+    expect(host.descriptor.features).toEqual(['note-effect']);
+    expect(host.notePorts.length).toBe(1);
+    host.process([key('on', 60)]);
+    expect(notes(host)).toEqual(['on 60', 'on 64', 'on 67']);
+    // the velocity moved while they sound: no note sent again (a key-on with no key-off between would hang a voice —
+    // Faust's MidiUI sends one on every change of a note's value)
+    host.process([set(host, 'velocity', 0.5)]);
+    expect(notes(host)).toEqual([]);
+    // minor: the third a semitone down, the root and the fifth go on
+    host.process([set(host, 'chord', 1)]);
+    expect(notes(host)).toEqual(['off 64', 'on 63']);
+    // seventh: a major third again, and the minor seventh
+    // sus4: the fourth in the third's place
+    host.process([set(host, 'chord', 2)]);
+    expect(notes(host)).toEqual(['off 63', 'on 65']);
+    host.process([set(host, 'chord', 3)]);
+    expect(notes(host)).toEqual(['off 65', 'on 64', 'on 70']);
+    // a key held whose chord shares a note (E: E G# B D) — the shared one sounds on while either is held
+    host.process([key('on', 64)]);
+    expect(notes(host)).toEqual(['on 68', 'on 71', 'on 74']);
+    host.process([key('off', 60)]);
+    expect(notes(host)).toEqual(['off 60', 'off 67', 'off 70']);
+    host.process([key('off', 64)]);
+    expect(notes(host)).toEqual(['off 64', 'off 68', 'off 71', 'off 74']);
+  }, 180_000);
+});
+
+describe('examples/arp.dsp — an arpeggiator', () => {
+  it('the velocity moved while it plays: each note still ends before its key begins again — no key-on sent twice', async () => {
+    const host = await hostOf(readFileSync(path.join(import.meta.dirname, '..', 'examples', 'arp.dsp'), 'utf8'));
+    const sounding = new Set<number>();
+    let ons = 0;
+    for (let b = 0; b < Math.ceil((8 * 6000) / BLOCK); b++) {
+      host.setTransport(true, 120, (b * BLOCK * 120) / (60 * SR));
+      const keys = b === 0 ? [60, 64].map((k) => ({ time: 0, type: 'on' as const, key: k, velocity: 0.8 })) : [];
+      host.process([...keys, set(host, 'velocity', 0.3 + 0.6 * ((b * 7) % 10) / 10)]);
+      for (const n of host.sentNotes()) {
+        if (n.type === 'on') {
+          expect(sounding.has(n.key), `key ${n.key} sent on again at block ${b}`).toBe(false);
+          sounding.add(n.key);
+          ons++;
+        } else sounding.delete(n.key);
+      }
+    }
+    expect(ons).toBeGreaterThanOrEqual(7);
+  }, 180_000);
+
   it('plays the keys held upwards, a sixteenth each, in time with the host', async () => {
-    const source = readFileSync(path.join(import.meta.dirname, 'patches', 'arp.dsp'), 'utf8');
+    const source = readFileSync(path.join(import.meta.dirname, '..', 'examples', 'arp.dsp'), 'utf8');
     const host = await hostOf(source);
     expect(host.descriptor.features).toEqual(['note-effect']);
     expect(host.notePorts.length).toBe(1);
