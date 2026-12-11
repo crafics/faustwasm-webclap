@@ -518,3 +518,63 @@ test('the page fits its window: nothing cut off, nothing stretched', T, async ()
   assert.ok(fit.scroll <= fit.height, `the page ${fit.scroll} px high in ${fit.height}`);
   noErrors();
 });
+
+const onSteps = () => frame.locator('.step.on').allInnerTexts();
+const seqVelo = () => frame.locator('.track').nth(0).locator('[data-m="velocity"]').click();
+const knob = (i) => frame.locator('#knobs .knob').nth(i);
+
+test('SHIFT + Step 1 clears the whole pattern; SHIFT + Step 2 its steps alone', T, async () => {
+  await open('SHIFT + Step 1 clears the whole pattern; SHIFT + Step 2 its steps alone');
+  await step(2).click(); await step(6).click();
+  await seqVelo(); await drag(knob(2), 60);
+  const low = await knobText(2);
+  assert.ok(Number(low) < 100);
+  await frame.locator('#shift').click(); await step(1).click();          // SHIFT + Step 2
+  assert.deepEqual(await onSteps(), [], 'the steps off');
+  assert.equal(await knobText(2), low, 'their values kept');
+  assert.doesNotMatch(await frame.locator('#shift').getAttribute('class') ?? '', /\bon\b/);
+  await step(2).click();
+  await frame.locator('#shift').click(); await step(0).click();          // SHIFT + Step 1
+  assert.deepEqual(await onSteps(), []);
+  assert.equal(await knobText(2), '100', 'the values as they began');
+  noErrors();
+});
+
+test('SAVE + Step: the shown pattern saved on that pattern — the one shown stays', T, async () => {
+  await open('SAVE + Step: the shown pattern saved on that pattern — the one shown stays');
+  const seq = frame.locator('.track').nth(0);
+  await step(0).click(); await step(9).click();
+  await seqVelo(); await drag(knob(9), 60);
+  const low = await knobText(9);
+  await frame.locator('#save').click();
+  assert.match(await frame.locator('#save').getAttribute('class'), /\bon\b/);
+  await step(4).click();                                                 // saved on pattern 5
+  assert.equal((await seq.locator('.lcd b').innerText()).trim(), '1');
+  assert.deepEqual(await onSteps(), ['1', '10'], 'SAVE sets no step');
+  for (let i = 0; i < 4; i++) await seq.locator('[data-d="1"]').click();
+  assert.equal((await seq.locator('.lcd b').innerText()).trim(), '5');
+  assert.deepEqual(await onSteps(), ['1', '10']);
+  assert.equal(await knobText(9), low);
+  await seq.locator('[data-d="1"]').click();
+  assert.deepEqual(await onSteps(), [], 'pattern 6 untouched');
+  noErrors();
+});
+
+test('SHIFT + Knob 1 offsets the value of all active steps, SHIFT + Knob 2 sets it — the rest keep theirs', T, async () => {
+  await open('SHIFT + Knob 1 offsets the value of all active steps, SHIFT + Knob 2 sets it — the rest keep theirs');
+  await seqVelo();
+  await step(3).click(); await step(7).click();
+  await drag(knob(7), 30);                                              // step 8 lower than step 4
+  const a0 = Number(await knobText(3)), b0 = Number(await knobText(7));
+  assert.ok(b0 < a0);
+  await frame.locator('#shift').click(); await drag(knob(0), 20);        // SHIFT + Knob 1: both down by as much
+  const a1 = Number(await knobText(3)), b1 = Number(await knobText(7));
+  assert.ok(a1 < a0 && a0 - a1 === b0 - b1, `offset: ${a0}→${a1}, ${b0}→${b1}`);
+  assert.equal(await knobText(0), '100', 'knob 1\'s own step (off) kept');
+  assert.equal(await knobText(5), '100', 'an inactive step kept');
+  await drag(knob(1), -20);                                             // SHIFT + Knob 2: both one value
+  assert.equal(await knobText(3), await knobText(7));
+  assert.equal(await knobText(5), '100');
+  await frame.locator('#shift').click();
+  noErrors();
+});

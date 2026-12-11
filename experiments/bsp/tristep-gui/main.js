@@ -95,12 +95,26 @@ const arc = (from, to) => {
   return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${R} ${R} 0 ${to - from > Math.PI ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
 };
 /** A knob turning the control `paramOf()` names now: dragged up and down, a double click its first value. */
-function makeKnob(paramOf, name, into) {
+/** A knob; `many()` (when given and it answers) the controls a drag moves together instead: each by the same amount
+ *  ('offset'), or all to the first one's value moved ('set'). */
+function makeKnob(paramOf, name, into, many) {
   const el = document.createElement('div');
   el.className = 'knob';
   el.innerHTML = `<svg viewBox="0 0 58 58"><path class="track-arc" fill="none" stroke="#c4c9cd" stroke-width="4" stroke-linecap="round"/><path class="val-arc" fill="none" stroke-width="4" stroke-linecap="round"/><circle cx="29" cy="29" r="16" fill="var(--knob)" stroke="var(--knob-hi)" stroke-width="2"/><line class="ptr" x1="29" y1="29" x2="29" y2="15" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg><span class="v"></span><span class="n">${name}</span>`;
   el.querySelector('.track-arc').setAttribute('d', arc(-ARC / 2 * Math.PI / 180, ARC / 2 * Math.PI / 180));
   el.addEventListener('pointerdown', (e) => {
+    const group = many?.();
+    if (group) {
+      const { how, params } = group, y0 = e.clientY, v0s = params.map(val);
+      el.setPointerCapture(e.pointerId); params.forEach((p) => plugin.begin(p.id));
+      const move = (m) => {
+        const d = ((y0 - m.clientY) / 150) * (params[0].max - params[0].min);
+        params.forEach((p, j) => put(p, (how === 'offset' ? v0s[j] : v0s[0]) + d));
+      };
+      const up = () => { params.forEach((p) => plugin.end(p.id)); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); };
+      el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
+      return;
+    }
     const p = paramOf(), y0 = e.clientY, v0 = val(p);
     el.setPointerCapture(e.pointerId); plugin.begin(p.id);
     const move = (m) => put(p, v0 + ((y0 - m.clientY) / 150) * (p.max - p.min));
@@ -119,7 +133,14 @@ function paintKnob(el, p, color) {
   el.querySelector('.val-arc').setAttribute('stroke', color);
   el.querySelector('.ptr').setAttribute('transform', `rotate(${(a * 180) / Math.PI} 29 29)`);
 }
-const knobs = Array.from({ length: N }, (_, i) => makeKnob(() => knobParam(i), i + 1, 'knobs'));
+// SHIFT + Knob 1: the shown value of all active steps offset; SHIFT + Knob 2: set (the drum keys are no steps')
+const activeSteps = () => Array.from({ length: N }, (_, j) => j).filter((j) => val(stepParam(j)) > 0.5);
+const allActive = (i) => () => {
+  if (!shift || i > 1 || (cur === 2 && TRACKS[2].mode === 1)) return null;
+  const params = activeSteps().map(knobParam);
+  return params.length ? { how: i === 0 ? 'offset' : 'set', params } : null;
+};
+const knobs = Array.from({ length: N }, (_, i) => makeKnob(() => knobParam(i), i + 1, 'knobs', allActive(i)));
 // the knobs for all, as on the hardware's left
 const GLOBALS = ['swing', 'randomness', 'probability'].map((name) => ({ p: P(`global/${name}`), el: makeKnob(() => P(`global/${name}`), name.toUpperCase(), 'globals') }));
 
@@ -130,6 +151,8 @@ const steps = Array.from({ length: N }, (_, i) => {
   el.addEventListener('click', () => {
     // LST STEP, then a step: the strip's length ends there
     if (last) { tap(TRACKS[cur].len, i + 1); last = false; draw(); return; }
+    if (saving) { saveOn(cur, i); saving = false; draw(); return; }
+    if (shift) { if (i === 0) clearPattern(cur, false); if (i === 1) clearPattern(cur, true); shift = false; draw(); return; }
     if (cur < 2) selStep[cur] = i;
     const p = stepParam(i); tap(p, val(p) > 0.5 ? 0 : 1);
   });
@@ -194,6 +217,24 @@ function shifted(k) {
 }
 $('shift').onclick = () => { shift = !shift; choosing = false; draw(); };
 let last = false;
+// SAVE, then a step: the shown pattern saved on that pattern (as the hardware's Save + Step)
+let saving = false;
+$('save').onclick = () => { saving = !saving; last = false; shift = false; draw(); };
+const R16 = Array.from({ length: N }, (_, i) => i);
+// every control of a strip's pattern, by its path below the pattern; the steps' on/off first
+const FIELDS = (k) => (k < 2
+  ? ['on', 'pitch', 'velocity', 'gate'].flatMap((f) => R16.map((i) => `${f}/${i}`))
+  : ['tracks', 'velocity'].flatMap((f) => R16.flatMap((t) => R16.map((i) => `${f}/T${t}/${i}`))));
+const isStep = (rest) => rest.startsWith('on/') || rest.startsWith('tracks/');
+const inPattern = (k, q, rest) => P(`${TRACKS[k].key}/P${q}/${rest}`);
+// SHIFT + Step 1: the whole pattern back as it began; SHIFT + Step 2: its steps off, their values kept
+function clearPattern(k, stepsOnly) {
+  for (const rest of FIELDS(k)) if (!stepsOnly || isStep(rest)) { const p = inPattern(k, pat(k), rest); if (val(p) !== p.init) tap(p, p.init); }
+}
+function saveOn(k, q) {
+  if (q === pat(k)) return;
+  for (const rest of FIELDS(k)) { const from = val(inPattern(k, pat(k), rest)), to = inPattern(k, q, rest); if (val(to) !== from) tap(to, from); }
+}
 $('last').onclick = () => { last = !last; draw(); };
 const ARROWS = ['▶', '◀', '⇄', '?'];
 const rateText = (t) => `${['1/4', '1/8', '1/16', '1/32'][val(t.rate)]}${val(t.triplet) > 0.5 ? 'T' : ''} ${ARROWS[val(t.direction)]}${t.scale ? SCALE_SHORT[val(t.scale)] : ''}`;
@@ -229,6 +270,7 @@ function paint() {
   $('led-play').className = playing ? 'on' : '';
   $('shift').classList.toggle('on', shift);
   $('last').classList.toggle('on', last);
+  $('save').classList.toggle('on', saving);
   zones.forEach((z, i) => z.classList.toggle('on', val(ROLLER) === i + 1));
   const oct = cur < 2 ? val(t.octave) : 0;
   $('root').textContent = cur < 2 ? noteName(val(P(`${t.key}/root`))) + (oct ? ` ${oct > 0 ? '+' : ''}${oct}` : '') : '--';
