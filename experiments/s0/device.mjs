@@ -12,6 +12,9 @@ w(`declare name "S0 Device ${P}x${N}x${T}";`);
 w('declare version "0.0.1";');
 w('declare description "S0: the full device as Faust controls, to measure its cost.";');
 w('import("stdfaust.lib");');
+// a selection as a sum — each value times (index == its place): ba.selectn's nested ifs cost per block what
+// grows with the tracks' own indexes (S0: 0.84 ms against 0.007 ms, 16 tracks × 4 × 256)
+w('sel(n, i) = par(k, n, *(int(i) == k)) :> _;');
 w(`PATTERNS = ${P}; STEPS = ${N};`);
 w('play = checkbox("h:sync/play[midi:start][midi:stop][hidden:1]");');
 w('clock = checkbox("h:sync/clock[midi:clock][hidden:1]");');
@@ -23,8 +26,8 @@ w('interval = since\' : ba.sAndH(tick);');
 w('between = ba.if(interval > 0, min((since - 1) / max(1, interval), 0.999), 0);');
 w('sixteenths = songpos + between / 6;');
 // one value of each pattern's step: all patterns × steps of one field, the one playing chosen
-w('pick(fields, p, i) = fields : ba.selectn(PATTERNS * STEPS, p * STEPS + i);');
-w('perPattern(fields, p) = fields : ba.selectn(PATTERNS, p);');
+w('pick(fields, p, i) = fields : par(q, PATTERNS, sel(STEPS, i)) : sel(PATTERNS, p);');
+w('perPattern(fields, p) = fields : sel(PATTERNS, p);');
 // where a pattern of `len` steps is at `rate` (steps per sixteenth), going `dir` (0 forward, 1 back, 2 back and forth)
 // the step from the song position alone (a control: read once a block) — every rate's steps begin on a clock tick
 // (1/4 … 1/32T: 24, 16, 12, 8, 6, 4, 3, 2 ticks), so it is exact; only where in the step (the gate, the shift, the
@@ -36,10 +39,10 @@ w('    n = int(floor(at));');
 w('    l = max(1, len);');
 w('    fwd = n % l;');
 w('    pp = n % max(1, 2 * l - 2);');
-w('    idx = ba.selectn(3, dir, fwd, l - 1 - fwd, ba.if(pp < l, pp, 2 * l - 2 - pp));');
+w('    idx = sel(3, dir, fwd, l - 1 - fwd, ba.if(pp < l, pp, 2 * l - 2 - pp));');
 w('  };');
 w('RATES = (0.25, 0.5, 1, 2, 0.375, 0.75, 1.5, 3);');
-w('rateOf(r) = RATES : ba.selectn(8, r);');
+w('rateOf(r) = RATES : sel(8, r);');
 // a sequencer's settings, one set per pattern
 const settings = (g) => [
   `len${g} = perPattern(par(p, PATTERNS, hslider("h:${g}/h:patterns/v:p%2p/length[hidden:1]", 16, 1, STEPS, 1)), pat${g});`,
