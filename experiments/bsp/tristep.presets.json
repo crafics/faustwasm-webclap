@@ -1,0 +1,64 @@
+{
+ "format": "presets",
+ "presets": [
+  {
+   "name": "House",
+   "values": {
+    "/Tristep/DRUM/tracks/T_0/0": 1,
+    "/Tristep/DRUM/tracks/T_0/4": 1,
+    "/Tristep/DRUM/tracks/T_0/8": 1,
+    "/Tristep/DRUM/tracks/T_0/12": 1,
+    "/Tristep/DRUM/tracks/T_3/4": 1,
+    "/Tristep/DRUM/tracks/T_3/12": 1,
+    "/Tristep/DRUM/tracks/T_6/2": 1,
+    "/Tristep/DRUM/tracks/T_6/6": 1,
+    "/Tristep/DRUM/tracks/T_6/10": 1,
+    "/Tristep/DRUM/tracks/T_6/14": 1,
+    "/Tristep/DRUM/tracks/T10/3": 1,
+    "/Tristep/DRUM/tracks/T10/11": 1
+   }
+  },
+  {
+   "name": "Broken",
+   "values": {
+    "/Tristep/DRUM/tracks/T_0/0": 1,
+    "/Tristep/DRUM/tracks/T_0/3": 1,
+    "/Tristep/DRUM/tracks/T_0/6": 1,
+    "/Tristep/DRUM/tracks/T_0/10": 1,
+    "/Tristep/DRUM/tracks/T_2/4": 1,
+    "/Tristep/DRUM/tracks/T_2/12": 1,
+    "/Tristep/DRUM/tracks/T_6/0": 1,
+    "/Tristep/DRUM/tracks/T_6/2": 1,
+    "/Tristep/DRUM/tracks/T_6/4": 1,
+    "/Tristep/DRUM/tracks/T_6/6": 1,
+    "/Tristep/DRUM/tracks/T_6/8": 1,
+    "/Tristep/DRUM/tracks/T_6/10": 1,
+    "/Tristep/DRUM/tracks/T_6/12": 1,
+    "/Tristep/DRUM/tracks/T_6/14": 1,
+    "/Tristep/DRUM/tracks/T_3/15": 1
+   }
+  }
+ ],
+ "demos": [
+  {
+   "name": "House",
+   "bpm": 122,
+   "beats": 4,
+   "notes": [],
+   "values": {
+    "/Tristep/DRUM/tracks/T_0/0": 1,
+    "/Tristep/DRUM/tracks/T_0/4": 1,
+    "/Tristep/DRUM/tracks/T_0/8": 1,
+    "/Tristep/DRUM/tracks/T_0/12": 1,
+    "/Tristep/DRUM/tracks/T_3/4": 1,
+    "/Tristep/DRUM/tracks/T_3/12": 1,
+    "/Tristep/DRUM/tracks/T_6/2": 1,
+    "/Tristep/DRUM/tracks/T_6/6": 1,
+    "/Tristep/DRUM/tracks/T_6/10": 1,
+    "/Tristep/DRUM/tracks/T_6/14": 1,
+    "/Tristep/DRUM/tracks/T10/3": 1,
+    "/Tristep/DRUM/tracks/T10/11": 1
+   }
+  }
+ ]
+}
