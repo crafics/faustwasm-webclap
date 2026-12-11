@@ -1,6 +1,6 @@
 {
   "name": "@faustwave/faustwasm-webclap",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "A Faust patch as a WebCLAP plugin: an adapter (Rust → wasm) merged with the patch's Faust modules into one module without imports.",
   "keywords": [
     "faust",
