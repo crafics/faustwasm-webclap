@@ -16,7 +16,7 @@ const bgIndex = new Map(D.bargraphs.map((b, i) => [norm(b.path), i]));
 const TRACKS = [
   { name: 'SEQUENCER 1', key: 'SEQ1', color: 'var(--seq1)', modes: ['pitch', 'velocity', 'gate'] },
   { name: 'SEQUENCER 2', key: 'SEQ2', color: 'var(--seq2)', modes: ['pitch', 'velocity', 'gate'] },
-  { name: 'DRUM', key: 'DRUM', color: 'var(--drum)', modes: ['velocity'] },
+  { name: 'DRUM', key: 'DRUM', color: 'var(--drum)', modes: ['velocity', 'note'] },
 ];
 for (const t of TRACKS) {
   t.len = P(`${t.key}/length`);
@@ -47,7 +47,7 @@ const selStep = [0, 0]; // SEQ1, SEQ2: the step a pad sets the note of
 
 // what the steps, knobs and pads of the selected strip are
 const stepParam = (i) => (cur === 2 ? P(`DRUM/tracks/T${drumTrack}/${i}`) : P(`${TRACKS[cur].key}/steps/on/${i}`));
-const knobParam = (i) => (cur === 2 ? P(`DRUM/velocity/T${i}`) : P(`${TRACKS[cur].key}/steps/${TRACKS[cur].modes[TRACKS[cur].mode]}/${i}`));
+const knobParam = (i) => (cur === 2 ? P(`DRUM/${TRACKS[2].modes[TRACKS[2].mode]}/T${i}`) : P(`${TRACKS[cur].key}/steps/${TRACKS[cur].modes[TRACKS[cur].mode]}/${i}`));
 
 // ---------- the strips ----------
 const strips = TRACKS.map((t, k) => {
@@ -123,7 +123,10 @@ const pads = Array.from({ length: N }, (_, k) => {
   $('pads').append(el);
   return el;
 });
-const DRUM_NAMES = ['BD', 'RS', 'SD', 'CP', 'SD2', 'LT', 'CH', 'LT2', 'PH', 'MT', 'OH', 'MT2', 'HT', 'CR', 'HT2', 'RD'];
+// a track's name: General MIDI's drum on its key (35–81), else the key's name
+const GM = { 35: 'BD2', 36: 'BD', 37: 'RS', 38: 'SD', 39: 'CP', 40: 'SD2', 41: 'LT2', 42: 'CH', 43: 'LT', 44: 'PH', 45: 'MT2', 46: 'OH', 47: 'MT', 48: 'HT2', 49: 'CR', 50: 'HT', 51: 'RD', 52: 'CHN', 53: 'BEL', 54: 'TAM', 55: 'SPL', 56: 'COW', 57: 'CR2', 58: 'VIB', 59: 'RD2', 60: 'BNG', 61: 'BNG2', 62: 'CNG', 63: 'CNG2', 64: 'CNG3', 65: 'TIM', 66: 'TIM2', 67: 'AGO', 68: 'AGO2', 69: 'CAB', 70: 'MRC', 71: 'WHS', 72: 'WHL', 73: 'GUI', 74: 'GUL', 75: 'CLV', 76: 'WB', 77: 'WB2', 78: 'CUI', 79: 'CUL', 80: 'TRI', 81: 'TRO', 82: 'SHK' };
+const drumKey = (t) => val(P(`DRUM/note/T${t}`));
+const drumName = (t) => GM[drumKey(t)] ?? noteName(drumKey(t));
 
 // the root: the selected melodic strip's
 const rootStep = (d) => { if (cur < 2) { const p = P(`${TRACKS[cur].key}/root`); tap(p, val(p) + d); } };
@@ -133,7 +136,7 @@ $('root-up').onclick = () => rootStep(1);
 // ---------- drawing ----------
 const notesOf = (ch) => D.bargraphs.map((b, i) => [norm(b.path), i]).filter(([p]) => p.startsWith(`notes${ch}/`));
 const NOTE_BG = [notesOf(1), notesOf(2)];
-const DRUM_BG = Array.from({ length: N }, (_, t) => bgIndex.get(`drumnotes/d${t}`));
+const DRUM_BG = Array.from({ length: 128 }, (_, m) => bgIndex.get(`drumnotes/n${m}`));
 function sounding(c) { for (const [p, i] of NOTE_BG[c]) if (bars[i] > 0) return Number(p.slice(p.indexOf('/n') + 2)); return -1; }
 
 let queued = false;
@@ -169,8 +172,8 @@ function paint() {
     el.querySelector('.val-arc').setAttribute('stroke', t.color);
     el.querySelector('.ptr').setAttribute('transform', `rotate(${(a * 180) / Math.PI} 29 29)`);
     const mode = t.modes[t.mode];
-    el.querySelector('.v').textContent = cur === 2 ? v : mode === 'pitch' ? noteName(val(P(`${t.key}/root`)) + v) : mode === 'gate' ? `${v}%` : v;
-    el.querySelector('.n').textContent = cur === 2 ? DRUM_NAMES[i] : i + 1;
+    el.querySelector('.v').textContent = cur === 2 ? (mode === 'note' ? noteName(v) : v) : mode === 'pitch' ? noteName(val(P(`${t.key}/root`)) + v) : mode === 'gate' ? `${v}%` : v;
+    el.querySelector('.n').textContent = cur === 2 ? drumName(i) : i + 1;
   });
 
   const playingKey = cur < 2 ? sounding(cur) : -1;
@@ -179,9 +182,9 @@ function paint() {
     el.style.setProperty('--c', t.color);
     if (cur === 2) {
       el.classList.remove('empty');
-      el.textContent = DRUM_NAMES[k];
+      el.textContent = drumName(k);
       el.classList.toggle('sel', k === drumTrack);
-      el.classList.toggle('hit', bars[DRUM_BG[k]] > 0);
+      el.classList.toggle('hit', bars[DRUM_BG[drumKey(k)]] > 0);
       return;
     }
     const semi = (k < 8 ? TOP : BOTTOM)[k % 8];

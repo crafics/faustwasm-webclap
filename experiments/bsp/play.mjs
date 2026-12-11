@@ -16,6 +16,7 @@ set('SEQ1/steps/on', pad(0), 1); set('SEQ1/steps/on', pad(8), 1); set('SEQ1/step
 set('SEQ2/steps/on', pad(4), 1);
 for (const s of [0, 4, 8, 12]) set('T 0', pad(s), 1);
 for (const s of [4, 12]) set('T 2', pad(s), 1);
+const noteId = ps.find((p) => /note/.test(p.module) && p.name.replace(/[ _]/g, '') === 'T2'); console.log('T2 note param', noteId?.module, noteId?.name); sets.push({ time: 0, type: 'param', id: noteId.id, value: 60 });
 host.activate(48000, 128); host.startProcessing();
 const got = [];
 const blocks = Math.ceil((2 * 48000) / 128);

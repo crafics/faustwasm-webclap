@@ -1,12 +1,12 @@
 // Tristep — a step sequencer after the BeatStep Pro's way of working: two melodic sequencers (SEQ1, SEQ2) and a drum
 // sequencer of sixteen tracks (DRUM), sixteen steps each, in time with the host. It sounds nothing: it plays notes —
-// SEQ1 on MIDI channel 1, SEQ2 on 2, DRUM on 10 (keys 36–51, one a track).
+// SEQ1 on MIDI channel 1, SEQ2 on 2, DRUM on 10 (each track its own key, 36–51 at first, as the hardware sets them).
 //
 // Notes sent as Faust sends them (a `[midi:keyon N M]` bargraph: key N on channel M, its value the velocity, 0 its
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.1.2";
+declare version "0.2.0";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
@@ -53,14 +53,18 @@ notes(c) = voice(c) : \(key, vel).(par(m, KEYS, (key == m) * vel : hbargraph("v:
 marker(c) = (int(floor(songpos + 0.01)) % int(max(1, sequencer(c).len)) + 1) * play : hbargraph("h:[%c]SEQ%c/v:[3]steps/[0]step[device:steps:SEQ%c]", 0, STEPS);
 
 // ---- DRUM -----------------------------------------------------------------------------------------------------------
-// sixteen tracks — keys 36–51 on channel 10 —, each sixteen steps and its velocity; one length for all
+// sixteen tracks on channel 10, each sixteen steps, its velocity and its key (General MIDI's 36–51 at first);
+// one length for all
 dlen = hslider("h:[3]DRUM/[1]length[device:steps:DRUM]", STEPS, 1, STEPS, 1);
 track(t) = place(dlen) : \(ix, fr).((row : sel(STEPS, ix)) * play * (fr < 0.5) * vel / 127)
 with {
   row = par(i, STEPS, checkbox("h:[3]DRUM/v:[2]tracks/h:T%2t/%2i[device:steps:DRUM]"));
   vel = hslider("h:[3]DRUM/h:[3]velocity/T%2t", 100, 1, 127, 1);
 };
-drums = par(t, TRACKS, track(t) : hbargraph("v:drumnotes/d%t[midi:keyon %k 10][hidden:1]", 0, 1) with { k = 36 + t; }) :> _;
+dkey(t) = nentry("h:[3]DRUM/h:[4]note/T%2t", 36 + t, 0, 127, 1);
+// each key on channel 10: the loudest track that plays it now, 0 when none does
+drums = par(t, TRACKS, track(t)) <: par(m, KEYS, (par(t, TRACKS, *(dkey(t) == m)) : ba.parallelMax(TRACKS))
+        : hbargraph("v:drumnotes/n%m[midi:keyon %m 10][hidden:1]", 0, 1)) :> _;
 dmarker = (int(floor(songpos + 0.01)) % int(max(1, dlen)) + 1) * play : hbargraph("h:[3]DRUM/v:[2]tracks/[0]step[device:steps:DRUM]", 0, STEPS);
 
 process = attach(attach(attach(attach(attach(attach(0, notes(1)), notes(2)), drums), marker(1)), marker(2)), dmarker);
