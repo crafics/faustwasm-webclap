@@ -153,6 +153,19 @@ process = attach(0, n + c);
     expect(host.sentNotes()).toEqual([{ time: BLOCK - 1, type: 'midi', data: [0xb1, 74, 127], port: 0 }]);
   }, 180_000);
 
+  it("a patch that sends no notes: its meter tagged [midi:ctrl N] sends nothing, adds no note port, and builds whatever its tags", async () => {
+    // (an effect's meter, tagged as MidiUI would send it: here a meter, no controller — a log one too)
+    const source = `import("stdfaust.lib");
+process = _ <: attach(_, abs : hbargraph("level[midi:ctrl 7][scale:log]", 0.001, 1));
+`;
+    const host = await hostOf(source);
+    expect(host.noteOutPorts).toEqual([]);
+    const loud = [new Float32Array(BLOCK).fill(0.5)];
+    host.process([], loud);
+    host.process([], [new Float32Array(BLOCK).fill(0.01)]);
+    expect(host.sentNotes()).toEqual([]);
+  }, 180_000);
+
   it("sends on its tag's channel — on the first without one (a CLAP note on names one)", async () => {
     const host = await hostOf(MIRROR);
     host.process([set(host, 'a', 1), set(host, 'b', 1)]);

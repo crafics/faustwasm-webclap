@@ -91,7 +91,8 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
             // a controller: its control change as its value comes to another of MIDI's 128 (MidiUI sends each change;
             // one that stays on the same number is none to MIDI), on its channel's port — MIDI's dialect
             let v = as_midi(i, output_value(s, i));
-            if v != as_midi(i, s.values[i]) && !out.is_null() {
+            // (a value that is no number sends nothing: NaN is never equal, it would send 0 each block)
+            if v.is_finite() && v != as_midi(i, s.values[i]) && !out.is_null() {
                 let e = clap_event_midi {
                     header: clap_event_header { size: 24, time, space_id: 0, type_: EV_MIDI, flags: 0 },
                     port_index: note_port_of(channel) as u16,

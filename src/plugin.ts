@@ -452,9 +452,18 @@ export function instrumentsOf(json: FaustJson, channels: number[]): { channel: n
 
 /** The channels a note effect sends on (its notes and its controllers) (MIDI's numbering: a `[midi:keyon N]` without one, channel 1 — as the adapter
  *  reads it, adapter/src/midi.rs sent_key). */
+/** A bargraph's sent bits, by the patch's controls: a key tag's note, or a ctrl tag's controller — that only in a
+ *  note effect (a patch that sends notes): another patch's meter tagged [midi:ctrl N] sends nothing, and is not
+ *  checked as a controller. */
+function sentOf(params: { it: FaustControlMeta }[]): (it: FaustControlMeta) => number {
+  const notes = params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0);
+  return (it) => (isOutput(it) ? sentKeyBits(it) || (notes ? sentCtrlBits(it) : 0) : 0);
+}
+
 function sentChannels(params: { it: FaustControlMeta }[]): number[] {
+  const sent = sentOf(params);
   return params.flatMap(({ it }) => {
-    const bits = isOutput(it) ? sentKeyBits(it) || sentCtrlBits(it) : 0;
+    const bits = sent(it);
     return bits ? [Math.max((bits >> 16) & 0xff, 1)] : [];
   });
 }
@@ -577,6 +586,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   d.setUint32(316, midiChannelOf(faust), true);
   // each key's frequency as faustwasm computes it (FaustWebAudioDspVoice.midiToFreq), to the last bit
   for (let key = 0; key < 128; key++) d.setFloat64(CFG_FREQ + 8 * key, 440 * 2 ** ((key - 69) / 12), true);
+  const sent = sentOf(params);
   params.forEach(({ target, it }, i) => {
     const o = CFG_PARAMS + i * CFG_PARAM;
     const toggle = isToggle(it);
@@ -599,7 +609,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     const stepped = toggle || named || (step > 0 && whole(step) && whole(min) && whole(max)) ? 1 : 0;
     // (a bargraph's key tag is the note it sends, its ctrl tag the controller — sentKeyBits, sentCtrlBits; adapter/src/midi.rs
     // sent_key, sent_ctrl)
-    const flags = isOutput(it) ? PARAM_OUTPUT | (sentKeyBits(it) || sentCtrlBits(it)) : stepped | midiBits(it) | (named ? 32 : 0);
+    const flags = isOutput(it) ? PARAM_OUTPUT | sent(it) : stepped | midiBits(it) | (named ? 32 : 0);
     d.setUint32(o + 88, (flags | (isHidden(it) ? PARAM_HIDDEN : 0)) >>> 0, true);
     d.setUint32(o + 92, ids[i], true);
   });
