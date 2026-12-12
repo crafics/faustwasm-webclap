@@ -6,11 +6,11 @@
 // end): the build makes the patch a CLAP note effect. The steps run on the host's transport (Faust's MIDI sync
 // controls), at the song's place — a loop or a jump lands on the right step.
 declare name "Tristep";
-declare version "0.17.8";
+declare version "0.18.0";
 declare author "FaustWave";
 declare license "CC0-1.0";
 declare description "Two melodic step sequencers and sixteen drum tracks, sixteen steps each, in time with the host.";
-declare instrument "lino-drum";
+declare instrument "1: cellar-pipe; 2: tine-73; 10: lino-drum";
 import("stdfaust.lib");
 
 STEPS = 16;

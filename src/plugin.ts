@@ -351,6 +351,7 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
     instrument: !noteEffect && (info.voices !== undefined || faust.inputs === 0),
     ...(noteEffect ? { noteEffect: true as const } : {}),
     ...(noteEffect && instrumentAfterOf(faust) !== undefined ? { instrumentAfter: instrumentAfterOf(faust) } : {}),
+    ...(noteEffect && instrumentsOf(faust, sentChannels(params)) ? { instruments: instrumentsOf(faust, sentChannels(params)) } : {}),
     ...(info.voices !== undefined ? { voices: info.voices } : {}),
     params: params.flatMap(({ it }, i) => (isOutput(it) ? [] : [{
       id: ids[i],
@@ -393,13 +394,50 @@ export interface Declared {
   license?: string;
   description?: string;
 }
+/** What `declare instrument` says, as written — none declared: undefined. */
+function declaredInstrument(json: FaustJson): string | undefined {
+  return json.meta?.find((m) => typeof m.instrument === 'string')?.instrument.trim();
+}
+const SLUG = /^[a-z0-9][a-z0-9-]*$/;
+
 /** The instrument a note effect names to play its notes — `declare instrument "<slug>"`: its name in faustwave.io's
- *  plugin catalog (CLAP has no field for it). A host may play another; a name that is no slug is refused. */
+ *  plugin catalog (CLAP has no field for it). A host may play another; a name that is no slug is refused. One named a
+ *  channel each (instrumentsOf): none here. */
 export function instrumentAfterOf(json: FaustJson): string | undefined {
-  const value = json.meta?.find((m) => typeof m.instrument === 'string')?.instrument.trim();
-  if (value === undefined) return undefined;
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(value)) throw new Error(`declare instrument "${value}" — an instrument's name in the catalog: a-z, 0-9 and -`);
+  const value = declaredInstrument(json);
+  if (value === undefined || value.includes(':')) return undefined;
+  if (!SLUG.test(value)) throw new Error(`declare instrument "${value}" — an instrument's name in the catalog: a-z, 0-9 and -`);
   return value;
+}
+
+/** The instruments a note effect of several parts names, a channel each — `declare instrument "1: cellar-pipe; 2:
+ *  tine-73; 10: lino-drum"`: each channel (MIDI's numbering) it sends on, its instrument; said with the note output port
+ *  of that channel (the adapter gives each channel the patch sends on a port, in the channels' order:
+ *  adapter/src/ports.rs). `channels`: the channels it sends on. A channel it sends on not, one twice, a name that is no
+ *  slug: refused. None named so: undefined. */
+export function instrumentsOf(json: FaustJson, channels: number[]): { channel: number; port: number; slug: string }[] | undefined {
+  const value = declaredInstrument(json);
+  if (value === undefined || !value.includes(':')) return undefined;
+  const sent = [...new Set(channels)].sort((a, b) => a - b);
+  const named = value.split(';').map((s) => s.trim()).filter(Boolean).map((entry) => {
+    const m = /^(\d+)\s*:\s*(\S+)$/.exec(entry);
+    if (!m || !SLUG.test(m[2])) throw new Error(`declare instrument: "${entry}" — a channel and an instrument's name in the catalog, as "2: tine-73"`);
+    const channel = Number(m[1]);
+    if (!sent.includes(channel)) throw new Error(`declare instrument: channel ${channel} — the patch sends on ${sent.join(', ') || 'none'}`);
+    return { channel, port: sent.indexOf(channel), slug: m[2] };
+  });
+  const twice = named.find((n, i) => named.findIndex((o) => o.channel === n.channel) !== i);
+  if (twice) throw new Error(`declare instrument: channel ${twice.channel} twice`);
+  return named;
+}
+
+/** The channels a note effect sends on (MIDI's numbering: a `[midi:keyon N]` without one, channel 1 — as the adapter
+ *  reads it, adapter/src/midi.rs sent_key). */
+function sentChannels(params: { it: FaustControlMeta }[]): number[] {
+  return params.flatMap(({ it }) => {
+    const bits = isOutput(it) ? sentKeyBits(it) : 0;
+    return bits ? [Math.max((bits >> 16) & 0xff, 1)] : [];
+  });
 }
 
 export function declaredOf(json: FaustJson): Declared {
@@ -440,10 +478,11 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   // a note effect: bargraphs that send notes (sentKeyBits) — of a patch that hears no sound and has no voices (its notes
   // are its, not a voice's; a note effect has no audio ports, adapter/src/ports.rs)
   // (the instrument it names: a slug, and only a note effect's — instrumentAfterOf refuses what is none)
-  const after = instrumentAfterOf(faust);
+  const after = instrumentAfterOf(faust) ?? declaredInstrument(faust);
   if (params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0)) {
     if (instrument) throw new Error('a patch with voices sends no notes — its notes come from a patch without voices ([midi:keyon N] on a bargraph)');
     if (faust.inputs > 0) throw new Error(`a patch that sends notes hears no sound — it has ${faust.inputs} inputs`);
+    instrumentsOf(faust, sentChannels(params));
   } else if (after !== undefined) throw new Error('declare instrument names the instrument after a note effect — this patch sends no notes ([midi:keyon N] on a bargraph)');
 
   // the named values, a table after the params

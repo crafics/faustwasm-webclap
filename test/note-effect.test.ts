@@ -62,16 +62,32 @@ ${MIRROR}`, { voices: 0, args: '-ftz 2 -double' });
     expect('instrumentAfter' in pluginDescription(silent.faust.json, silent.effect?.json, info)).toBe(false);
   }, 180_000);
 
+  it('says the instruments it names a channel each (declare instrument "1: …; 3: …"): each with its note output port — a channel it sends on not, one twice, no slug: refused', async () => {
+    const { fw, compiler } = await faustTools();
+    const info = { id: 'com.example.test.notes', name: 'Notes', vendor: 'Example', version: '1.0.0' };
+    const of = async (declared: string) => {
+      const parts = await faustParts(fw, compiler, `declare instrument "${declared}";\n${MIRROR}`, { voices: 0, args: '-ftz 2 -double' });
+      return pluginDescription(parts.faust.json, parts.effect.json, info);
+    };
+    // (MIRROR sends on channels 1 — a tag without one — and 3: ports 0 and 1)
+    const d = await of('3: tine-73; 1: cellar-pipe');
+    expect(d.instruments).toEqual([{ channel: 3, port: 1, slug: 'tine-73' }, { channel: 1, port: 0, slug: 'cellar-pipe' }]);
+    expect('instrumentAfter' in d).toBe(false);
+    await expect(of('2: tine-73')).rejects.toThrow(/channel 2 — the patch sends on 1, 3/);
+    await expect(of('1: tine-73; 1: lino-drum')).rejects.toThrow(/channel 1 twice/);
+    await expect(of('1: Tine 73')).rejects.toThrow(/a channel and an instrument's name/);
+  }, 180_000);
+
   it('is a note effect: the feature, a note output port a channel it sends on, no audio ports', async () => {
     const host = await hostOf(MIRROR);
     expect(host.descriptor.features).toEqual(['note-effect']);
     expect(host.inPorts).toEqual([]);
     expect(host.outPorts).toEqual([]);
     // (MIRROR sends on channels 1 and 3: two ports)
-    expect(host.noteOutPorts).toEqual([{ supported: 1, preferred: 1 }, { supported: 1, preferred: 1 }]);
+    expect(host.noteOutPorts).toEqual([{ supported: 1, preferred: 1, name: 'notes out ch 1' }, { supported: 1, preferred: 1, name: 'notes out ch 3' }]);
     // one that sends on one channel alone: one port, as ever
     const one = await hostOf(MIRROR.replace('[midi:keyon 64 3]', '[midi:keyon 64]'));
-    expect(one.noteOutPorts).toEqual([{ supported: 1, preferred: 1 }]);
+    expect(one.noteOutPorts).toEqual([{ supported: 1, preferred: 1, name: 'notes out' }]);
     // (it hears no notes: none of its controls listens to MIDI — its bargraphs' tags are what it sends — and names
     // no key: clap.note-name names the keys it hears)
     expect(host.notePorts).toEqual([]);

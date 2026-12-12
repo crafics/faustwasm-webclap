@@ -75,6 +75,9 @@ export interface PluginDescription {
   /** The instrument a note effect names to play its notes (`declare instrument "<slug>"`): its name in faustwave.io's
    *  plugin catalog. */
   instrumentAfter?: string;
+  /** The instruments a note effect of several parts names, a channel each (`declare instrument "1: …; 2: …"`): each on
+   *  the note output port of its channel — a host plays each port's notes on its own (webclap-host: branches). */
+  instruments?: { channel: number; port: number; slug: string }[];
   /** A polyphonic instrument's voices. */
   voices?: number;
   params: ParamDescription[];
