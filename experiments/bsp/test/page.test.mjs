@@ -329,15 +329,17 @@ test('DRUM VELO: the knobs are the selected track\'s steps — each its own velo
 const info = (k) => frame.locator('.track').nth(k).locator('.info').innerText();
 // (by its label: a pad's text holds its hidden M too)
 const shiftPad = (name) => frame.locator('.pad.shifted').filter({ has: frame.locator('.lbl', { hasText: new RegExp(`^${name}$`) }) });
+/** What `look` gives in the plugin's page over `ms`, a change at a time — watched inside the page every 10 ms, one call
+ *  from here: each call from here waits slowMo's 120 ms, as long as a step at 1/16, so watching from here misses steps. */
+const watch = (look, ms) => frame.evaluate(([look, ms]) => new Promise((done) => {
+  const seen = [], see = new Function(`return (${look})()`);
+  const t = setInterval(() => { const v = see(); if (seen.at(-1) !== v) seen.push(v); }, 10);
+  setTimeout(() => { clearInterval(t); done(seen); }, ms);
+}), [look.toString(), ms]);
 /** The running steps seen over `ms`, in order (a step once each time it comes). */
-async function runningSteps(ms) {
-  const seen = [];
-  for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(60)) {
-    const now = await frame.locator('.step').evaluateAll((s) => s.findIndex((e) => e.classList.contains('now')));
-    if (now >= 0 && seen.at(-1) !== now) seen.push(now);
-  }
-  return seen;
-}
+const runningSteps = async (ms) =>
+  (await watch(() => [...document.querySelectorAll('.step')].findIndex((e) => e.classList.contains('now')), ms)).filter((i) => i >= 0)
+    .filter((i, k, all) => k === 0 || all[k - 1] !== i);
 
 test('SHIFT: the pads are the strip\'s rate, triplets and direction — shown on the strip', T, async () => {
   await open('SHIFT: the pads are the strip\'s rate, triplets and direction — shown on the strip');
@@ -486,16 +488,8 @@ test('ROLLER: on DRUM with the strip at 1/16, a pad held rolls its track — let
   await page.waitForTimeout(600);
   await zone('1/16').click();
   const pad = frame.locator('.pad').nth(2);           // SD — no steps of its own
-  const lit = async (ms) => {
-    let on = 0, flips = 0, was = false;
-    for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(25)) {
-      const now = /\bhit\b/.test(await pad.getAttribute('class'));
-      if (now && !was) flips++;
-      if (now) on++;
-      was = now;
-    }
-    return flips;
-  };
+  // (the times SD lights: its pad's hit turning on)
+  const lit = async (ms) => (await watch(() => document.querySelectorAll('.pad')[2].classList.contains('hit'), ms)).filter(Boolean).length;
   const box = await pad.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
@@ -689,7 +683,7 @@ test('PROJECT + a step loads that project (Tristep\'s presets); the step of the 
   assert.deepEqual(await onSteps(), ['1'], 'project 1 as Tristep begins');
   await step(2).click();                                                 // Techno
   // (the page's picture of it: a picture or two later)
-  const t0 = Date.now(); while ((await onSteps()).length === 0 && Date.now() - t0 < 1000) await page.waitForTimeout(50);
+  await frame.waitForFunction(() => document.querySelectorAll('.step.on').length > 0, null, { timeout: 5000 });
   assert.doesNotMatch(await frame.locator('#project').getAttribute('class') ?? '', /\bon\b/, 'PROJECT lets go');
   assert.deepEqual(await onSteps(), ['1', '2', '4', '5', '7', '9', '10', '12', '15'], 'SEQ1: Techno\'s line');
   await strip(2);
