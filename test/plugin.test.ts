@@ -834,6 +834,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     // a preset naming a control the patch lacks, or two of one name: refused at the build
     await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'X', values: { '/nope': 1 } }] })).rejects.toThrow('the patch has no control /nope');
     await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'A', values: {} }, { name: 'A', values: {} }] })).rejects.toThrow('two presets share a name');
+    await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'A', values: {}, start: true }, { name: 'B', values: {}, start: true }] })).rejects.toThrow('two presets say "start"');
   }, 60_000);
 
   it('its start preset ("start": true): a new instance plays its values, kept through activate — its defaults, as CLAP asks', async () => {
