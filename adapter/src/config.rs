@@ -139,8 +139,13 @@ pub(crate) struct Index {
     pub(crate) by_id: &'static [(u32, u32)],
     /** The CLAP channels the bargraphs send notes on, a bit each: a note output port each (note_port_of). */
     pub(crate) channels: u16,
+    /** The controls on a remote-controls page, by group; the pages (make_pages). */
+    pub(crate) members: &'static [u32],
+    pub(crate) pages: &'static [Page],
+    /** The params that name a key, the first bound to each (make_named). */
+    pub(crate) named: &'static [u32],
 }
-static mut INDEX: Index = Index { outs: &[], heard: &[], controls: &[], by_id: &[], channels: 0 };
+static mut INDEX: Index = Index { outs: &[], heard: &[], controls: &[], by_id: &[], channels: 0, members: &[], pages: &[], named: &[] };
 static mut INDEXED: bool = false;
 /** The index — made by the first instance (`make_index`: an instance is made only when it could be). */
 pub(crate) unsafe fn index() -> &'static Index {
@@ -187,7 +192,10 @@ pub(crate) unsafe fn make_index() -> bool {
         i += 1;
     }
     b.sort_unstable_by_key(|e| e.0);
-    INDEX = Index { outs: o, heard: h, controls: c, by_id: b, channels };
+    let (Some((members, pages)), Some(named)) = (make_pages(), make_named()) else {
+        return false;
+    };
+    INDEX = Index { outs: o, heard: h, controls: c, by_id: b, channels, members, pages, named };
     INDEXED = true;
     true
 }

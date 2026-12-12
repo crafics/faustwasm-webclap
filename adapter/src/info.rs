@@ -66,41 +66,39 @@ pub(crate) unsafe fn key_binding(i: usize) -> Option<(u32, u32)> {
     let (n, ch, which) = ((flags >> 8) & 0xFF, (flags >> 16) & 0xFF, (flags >> 24) & 3);
     if which != CTRL && n != 0 { Some((n - 1, ch)) } else { None }
 }
-/** The `k`-th named key: the param that names it; None past the last. */
-pub(crate) unsafe fn named_key(k: u32) -> Option<usize> {
-    let mut found = 0;
-    let mut i = 0;
+/** The named keys, found once (make_index): for each key and channel bound, the first param bound to it — in the
+ *  params' order (a key, 0..127, and a channel, 0 any or 1..16: the build refuses others). None: no room. */
+pub(crate) unsafe fn make_named() -> Option<&'static [u32]> {
+    // (a bit each key and channel: 128 × 17)
+    let first = |i: usize, seen: &mut [u64; 34]| -> bool {
+        let Some((key, ch)) = key_binding(i) else { return false };
+        let b = (key as usize % 128) * 17 + (ch as usize % 17);
+        let new = seen[b / 64] & (1 << (b % 64)) == 0;
+        seen[b / 64] |= 1 << (b % 64);
+        new
+    };
+    let (mut seen, mut count, mut i) = ([0u64; 34], 0, 0);
     while i < params() {
-        if let Some(b) = key_binding(i) {
-            let mut first = true;
-            let mut j = 0;
-            while j < i {
-                if key_binding(j) == Some(b) {
-                    first = false;
-                    break;
-                }
-                j += 1;
-            }
-            if first {
-                if found == k {
-                    return Some(i);
-                }
-                found += 1;
-            }
+        count += first(i, &mut seen) as usize;
+        i += 1;
+    }
+    let named = zeroed::<u32>(count)?;
+    let (mut seen, mut k, mut i) = ([0u64; 34], 0, 0);
+    while i < params() {
+        if first(i, &mut seen) {
+            named[k] = i as u32;
+            k += 1;
         }
         i += 1;
     }
-    None
+    Some(named)
 }
 pub(crate) unsafe extern "C" fn note_name_count(_p: *const clap_plugin) -> u32 {
-    let mut n = 0;
-    while named_key(n).is_some() {
-        n += 1;
-    }
-    n
+    crate::index().named.len() as u32
 }
 pub(crate) unsafe extern "C" fn note_name_get(_p: *const clap_plugin, index: u32, out: *mut clap_note_name) -> bool {
-    let Some(i) = named_key(index) else { return false };
+    let Some(&i) = crate::index().named.get(index as usize) else { return false };
+    let i = i as usize;
     let (key, ch) = key_binding(i).unwrap();
     copy_text((*out).name.as_mut_ptr(), 256, cfg(param(i) + 40), 32);
     (*out).port = 0;

@@ -199,10 +199,10 @@ pub(crate) unsafe extern "C" fn plugin_get_extension(_p: *const clap_plugin, id:
     if instrument() && streq(id, b"clap.voice-info\0") {
         return ptr::addr_of!(VOICE_INFO).cast();
     }
-    if !instrument() && streq(id, b"clap.note-name\0") && named_key(0).is_some() {
+    if !instrument() && streq(id, b"clap.note-name\0") && !index().named.is_empty() {
         return ptr::addr_of!(NOTE_NAME).cast();
     }
-    if streq(id, b"clap.remote-controls/2\0") && page_at(0).is_some() {
+    if streq(id, b"clap.remote-controls/2\0") && !index().pages.is_empty() {
         return ptr::addr_of!(REMOTE_CONTROLS).cast();
     }
     if has_gui() && streq(id, b"clap.gui\0") {

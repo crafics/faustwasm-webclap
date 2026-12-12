@@ -1024,6 +1024,21 @@ process = _ * level * fs * att * hid : hbargraph("meter", 0, 1);`);
     expect([...new Set(pages.map(groupOf))]).toEqual(order);
   }, 30_000);
 
+  it('thousands of groups and keys: the pages and the named keys at once — found once, each question an entry read (review 2026-12-12: minutes before)', async () => {
+    // (1000 groups of one control each, each bound to a key: 125 keys, each 8 times)
+    const host = await pluginOf(`process = attach(_, par(j, 8, par(i, 125, hgroup("g%j", hgroup("h%i", checkbox("k%i[midi:key %i]"))))) :> _);`);
+    expect(host.params).toHaveLength(1000);
+    const t0 = performance.now();
+    const pages = host.remotePages()!;
+    const names = host.noteNames()!;
+    const took = performance.now() - t0;
+    expect(pages).toHaveLength(1000);
+    // (each key once — in the params' order —, named by its control's label)
+    expect(names.map((n) => n.key).sort((a, b) => a - b)).toEqual(Array.from({ length: 125 }, (_, i) => i));
+    expect(names.every((n) => n.name === `k${n.key}`)).toBe(true);
+    expect(took).toBeLessThan(1000);
+  }, 120_000);
+
   it('the page: clap.gui with the webview API and clap.webview/3 when the package carries one — its values and gestures reach the host', async () => {
     expect((await pluginOf(SYNTH, 2)).page).toBe(false);
     const host = await pluginOf(SYNTH, 2, { gui: { width: 640, height: 360 } });

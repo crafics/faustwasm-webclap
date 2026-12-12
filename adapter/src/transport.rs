@@ -214,7 +214,7 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
  *  while the key is down, between two events). */
 pub(crate) unsafe fn may_sleep(s: &mut Inst) -> bool {
     // (a note effect never: it sounds nothing, its tail says nothing of when its notes end)
-    !sends_notes() && cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && named_key(0).is_none()
+    !sends_notes() && cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && index().named.is_empty()
 }
 
 /** The bargraphs as they stand after the block — what the page is told (tell_page); no event to the host: a bargraph
