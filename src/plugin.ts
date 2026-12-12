@@ -450,8 +450,6 @@ export function instrumentsOf(json: FaustJson, channels: number[]): { channel: n
   return named;
 }
 
-/** The channels a note effect sends on (its notes and its controllers) (MIDI's numbering: a `[midi:keyon N]` without one, channel 1 — as the adapter
- *  reads it, adapter/src/midi.rs sent_key). */
 /** A bargraph's sent bits, by the patch's controls: a key tag's note, or a ctrl tag's controller — that only in a
  *  note effect (a patch that sends notes): another patch's meter tagged [midi:ctrl N] sends nothing, and is not
  *  checked as a controller. */
@@ -460,6 +458,8 @@ function sentOf(params: { it: FaustControlMeta }[]): (it: FaustControlMeta) => n
   return (it) => (isOutput(it) ? sentKeyBits(it) || (notes ? sentCtrlBits(it) : 0) : 0);
 }
 
+/** The channels a note effect sends on (its notes and its controllers) (MIDI's numbering: a `[midi:keyon N]` without one, channel 1 — as the adapter
+ *  reads it, adapter/src/midi.rs sent_key). */
 function sentChannels(params: { it: FaustControlMeta }[]): number[] {
   const sent = sentOf(params);
   return params.flatMap(({ it }) => {
