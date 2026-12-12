@@ -62,12 +62,16 @@ ${MIRROR}`, { voices: 0, args: '-ftz 2 -double' });
     expect('instrumentAfter' in pluginDescription(silent.faust.json, silent.effect?.json, info)).toBe(false);
   }, 180_000);
 
-  it('is a note effect: the feature, a note output port, no audio ports', async () => {
+  it('is a note effect: the feature, a note output port a channel it sends on, no audio ports', async () => {
     const host = await hostOf(MIRROR);
     expect(host.descriptor.features).toEqual(['note-effect']);
     expect(host.inPorts).toEqual([]);
     expect(host.outPorts).toEqual([]);
-    expect(host.noteOutPorts).toEqual([{ supported: 1, preferred: 1 }]);
+    // (MIRROR sends on channels 1 and 3: two ports)
+    expect(host.noteOutPorts).toEqual([{ supported: 1, preferred: 1 }, { supported: 1, preferred: 1 }]);
+    // one that sends on one channel alone: one port, as ever
+    const one = await hostOf(MIRROR.replace('[midi:keyon 64 3]', '[midi:keyon 64]'));
+    expect(one.noteOutPorts).toEqual([{ supported: 1, preferred: 1 }]);
     // (it hears no notes: none of its controls listens to MIDI — its bargraphs' tags are what it sends — and names
     // no key: clap.note-name names the keys it hears)
     expect(host.notePorts).toEqual([]);
@@ -119,6 +123,21 @@ process = attach(0, a + b + c);
     expect(host.sentNotes().map((n) => [n.key, n.channel])).toEqual([[60, 0], [64, 2]]);
   }, 180_000);
 
+  it("sends each note on its channel's port: a port each channel sent on, in the channels' order (a sequencer's tracks, each its own instrument)", async () => {
+    // three parts as a step sequencer has them: two lines on channels 1 and 2, drums on 10 — sent in another order
+    const source = `import("stdfaust.lib");
+d = hslider("d", 0, 0, 1, 0.001) : hbargraph("kick[midi:keyon 36 10]", 0, 1);
+b = hslider("b", 0, 0, 1, 0.001) : hbargraph("lead[midi:keyon 72 2]", 0, 1);
+a = hslider("a", 0, 0, 1, 0.001) : hbargraph("bass[midi:keyon 48 1]", 0, 1);
+process = attach(0, d + b + a);
+`;
+    const host = await hostOf(source);
+    expect(host.noteOutPorts.length).toBe(3);
+    host.process([set(host, 'a', 1), set(host, 'b', 1), set(host, 'd', 1)]);
+    const sent = host.sentNotes().map((n) => [n.key, n.channel, n.port]).sort((x, y) => x[0] - y[0]);
+    expect(sent).toEqual([[36, 9, 2], [48, 0, 0], [72, 1, 1]]);
+  }, 180_000);
+
   it('a reset while a note sounds does not send it again', async () => {
     // (g4's bargraph is tagged [midi:key 67]: a reset sets what a held key holds back — a control's, not a bargraph's)
     const host = await hostOf(MIRROR.replace('hslider("d", 0,', 'hslider("d", 2,'));
@@ -142,7 +161,7 @@ process = attach(0, a + b + c);
     const source = MIRROR.replace('process =', 'hear = checkbox("held[midi:key 48]");\nprocess = attach(hear,');
     const host = await hostOf(source.replace(/;\n$/, ');\n'));
     expect(host.notePorts.length).toBe(1);
-    expect(host.noteOutPorts.length).toBe(1);
+    expect(host.noteOutPorts.length).toBe(2);
   }, 180_000);
 
   it("passes clap-validator's tests as webclap-host carries them", async () => {

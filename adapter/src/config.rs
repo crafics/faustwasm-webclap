@@ -130,8 +130,10 @@ pub(crate) struct Index {
     pub(crate) controls: &'static [u32],
     /** Each control's CLAP id and place, by id. */
     pub(crate) by_id: &'static [(u32, u32)],
+    /** The CLAP channels the bargraphs send notes on, a bit each: a note output port each (note_port_of). */
+    pub(crate) channels: u16,
 }
-static mut INDEX: Index = Index { outs: &[], heard: &[], controls: &[], by_id: &[] };
+static mut INDEX: Index = Index { outs: &[], heard: &[], controls: &[], by_id: &[], channels: 0 };
 static mut INDEXED: bool = false;
 /** The index — made by the first instance (`make_index`: an instance is made only when it could be). */
 pub(crate) unsafe fn index() -> &'static Index {
@@ -157,12 +159,15 @@ pub(crate) unsafe fn make_index() -> bool {
     let (Some(o), Some(h), Some(c), Some(b)) = (zeroed::<u32>(outs), zeroed::<u32>(heard), zeroed::<u32>(controls), zeroed::<(u32, u32)>(controls)) else {
         return false;
     };
-    let (mut ko, mut kh, mut kc) = (0, 0, 0);
+    let (mut ko, mut kh, mut kc, mut channels) = (0, 0, 0, 0u16);
     let mut i = 0;
     while i < n {
         if is_output(i) {
             o[ko] = i as u32;
             ko += 1;
+            if let Some((_, channel, _)) = sent_key(i) {
+                channels |= 1 << channel;
+            }
         } else {
             if listens(i) {
                 h[kh] = i as u32;
@@ -175,7 +180,7 @@ pub(crate) unsafe fn make_index() -> bool {
         i += 1;
     }
     b.sort_unstable_by_key(|e| e.0);
-    INDEX = Index { outs: o, heard: h, controls: c, by_id: b };
+    INDEX = Index { outs: o, heard: h, controls: c, by_id: b, channels };
     INDEXED = true;
     true
 }
