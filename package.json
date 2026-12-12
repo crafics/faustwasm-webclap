@@ -63,7 +63,7 @@
     "build:adapter": "node scripts/build-adapter.mjs",
     "build:ts": "tsc -p tsconfig.json && node scripts/build-examples.mjs",
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && npm run build:adapter && npm run build:ts",
-    "test": "vitest run --exclude \"experiments/**\"",
+    "test": "vitest run",
     "validate": "node scripts/validator.mjs",
     "prepublishOnly": "npm run build && npm test"
   },
