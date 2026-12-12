@@ -19,4 +19,4 @@ export { decimalsOf, numberText, valueTextOf } from './text.js';
 export { PluginGui, askMessage, connect, gestureMessage, hostMessage, readHost, readState, valueMessage, type BargraphDescription, type ParamDescription, type ParamRef, type PluginDescription, type PluginState } from './gui.js';
 export { compilePlugin, definesEffect, faustParts, namedAs, namedSource, voicesOf, wrapOf, type Compiler, type Wrap, type Faustwasm, type GuiSizeOf, type Sounds } from './compile.js';
 export { declaredOf, paramIdOf, type Declared } from './plugin.js';
-export { isCopyleft, librariesUsed, libraryNotices } from './libraries.js';
+export { librariesUsed, libraryNotices, toCheck } from './libraries.js';

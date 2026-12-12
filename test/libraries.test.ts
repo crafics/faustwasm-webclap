@@ -6,7 +6,7 @@
 // What of Faust's libraries a plugin carries — read from what libfaust itself writes into a module's meta.
 
 import { describe, expect, it } from 'vitest';
-import { isCopyleft, librariesUsed, libraryNotices } from '../src/libraries.js';
+import { librariesUsed, libraryNotices, toCheck } from '../src/libraries.js';
 import type { FaustJson } from '../src/plugin.js';
 import { faustTools } from './faust.js';
 
@@ -38,16 +38,19 @@ describe("the notices of Faust's libraries", () => {
   it('a function the libraries spell its licence "licence" of: listed as any other (basics.lib parallelMax, GPL-3.0-only)', async () => {
     const json = await jsonOf('import("stdfaust.lib"); process = ba.parallelMax(3);');
     expect(librariesUsed(json).find((u) => u.what === 'basics.lib/parallelMax')?.licence).toBe('GPL-3.0-only');
-    // (and said as copyleft, above the table — not one more row)
-    expect(libraryNotices(json)).toMatch(/^\*\*Copyleft:\*\* .*basics\.lib\/parallelMax \(GPL-3\.0-only\)/m);
+    // (said to be checked, above the table — not one more row; and that its text is not here)
+    const text = libraryNotices(json);
+    expect(text).toMatch(/^\*\*To check:\*\* .*basics\.lib\/parallelMax \(GPL-3\.0-only\)/m);
+    expect(text).toMatch(/^Their texts are not here: GPL-3\.0-only/m);
   }, 120_000);
 
-  it("each licence Faust's libraries declare: copyleft or not, as its terms say", () => {
+  it("each licence Faust's libraries declare, by its very string: to check or not; one not known, to check", () => {
     // (every one the libraries of faustwasm 0.21.1 declare, counted in its libfaust-wasm.data)
     const copyleft = ['GPL-3.0-only', 'GPL-2.0-or-later', 'AGPL-3.0-only', 'LGPL-2.1-only', 'LGPL-3.0-only', 'LGPL-2.1-or-later'];
     const not = ['LicenseRef-STK-4.3', 'STK-4.3', 'MIT', 'LicenseRef-LGPL-2.1-or-later-with-Faust-exception', 'LGPL with exception', 'Apache License, Version 2.0', 'ISC', 'BSD-3-Clause'];
-    expect(copyleft.filter((l) => !isCopyleft(l))).toEqual([]);
-    expect(not.filter(isCopyleft)).toEqual([]);
+    expect(copyleft.filter((l) => !toCheck(l))).toEqual([]);
+    expect(not.filter(toCheck)).toEqual([]);
+    expect(['GPLv3', 'LGPL with Faust exception', 'Something-1.0'].filter((l) => !toCheck(l))).toEqual([]);
   });
 
   it('a patch of no library: no notices', async () => {

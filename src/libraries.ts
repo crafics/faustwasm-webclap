@@ -56,16 +56,31 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
 
-/** A licence's text by its name as the libraries write it (SPDX's `LicenseRef-` taken off): each that asks for its text
- *  beside the code. */
-const TEXTS: Record<string, string> = { 'STK-4.3': STK, MIT, ISC, 'BSD-3-Clause': BSD_3_CLAUSE, 'Apache-2.0': APACHE_2_0, 'Apache License, Version 2.0': APACHE_2_0 };
+/**
+ * Each licence Faust's libraries declare (faustwasm 0.21.1: every one in its libfaust-wasm.data), by the very string
+ * they write: its text, where it asks for its text beside the code; `free`, where it asks nothing of the compiled code
+ * (LGPL with the Faust exception: "the resulting compiled code has no obligation to be LGPL or GPL"); `copyleft`, where
+ * it asks the plugin to be under it too. A string not here is no guess: it is checked by whoever ships (`toCheck`).
+ */
+const LICENCES: Record<string, { text?: string; free?: true; copyleft?: true }> = {
+  'LicenseRef-STK-4.3': { text: STK },
+  'STK-4.3': { text: STK },
+  MIT: { text: MIT },
+  ISC: { text: ISC },
+  'BSD-3-Clause': { text: BSD_3_CLAUSE },
+  'Apache License, Version 2.0': { text: APACHE_2_0 },
+  'LicenseRef-LGPL-2.1-or-later-with-Faust-exception': { free: true },
+  'LGPL with exception': { free: true },
+  'GPL-3.0-only': { copyleft: true },
+  'GPL-2.0-or-later': { copyleft: true },
+  'AGPL-3.0-only': { copyleft: true },
+  'LGPL-2.1-only': { copyleft: true },
+  'LGPL-3.0-only': { copyleft: true },
+  'LGPL-2.1-or-later': { copyleft: true },
+};
 
-/** A licence that asks nothing of the compiled code: LGPL with the Faust exception (its text: "the resulting compiled
- *  code has no obligation to be LGPL or GPL"). */
-const FREE = /^(LGPL-2\.1-or-later-with-Faust-exception|LGPL with exception)$/;
-
-/** A licence that asks the plugin to be under it too: GPL, AGPL, LGPL without the exception. */
-export const isCopyleft = (licence: string): boolean => /\b(A?GPL|LGPL)\b/.test(licence) && !FREE.test(licence.replace(/^LicenseRef-/, ''));
+/** A licence that asks more of the plugin than its notice — copyleft — or that is not known here: to be checked. */
+export const toCheck = (licence: string): boolean => LICENCES[licence]?.copyleft === true || !(licence in LICENCES);
 
 interface Used {
   /** `filters.lib/lowpass`, or a whole library's `maths.lib`. */
@@ -98,28 +113,29 @@ export function libraryNotices(...modules: FaustJson[]): string {
   const used = librariesUsed(...modules);
   if (!used.length) return '';
   const cell = (s: string | undefined) => (s ?? '—').replace(/\|/g, '\\|').replace(/\s+/g, ' ');
-  const licences = [...new Set(used.map((u) => (u.licence ?? '').replace(/^LicenseRef-/, '')))].filter(Boolean);
-  const named = licences.filter((l) => TEXTS[l]);
-  // (a licence neither free of duties, nor with its text here, nor copyleft: said, not passed over)
-  const unknown = licences.filter((l) => !TEXTS[l] && !FREE.test(l) && !isCopyleft(l));
-  const copyleft = used.filter((u) => u.licence !== undefined && isCopyleft(u.licence));
+  const licences = [...new Set(used.flatMap((u) => (u.licence === undefined ? [] : [u.licence])))];
+  const texts = [...new Set(licences.flatMap((l) => (LICENCES[l]?.text ? [LICENCES[l].text] : [])))];
+  const nameOf = (text: string) => licences.find((l) => LICENCES[l]?.text === text)?.replace(/^LicenseRef-/, '');
+  // (a licence that asks for more, or of no text here: said — never passed over)
+  const without = licences.filter((l) => !LICENCES[l]?.text && !LICENCES[l]?.free);
+  const check = used.filter((u) => u.licence !== undefined && toCheck(u.licence));
   return [
     '# Faust libraries — third-party notices',
     '',
     "The plugin's code is compiled by Faust from its patch and from these parts of Faust's libraries — each library or",
     'function with its author, copyright and licence, as the libraries declare them.',
     '',
-    ...(copyleft.length
+    ...(check.length
       ? [
-          '**Copyleft:** these parts ask the plugin to be under their licence too — ' + copyleft.map((u) => `${u.what} (${u.licence})`).join(', ') + '.',
+          '**To check:** these parts are under a licence that asks the plugin to be under it too, or one not known here — ' + check.map((u) => `${u.what} (${u.licence})`).join(', ') + '.',
           '',
         ]
       : []),
     '| Library / function | Author | Copyright | Licence |',
     '|---|---|---|---|',
     ...used.map((u) => `| ${cell(u.what)} | ${cell(u.author)} | ${cell(u.copyright)} | ${cell(u.licence)} |`),
-    ...named.flatMap((l) => ['', `## ${l}`, '', '```', TEXTS[l], '```']),
-    ...(unknown.length ? ['', `Their texts are not here: ${unknown.join(', ')} — see the library that declares it.`] : []),
+    ...texts.flatMap((t) => ['', `## ${nameOf(t)}`, '', '```', t, '```']),
+    ...(without.length ? ['', `Their texts are not here: ${without.join(', ')} — see the library that declares it.`] : []),
     '',
   ].join('\n');
 }
