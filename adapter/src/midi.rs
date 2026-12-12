@@ -37,6 +37,26 @@ pub(crate) unsafe fn sent_key(i: usize) -> Option<(i16, i16, u32)> {
     }
     Some(((n - 1) as i16, if ch == 0 { 0 } else { (ch - 1) as i16 }, which))
 }
+/** The controller a bargraph sends (Faust's MidiUI: a bargraph tagged `[midi:ctrl N]` sends control change N as its value
+ *  changes; with a channel M or not): its number and its CLAP channel; None for a control or a bargraph of no ctrl tag.
+ *  Without a channel on the first, as sent_key. */
+pub(crate) unsafe fn sent_ctrl(i: usize) -> Option<(u8, i16)> {
+    if !is_output(i) {
+        return None;
+    }
+    let flags = cfg_u32(param(i) + 88);
+    let (n, ch, which) = ((flags >> 8) & 0xFF, (flags >> 16) & 0xFF, (flags >> 24) & 3);
+    if which != CTRL || n == 0 {
+        return None;
+    }
+    Some(((n - 1) as u8, if ch == 0 { 0 } else { (ch - 1) as i16 }))
+}
+/** A bargraph's value as MidiUI sends it: clipped to its range, laid linearly onto 0..127, rounded (uiConverter). */
+unsafe fn as_midi(i: usize, v: f64) -> f64 {
+    let at = param(i);
+    let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
+    libm::round(if hi != lo { (v.clamp(lo.min(hi), lo.max(hi)) - lo) / (hi - lo) * 127.0 } else { 63.5 })
+}
 /** Whether the patch sends notes — a bargraph with a key tag: a note effect (CLAP's `note-effect`, a note output port,
  *  no audio ports). */
 pub(crate) unsafe fn sends_notes() -> bool {
@@ -59,7 +79,7 @@ pub(crate) unsafe fn note_port_of(channel: i16) -> i16 {
     }
     (index().channels & ((1u16 << channel) - 1)).count_ones() as i16
 }
-/** The notes the bargraphs send after a block: each tagged bargraph whose value changed since the block before (the
+/** The notes and the control changes the bargraphs send after a block: each tagged bargraph whose value changed since the block before (the
  *  value of its last sample — MidiUI sends as the value changes, read after the patch ran), at the block's last sample.
  *  Its velocity as MidiUI's: the value clipped to the bargraph's range, laid linearly onto 0..127 and rounded
  *  (uiConverter, LinearValueConverter) — a key-on of velocity 0 is MIDI's note off, CLAP's NOTE_OFF (events.h: a CLAP
@@ -67,13 +87,22 @@ pub(crate) unsafe fn note_port_of(channel: i16) -> i16 {
 pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, time: u32) {
     for &i in index().outs {
         let i = i as usize;
-        if let Some((key, channel, which)) = sent_key(i) {
+        if let Some((ctrl, channel)) = sent_ctrl(i) {
+            // a controller: its control change as its value comes to another of MIDI's 128 (MidiUI sends each change;
+            // one that stays on the same number is none to MIDI), on its channel's port — MIDI's dialect
+            let v = as_midi(i, output_value(s, i));
+            if v != as_midi(i, s.values[i]) && !out.is_null() {
+                let e = clap_event_midi {
+                    header: clap_event_header { size: 24, time, space_id: 0, type_: EV_MIDI, flags: 0 },
+                    port_index: note_port_of(channel) as u16,
+                    data: [0xB0 | channel as u8, ctrl, v as u8],
+                };
+                ((*out).try_push)(out, ptr::addr_of!(e).cast());
+            }
+        } else if let Some((key, channel, which)) = sent_key(i) {
             let v = output_value(s, i);
             if v != s.values[i] && !out.is_null() {
-                let at = param(i);
-                let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
-                let ui = if hi != lo { (v.clamp(lo.min(hi), lo.max(hi)) - lo) / (hi - lo) * 127.0 } else { 63.5 };
-                let velocity = libm::round(ui);
+                let velocity = as_midi(i, v);
                 let type_ = if which != KEY_OFF && velocity > 0.0 { EV_NOTE_ON } else { EV_NOTE_OFF };
                 let e = clap_event_note {
                     header: clap_event_header { size: 40, time, space_id: 0, type_, flags: 0 },

@@ -137,7 +137,7 @@ pub(crate) struct Index {
     pub(crate) controls: &'static [u32],
     /** Each control's CLAP id and place, by id. */
     pub(crate) by_id: &'static [(u32, u32)],
-    /** The CLAP channels the bargraphs send notes on, a bit each: a note output port each (note_port_of). */
+    /** The CLAP channels the bargraphs send notes or control changes on, a bit each: a note output port each (note_port_of). */
     pub(crate) channels: u16,
     /** The controls on a remote-controls page, by group; the pages (make_pages). */
     pub(crate) members: &'static [u32],
@@ -180,6 +180,8 @@ pub(crate) unsafe fn make_index() -> bool {
             o[ko] = i as u32;
             ko += 1;
             if let Some((_, channel, _)) = sent_key(i) {
+                channels |= 1 << channel;
+            } else if let Some((_, channel)) = sent_ctrl(i) {
                 channels |= 1 << channel;
             }
         } else {

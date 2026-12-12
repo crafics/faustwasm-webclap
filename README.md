@@ -76,6 +76,12 @@ needed to make a plugin — the built adapter ships with the package.
   sends on, in order (`notes out ch 1`, …). Any other sends every note on its one port, its channel in the note, as a
   DAW routes them. A channel it sends on not, one twice: the build fails. At most 65535 controls and bargraphs: the
   plugin's page is told their count in 16 bits.
+  Beside its notes a note effect sends control changes: a bargraph tagged `[midi:ctrl N]` (with a channel `M` or not)
+  sends control change `N` as MidiUI does, its value laid onto 0..127 — as the value comes to another of MIDI's
+  numbers, at the end of the block, on its channel's port (CLAP has no controller of its own: a `clap_event_midi`; the
+  note output ports take CLAP's notes and MIDI). An instrument after it hears it as any CC (`[midi:ctrl N]` on its
+  control) — a sequencer playing its instruments' controls. Two controllers or another MIDI tag beside one, a
+  controller past 127, a channel past 16, a `[scale:log]`/`[scale:exp]` one: the build fails.
 - **Transport** through Faust's own MIDI sync metadata: `[midi:start]` is 1 as the host's transport begins,
   `[midi:stop]` 0 as it ends, `[midi:clock]` toggles 24 times a quarter note at the host's tempo, on its sample. No hand turns
   them, so they are `CLAP_PARAM_IS_HIDDEN` params (as Faust's `[hidden:1]`): a host shows them to no one.
