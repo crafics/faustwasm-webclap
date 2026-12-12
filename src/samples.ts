@@ -79,7 +79,7 @@ export function samplesBlob(samples: PluginSample[]): Uint8Array<ArrayBuffer> {
 
 
 /**
- * The module with `blob` as one more data segment, at the end of the memory it had (its minimum grown to hold it), and
+ * The module with `blob` as one more data segment (the samples, the config's tables), at the end of the memory it had (its minimum grown to hold it), and
  * its place written into the config block found by `magic` — a copy.
  */
 export function withData(module: Uint8Array, blob: Uint8Array, magic: Uint8Array, atField: number): Uint8Array<ArrayBuffer> {
@@ -103,7 +103,7 @@ export function withData(module: Uint8Array, blob: Uint8Array, magic: Uint8Array
       const max = flag & 1 ? s.u32() : null;
       place = min * 65536;
       const grown = min + Math.ceil(blob.length / 65536);
-      if (max !== null && max < grown) throw new Error(`the samples need ${grown} pages; the module allows ${max}`);
+      if (max !== null && max < grown) throw new Error(`its data needs ${grown} pages; the module allows ${max}`);
       out = concat([u8([1, flag, ...uleb(grown), ...(max !== null ? uleb(max) : [])]), body.subarray(s.at)]);
     } else if (id === 11) {
       // the data: one segment more — active, memory 0, at the place

@@ -87,15 +87,16 @@ export interface PluginInfo {
 const PRESET_NAME = 32;
 
 const MAGIC = 'FAUSTWC2';
-/** 64 KB: about 400 controls. */
-const CFG_LEN = 65536;
+/** The block in the adapter: what every plugin has. The config goes on in its tables — a data segment as long as the
+ *  patch needs (adapter/src/config.rs): an offset at or past CFG_LEN lies there. */
+const CFG_LEN = 1352;
 const CFG_FREQ = 320;
-const CFG_PARAMS = 1344;
+/** Where the tables are (u32) and how long (u32 after it). */
+const CFG_TABLES = 1344;
+const CFG_PARAMS = CFG_LEN;
 const CFG_PARAM = 160;
 /** A named value of a control: its entry in the table after the params. */
 const CFG_MENU = 40;
-/** The params a plugin carries, at most: its controls and its bargraphs. */
-export const MAX_PARAMS = Math.floor((CFG_LEN - CFG_PARAMS) / CFG_PARAM);
 /** The adapter's room (adapter/src/config.rs MAX_CH, MAX_VOICES): channels a side, voices. Past them the adapter clamped —
  *  and a Faust module of more channels still wrote all of them, past its pointer tables into the instance (review
  *  2026-11-20, R1): refused here, at the build. */
@@ -219,9 +220,10 @@ function controlsOf(faust: FaustJson, effect: FaustJson, instrument: boolean) {
     ...inputsOf(effect).map((it) => ({ target: 1, it })),
     ...bargraphsOf(faust, effect),
   ];
-  if (params.length > MAX_PARAMS) throw new Error(`${params.length} controls and bargraphs — a plugin carries at most ${MAX_PARAMS}`);
   const ids = params.map(({ target, it }) => paramId(target as 0 | 1, it.path ?? ''));
-  const twice = ids.findIndex((id, i) => ids.indexOf(id) !== i);
+  // (each id against those seen: a sequencer has tens of thousands — against all of them was quadratic)
+  const seen = new Set<number>();
+  const twice = ids.findIndex((id) => seen.size === seen.add(id).size);
   if (twice >= 0) throw new Error(`two controls share a path — "${params[twice].it.address}"; name them apart`);
   return { roles, params, ids };
 }
@@ -349,6 +351,7 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
     instrument: !noteEffect && (info.voices !== undefined || faust.inputs === 0),
     ...(noteEffect ? { noteEffect: true as const } : {}),
     ...(noteEffect && instrumentAfterOf(faust) !== undefined ? { instrumentAfter: instrumentAfterOf(faust) } : {}),
+    ...(noteEffect && instrumentsOf(faust, sentChannels(params)) ? { instruments: instrumentsOf(faust, sentChannels(params)) } : {}),
     ...(info.voices !== undefined ? { voices: info.voices } : {}),
     params: params.flatMap(({ it }, i) => (isOutput(it) ? [] : [{
       id: ids[i],
@@ -391,13 +394,50 @@ export interface Declared {
   license?: string;
   description?: string;
 }
+/** What `declare instrument` says, as written — none declared: undefined. */
+function declaredInstrument(json: FaustJson): string | undefined {
+  return json.meta?.find((m) => typeof m.instrument === 'string')?.instrument.trim();
+}
+const SLUG = /^[a-z0-9][a-z0-9-]*$/;
+
 /** The instrument a note effect names to play its notes — `declare instrument "<slug>"`: its name in faustwave.io's
- *  plugin catalog (CLAP has no field for it). A host may play another; a name that is no slug is refused. */
+ *  plugin catalog (CLAP has no field for it). A host may play another; a name that is no slug is refused. One named a
+ *  channel each (instrumentsOf): none here. */
 export function instrumentAfterOf(json: FaustJson): string | undefined {
-  const value = json.meta?.find((m) => typeof m.instrument === 'string')?.instrument.trim();
-  if (value === undefined) return undefined;
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(value)) throw new Error(`declare instrument "${value}" — an instrument's name in the catalog: a-z, 0-9 and -`);
+  const value = declaredInstrument(json);
+  if (value === undefined || value.includes(':')) return undefined;
+  if (!SLUG.test(value)) throw new Error(`declare instrument "${value}" — an instrument's name in the catalog: a-z, 0-9 and -`);
   return value;
+}
+
+/** The instruments a note effect of several parts names, a channel each — `declare instrument "1: cellar-pipe; 2:
+ *  tine-73; 10: lino-drum"`: each channel (MIDI's numbering) it sends on, its instrument; said with the note output port
+ *  of that channel (the adapter gives each channel the patch sends on a port, in the channels' order:
+ *  adapter/src/ports.rs). `channels`: the channels it sends on. A channel it sends on not, one twice, a name that is no
+ *  slug: refused. None named so: undefined. */
+export function instrumentsOf(json: FaustJson, channels: number[]): { channel: number; port: number; slug: string }[] | undefined {
+  const value = declaredInstrument(json);
+  if (value === undefined || !value.includes(':')) return undefined;
+  const sent = [...new Set(channels)].sort((a, b) => a - b);
+  const named = value.split(';').map((s) => s.trim()).filter(Boolean).map((entry) => {
+    const m = /^(\d+)\s*:\s*(\S+)$/.exec(entry);
+    if (!m || !SLUG.test(m[2])) throw new Error(`declare instrument: "${entry}" — a channel and an instrument's name in the catalog, as "2: tine-73"`);
+    const channel = Number(m[1]);
+    if (!sent.includes(channel)) throw new Error(`declare instrument: channel ${channel} — the patch sends on ${sent.join(', ') || 'none'}`);
+    return { channel, port: sent.indexOf(channel), slug: m[2] };
+  });
+  const twice = named.find((n, i) => named.findIndex((o) => o.channel === n.channel) !== i);
+  if (twice) throw new Error(`declare instrument: channel ${twice.channel} twice`);
+  return named;
+}
+
+/** The channels a note effect sends on (MIDI's numbering: a `[midi:keyon N]` without one, channel 1 — as the adapter
+ *  reads it, adapter/src/midi.rs sent_key). */
+function sentChannels(params: { it: FaustControlMeta }[]): number[] {
+  return params.flatMap(({ it }) => {
+    const bits = isOutput(it) ? sentKeyBits(it) : 0;
+    return bits ? [Math.max((bits >> 16) & 0xff, 1)] : [];
+  });
 }
 
 export function declaredOf(json: FaustJson): Declared {
@@ -421,7 +461,8 @@ export function paramIdOf(files: ReadonlyMap<string, Uint8Array>, address: strin
   return p.id;
 }
 
-/** The adapter with the patch's facts written into its config block (a copy). */
+/** The adapter with the patch's facts written into its config block, and the tables after it as one more data segment
+ *  (a copy). */
 /** (`outputs`: the channels of the plugin's port — the effect's sounding ones) */
 export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJson, info: PluginInfo, outputs = effect.outputs): Uint8Array {
   const magic = new TextEncoder().encode(MAGIC);
@@ -437,26 +478,26 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   // a note effect: bargraphs that send notes (sentKeyBits) — of a patch that hears no sound and has no voices (its notes
   // are its, not a voice's; a note effect has no audio ports, adapter/src/ports.rs)
   // (the instrument it names: a slug, and only a note effect's — instrumentAfterOf refuses what is none)
-  const after = instrumentAfterOf(faust);
+  const after = instrumentAfterOf(faust) ?? declaredInstrument(faust);
+  // (its notes on a port each channel: where it names an instrument a channel — else on one port, as a DAW routes them)
+  let byChannel = false;
+  // (the page is told the controls' and bargraphs' count in 16 bits: adapter/src/page.rs tell_page, gui.ts)
+  if (params.length > 0xffff) throw new Error(`${params.length} controls and bargraphs — a plugin has at most 65535: its page is told their count in 16 bits`);
   if (params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0)) {
     if (instrument) throw new Error('a patch with voices sends no notes — its notes come from a patch without voices ([midi:keyon N] on a bargraph)');
     if (faust.inputs > 0) throw new Error(`a patch that sends notes hears no sound — it has ${faust.inputs} inputs`);
+    byChannel = instrumentsOf(faust, sentChannels(params)) !== undefined;
   } else if (after !== undefined) throw new Error('declare instrument names the instrument after a note effect — this patch sends no notes ([midi:keyon N] on a bargraph)');
 
   // the named values, a table after the params
   const menus = params.flatMap(({ it }, i) => menuOf(it).map((entry) => ({ i, ...entry })));
   const menusAt = CFG_PARAMS + params.length * CFG_PARAM;
-  if (menusAt + menus.length * CFG_MENU > CFG_LEN) throw new Error(`${params.length} controls with ${menus.length} named values — more than a plugin carries`);
   // its presets, a table after the named values: each its name and a value for each control — the params before the
   // bargraphs; an output keeps no value (adapter/src/presets.rs)
   const presets = info.presets ?? [];
   const presetsAt = menusAt + menus.length * CFG_MENU;
   const controls = params.filter(({ it }) => !isOutput(it));
   const presetSize = PRESET_NAME + controls.length * 8;
-  if (presetsAt + presets.length * presetSize > CFG_LEN) {
-    const most = Math.max(0, Math.floor((CFG_LEN - presetsAt) / presetSize));
-    throw new Error(`${presets.length} presets of ${controls.length} controls — a plugin carries at most ${most} of them`);
-  }
   const addresses = new Set(controls.map(({ it }) => it.address ?? ''));
   for (const p of presets) {
     if (!p.name.trim()) throw new Error('a preset needs a name');
@@ -467,9 +508,10 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   // its description (clap_plugin_descriptor.description): what the patch declares, a text after the presets
   const description = declaredOf(faust).description ?? '';
   const descriptionAt = presetsAt + presets.length * presetSize;
-  if (description && descriptionAt + new TextEncoder().encode(description).length + 1 > CFG_LEN) throw new Error('its description does not fit beside its controls and presets — a shorter one');
+  const end = description ? descriptionAt + new TextEncoder().encode(description).length + 1 : descriptionAt;
 
-  const cfg = new Uint8Array(CFG_LEN);
+  // (the whole config, the block and its tables, one offset space — split below)
+  const cfg = new Uint8Array(end);
   const d = new DataView(cfg.buffer);
   // a text in its field, NUL-terminated: cut at a character's start — cut at a byte, it ended in half a UTF-8 character
   const text = (s: string, off: number, cap: number) => {
@@ -482,7 +524,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   if (new TextEncoder().encode(info.id).length > 63) throw new Error(`the plugin id "${info.id}" is longer than 63 bytes — a CLAP id is not cut, choose a shorter one`);
   text(MAGIC, 0, 9);
   const u32s = [
-    instrument ? 1 : 0,
+    (instrument ? 1 : 0) | (byChannel ? 2 : 0),
     faust.size,
     effect.size,
     info.voices ?? 1,
@@ -509,7 +551,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   d.setUint32(296, info.gui?.width ?? 0, true);
   d.setUint32(300, info.gui?.height ?? 0, true);
   d.setUint32(304, description ? descriptionAt : 0, true);
-  if (description) text(description, descriptionAt, CFG_LEN - descriptionAt);
+  if (description) text(description, descriptionAt, end - descriptionAt);
   d.setUint32(316, midiChannelOf(faust), true);
   // each key's frequency as faustwasm computes it (FaustWebAudioDspVoice.midiToFreq), to the last bit
   for (let key = 0; key < 128; key++) d.setFloat64(CFG_FREQ + 8 * key, 440 * 2 ** ((key - 69) / 12), true);
@@ -556,8 +598,8 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     });
   });
   const out = adapter.slice();
-  out.set(cfg, at);
-  return out;
+  out.set(cfg.subarray(0, CFG_LEN), at);
+  return end > CFG_LEN ? withData(out, cfg.subarray(CFG_LEN), magic, CFG_TABLES) : out;
 }
 
 /** The plugin: the configured adapter merged with the patch's two Faust modules — one module, no imports; `samples`, the

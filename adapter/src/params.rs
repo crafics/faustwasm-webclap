@@ -12,7 +12,7 @@ pub(crate) const PARAM_OUTPUT: u32 = 1 << 7;
 /** Faust's `[hidden:1]`: CLAP_PARAM_IS_HIDDEN, a host shows it to no one. */
 pub(crate) const PARAM_HIDDEN: u32 = 1 << 26;
 pub(crate) unsafe fn menus() -> usize {
-    (cfg_u32(48) as usize).min((CFG_LEN - CFG_PARAMS) / CFG_MENU)
+    (cfg_u32(48) as usize).min((cfg_end() - CFG_PARAMS) / CFG_MENU)
 }
 pub(crate) unsafe fn menu(k: usize) -> usize {
     cfg_u32(52) as usize + k * CFG_MENU
@@ -50,28 +50,11 @@ pub(crate) unsafe fn text_is(text: *const c_char, name: *const u8, cap: usize) -
 
 /** The controls (the config's params before its bargraphs — a bargraph is no CLAP param). */
 pub(crate) unsafe fn controls() -> usize {
-    let mut n = 0;
-    let mut i = 0;
-    while i < params() {
-        n += !is_output(i) as usize;
-        i += 1;
-    }
-    n
+    index().controls.len()
 }
 /** The config's place of the `k`th control (CLAP's param index `k`), whatever order the bargraphs lie in. */
 pub(crate) unsafe fn control_at(k: usize) -> usize {
-    let mut seen = 0;
-    let mut i = 0;
-    while i < params() {
-        if !is_output(i) {
-            if seen == k {
-                return i;
-            }
-            seen += 1;
-        }
-        i += 1;
-    }
-    usize::MAX
+    index().controls.get(k).map_or(usize::MAX, |&i| i as usize)
 }
 pub(crate) unsafe extern "C" fn params_count(_p: *const clap_plugin) -> u32 {
     controls() as u32
@@ -272,7 +255,7 @@ pub(crate) unsafe fn apply_moved(s: &mut Inst, i: usize, value: f64) {
 /** The controls MIDI moved in the block, each told the host once with the value it was left at. */
 pub(crate) unsafe fn moved_told(s: &mut Inst, out: *const clap_output_events, time: u32) {
     let mut w = 0;
-    while w < MOVED_WORDS {
+    while w < s.moved.len() {
         let mut bits = s.moved[w];
         s.moved[w] = 0;
         while bits != 0 && !out.is_null() {

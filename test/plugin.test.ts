@@ -606,6 +606,27 @@ describe("every address starts with the patch's name — in its voice and its ef
 });
 
 describe('the build refuses what the adapter cannot hold (review 2026-11-20, R1)', () => {
+  it('more than 65535 controls and bargraphs — its page is told their count in 16 bits (adapter/src/page.rs, gui.ts)', async () => {
+    // (a patch of one control, its description made one of many: Faust compiling 65536 would take minutes)
+    const { faust, effect } = await partsOf('process = hslider("c", 0, 0, 1, 0.001);', 0);
+    const many = (n: number) => {
+      const json = structuredClone(faust.json);
+      const group = json.ui[0] as { items: Record<string, unknown>[] };
+      const item = group.items[0];
+      group.items = Array.from({ length: n }, (_, i) => ({ ...item, label: `c${i}`, address: `${String(item.address)}${i}` }));
+      return () => pluginModule(adapter, { ...faust, json }, effect, { id: 'com.example.test.many', name: 'Many', vendor: 'Example', version: '1.0.0' });
+    };
+    expect(many(65536)).toThrow('65536 controls and bargraphs — a plugin has at most 65535: its page is told their count in 16 bits');
+    // (at the limit, not that: whatever else it says of a description no patch has)
+    let said = '';
+    try {
+      many(65535)();
+    } catch (e) {
+      said = String(e);
+    }
+    expect(said).not.toContain('at most 65535');
+  }, 120_000);
+
   it('more than 8 channels a side, more than 32 voices, more than 16 soundfiles — said, never clamped', async () => {
     // (clamped, a Faust module of 9 outputs still wrote all 9: past the adapter's pointer tables into the instance)
     await expect(bytesOf('process = par(i, 9, _);')).rejects.toThrow('9 inputs — a plugin has at most 8 channels a side');
@@ -815,7 +836,7 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'A', values: {} }, { name: 'A', values: {} }] })).rejects.toThrow('two presets share a name');
   }, 60_000);
 
-  it('a preset holds the controls only — bargraphs keep no value: many bargraphs leave room for many presets; the limit said', async () => {
+  it('a preset holds the controls only — bargraphs keep no value; as many presets as the patch brings', async () => {
     // (two controls and 300 bargraphs: a table with a value for each bargraph too held 6 presets of them)
     const METERS = `import("stdfaust.lib");
 declare name "Meters";
@@ -832,10 +853,35 @@ process = *(a * b) <: attach(_, (_ <: par(i, 300, abs : hbargraph("h:m/m%i", 0, 
     expect([host.value(a), host.value(b)]).toEqual([0.2, 0.8]);
     // a bargraph is no control a preset names
     await expect(bytesOf(METERS, 0, { presets: [{ name: 'X', values: { '/Meters/m/m0': 1 } }] })).rejects.toThrow('the patch has no control /Meters/m/m0');
-    // more than fit: the limit said
-    const many = Array.from({ length: 1000 }, (_, k) => ({ name: `P${k}`, values: {} }));
-    await expect(bytesOf(METERS, 0, { presets: many })).rejects.toThrow(/^1000 presets of 2 controls — a plugin carries at most \d+ of them$/);
+    // (a thousand: the config's tables are as long as they need — the 64 KB block held 330 of them)
+    const many = Array.from({ length: 1000 }, (_, k) => ({ name: `P${k}`, values: { '/Meters/a': k / 1000 } }));
+    const lots = await pluginOf(METERS, 0, { presets: many });
+    expect(lots.presets()!.presets).toHaveLength(1000);
+    expect(lots.loadPreset(lots.presets()!.presets[999])).toBe(true);
+    expect(lots.value(a)).toBe(0.999);
   }, 60_000);
+
+  it('no most controls: a patch of thousands builds, the last control set, read, saved and loaded as the first', async () => {
+    // (2000 controls and 200 bargraphs: the 64 KB block held 401 of both)
+    const WIDE = `declare name "Wide";
+process = *(par(i, 2000, hslider("c%i", 0, 0, 1, 0.001)) :> _) <: attach(_, (_ <: par(i, 200, hbargraph("m%i", 0, 1)) :> _));
+`;
+    // (built once — Faust compiling it is most of the test's time — and played as two plugins: one saves, one loads)
+    const bytes = await bytesOf(WIDE, 0);
+    const played = async () => {
+      const h = await ClapHost.load(bytes);
+      h.activate(SR, BLOCK, BPM);
+      return h;
+    };
+    const host = await played();
+    expect(host.params).toHaveLength(2000);
+    const [first, last] = [host.params[0].id, host.params[1999].id];
+    host.flush([{ time: 0, type: 'param', id: first, value: 0.25 }, { time: 0, type: 'param', id: last, value: 0.75 }]);
+    expect([host.value(first), host.value(last)]).toEqual([0.25, 0.75]);
+    const other = await played();
+    expect(other.loadState(host.saveState()!)).toBe(true);
+    expect([other.value(first), other.value(last)]).toEqual([0.25, 0.75]);
+  }, 120_000);
 
   it('latency none; the tail as long as it sounds on — measured on the built plugin, endless when it never falls silent', async () => {
     const synth = await bytesOf(SYNTH, 2);
@@ -977,6 +1023,21 @@ process = _ * level * fs * att * hid : hbargraph("meter", 0, 1);`);
     };
     expect([...new Set(pages.map(groupOf))]).toEqual(order);
   }, 30_000);
+
+  it('thousands of groups and keys: the pages and the named keys at once — found once, each question an entry read (review 2026-12-12: minutes before)', async () => {
+    // (1000 groups of one control each, each bound to a key: 125 keys, each 8 times)
+    const host = await pluginOf(`process = attach(_, par(j, 8, par(i, 125, hgroup("g%j", hgroup("h%i", checkbox("k%i[midi:key %i]"))))) :> _);`);
+    expect(host.params).toHaveLength(1000);
+    const t0 = performance.now();
+    const pages = host.remotePages()!;
+    const names = host.noteNames()!;
+    const took = performance.now() - t0;
+    expect(pages).toHaveLength(1000);
+    // (each key once — in the params' order —, named by its control's label)
+    expect(names.map((n) => n.key).sort((a, b) => a - b)).toEqual(Array.from({ length: 125 }, (_, i) => i));
+    expect(names.every((n) => n.name === `k${n.key}`)).toBe(true);
+    expect(took).toBeLessThan(1000);
+  }, 120_000);
 
   it('the page: clap.gui with the webview API and clap.webview/3 when the package carries one — its values and gestures reach the host', async () => {
     expect((await pluginOf(SYNTH, 2)).page).toBe(false);

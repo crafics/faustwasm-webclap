@@ -49,14 +49,24 @@ pub(crate) unsafe fn sends_notes() -> bool {
     }
     false
 }
+/** The note output port of a CLAP channel the patch sends on — where it names an instrument a channel
+ *  (ports_by_channel), else its one, 0: a port each such channel, in the channels' order — a
+ *  patch's parts on their own channels (a sequencer's tracks) each its own port, each played by its own instrument
+ *  (note-ports.h: a plugin's ports, as many as it has; events.h: a note's port_index). */
+pub(crate) unsafe fn note_port_of(channel: i16) -> i16 {
+    if !ports_by_channel() {
+        return 0;
+    }
+    (index().channels & ((1u16 << channel) - 1)).count_ones() as i16
+}
 /** The notes the bargraphs send after a block: each tagged bargraph whose value changed since the block before (the
  *  value of its last sample — MidiUI sends as the value changes, read after the patch ran), at the block's last sample.
  *  Its velocity as MidiUI's: the value clipped to the bargraph's range, laid linearly onto 0..127 and rounded
  *  (uiConverter, LinearValueConverter) — a key-on of velocity 0 is MIDI's note off, CLAP's NOTE_OFF (events.h: a CLAP
- *  NOTE_ON of velocity 0 is no off). Port 0, no note id. */
+ *  NOTE_ON of velocity 0 is no off). On its channel's note output port (note_port_of), no note id. */
 pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, time: u32) {
-    let mut i = 0;
-    while i < params() {
+    for &i in index().outs {
+        let i = i as usize;
         if let Some((key, channel, which)) = sent_key(i) {
             let v = output_value(s, i);
             if v != s.values[i] && !out.is_null() {
@@ -68,7 +78,7 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
                 let e = clap_event_note {
                     header: clap_event_header { size: 40, time, space_id: 0, type_, flags: 0 },
                     note_id: -1,
-                    port_index: 0,
+                    port_index: note_port_of(channel),
                     channel,
                     key,
                     velocity: velocity / 127.0,
@@ -76,7 +86,6 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
                 ((*out).try_push)(out, ptr::addr_of!(e).cast());
             }
         }
-        i += 1;
     }
 }
 /** The patch's channel (`[midichannel:N]`, config 316): 0 hears every channel, else only N (1..16) — faustwasm's
@@ -89,8 +98,9 @@ pub(crate) unsafe fn hears_channel(chan: i32) -> bool {
  *  `key` and `keyon` take the note-on's velocity, `keyoff` the note-off's, `key` falls to 0 as the note ends.
  *  `velocity` 0..1 (MIDI's / 127). */
 pub(crate) unsafe fn key_controls(s: &mut Inst, chan: i32, key: i32, on: bool, velocity: f64) {
-    let mut i = 0;
-    while i < params() {
+    // (the controls that listen: a bargraph's key tag is a note it sends, apply leaves it alone)
+    for &i in index().heard {
+        let i = i as usize;
         let at = param(i);
         let flags = cfg_u32(at + 88);
         let (n, ch, which) = ((flags >> 8) & 0xFF, (flags >> 16) & 0xFF, (flags >> 24) & 3);
@@ -103,7 +113,6 @@ pub(crate) unsafe fn key_controls(s: &mut Inst, chan: i32, key: i32, on: bool, v
                 _ => {}
             }
         }
-        i += 1;
     }
 }
 pub(crate) unsafe fn control_change(s: &mut Inst, chan: i32, ctrl: u32, value: f64) {
@@ -119,8 +128,8 @@ pub(crate) unsafe fn control_change(s: &mut Inst, chan: i32, ctrl: u32, value: f
         }
         return;
     }
-    let mut i = 0;
-    while i < params() {
+    for &i in index().heard {
+        let i = i as usize;
         let at = param(i);
         let flags = cfg_u32(at + 88);
         let (c, ch) = ((flags >> 8) & 0xFF, (flags >> 16) & 0xFF);
@@ -128,14 +137,13 @@ pub(crate) unsafe fn control_change(s: &mut Inst, chan: i32, ctrl: u32, value: f
             let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
             apply_moved(s, i, lo + value / 127.0 * (hi - lo));
         }
-        i += 1;
     }
 }
 /** The pitch wheel of MIDI channel `chan` (0..15) onto the controls bound to it — on every channel, or on theirs
  *  (bits 16..23: 1..16, as a ctrl's). */
 pub(crate) unsafe fn pitch_wheel(s: &mut Inst, chan: i32, wheel: f64) {
-    let mut i = 0;
-    while i < params() {
+    for &i in index().heard {
+        let i = i as usize;
         let at = param(i);
         let flags = cfg_u32(at + 88);
         let ch = (flags >> 16) & 0xFF;
@@ -143,7 +151,6 @@ pub(crate) unsafe fn pitch_wheel(s: &mut Inst, chan: i32, wheel: f64) {
             let (lo, hi) = (cfg_f64(at + 8), cfg_f64(at + 16));
             apply_moved(s, i, lo + wheel / 16383.0 * (hi - lo));
         }
-        i += 1;
     }
 }
 /** Whether a control listens to MIDI (a ctrl, the pitch wheel): an effect then has a note input, else a host sends it none. */

@@ -27,8 +27,8 @@ pub(crate) const LARGE: usize = 1 << 31;
 
 pub(crate) unsafe fn grow_to(size: usize) -> usize {
     if BRK == 0 {
-        // (above the samples' segment when the build put one past the heap's start)
-        BRK = (ptr::addr_of!(__heap_base) as usize).max(samples_span().1);
+        // (above the config's tables and the samples' segment: the build puts them past the heap's start)
+        BRK = (ptr::addr_of!(__heap_base) as usize).max(samples_span().1).max(tables_span().1);
     }
     // (checked: on wasm32 a huge size wrapped `end` below BRK — the block handed out overlapped live memory, and
     // malloc is exported; review 2026-11-20, R1)

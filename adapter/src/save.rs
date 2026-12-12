@@ -66,13 +66,21 @@ pub(crate) unsafe extern "C" fn state_load(p: *const clap_plugin, stream: *const
     let n = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
     // read whole, then taken whole: a stream cut short changes nothing (it took the values before the cut, and the host
     // was not told — its knobs showed the old ones; review 2026-11-20, R1)
-    let mut next = [0f64; MAX_PARAMS];
-    let mut given = [false; MAX_PARAMS];
+    // (as many as the patch has, taken for the load and given back)
+    let (Some(next), Some(given)) = (zeroed::<f64>(params()), zeroed::<u8>(params())) else {
+        say(s, LOG_ERROR, b"faustwasm-webclap: state: no memory to read it into - the settings stay as they are\0");
+        return false;
+    };
+    let taken = |next: &mut [f64], given: &mut [u8]| {
+        free(next.as_mut_ptr().cast());
+        free(given.as_mut_ptr().cast());
+    };
     let mut k = 0;
     while k < n {
         let mut b = [0u8; 12];
         if !read_all(stream, b.as_mut_ptr(), 12) {
             say(s, LOG_ERROR, b"faustwasm-webclap: state: cut short - nothing of it is taken, the settings stay as they are\0");
+            taken(next, given);
             return false;
         }
         // (a saved value of a control this build has no more is read and dropped)
@@ -81,17 +89,18 @@ pub(crate) unsafe extern "C" fn state_load(p: *const clap_plugin, stream: *const
             let mut v = [0u8; 8];
             v.copy_from_slice(&b[4..]);
             next[i] = f64::from_le_bytes(v);
-            given[i] = true;
+            given[i] = 1;
         }
         k += 1;
     }
     let mut i = 0;
     while i < params() {
-        if given[i] {
+        if given[i] != 0 {
             apply(s, i, next[i]);
         }
         i += 1;
     }
+    taken(next, given);
     // (the values changed without the host's doing: it reads them again — its lanes and its knobs show the state's)
     rescan_values(s);
     true

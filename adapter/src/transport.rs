@@ -17,15 +17,14 @@ pub(crate) const SYNC_SONGPOS: u32 = 1 << 6;
 /** The controls with this sync bit set to `value` (None: only asked) — whether there is one. */
 pub(crate) unsafe fn sync_controls(s: &mut Inst, bit: u32, value: Option<f64>) -> bool {
     let mut any = false;
-    let mut i = 0;
-    while i < params() {
+    for &i in index().heard {
+        let i = i as usize;
         if cfg_u32(param(i) + 88) & bit != 0 {
             if let Some(v) = value {
                 apply(s, i, v);
             }
             any = true;
         }
-        i += 1;
     }
     any
 }
@@ -215,18 +214,14 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
  *  while the key is down, between two events). */
 pub(crate) unsafe fn may_sleep(s: &mut Inst) -> bool {
     // (a note effect never: it sounds nothing, its tail says nothing of when its notes end)
-    !sends_notes() && cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && named_key(0).is_none()
+    !sends_notes() && cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && index().named.is_empty()
 }
 
 /** The bargraphs as they stand after the block — what the page is told (tell_page); no event to the host: a bargraph
  *  is no CLAP param (params.h: the host is the controller of the params; CLAP has no meters). */
 pub(crate) unsafe fn read_outputs(s: &mut Inst) {
-    let mut i = 0;
-    while i < params() {
-        if is_output(i) {
-            s.values[i] = output_value(s, i);
-        }
-        i += 1;
+    for &i in index().outs {
+        s.values[i as usize] = output_value(s, i as usize);
     }
 }
 /** A bargraph's value now, from its module: the effect's, or voice 0's. */

@@ -27,20 +27,38 @@ pub(crate) unsafe extern "C" fn ports_get(_p: *const clap_plugin, index: u32, is
 pub(crate) static AUDIO_PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports { count: ports_count, get: ports_get };
 
 pub(crate) unsafe extern "C" fn notes_count(_p: *const clap_plugin, is_input: bool) -> u32 {
-    (if is_input { instrument() || hears_midi() } else { sends_notes() }) as u32
+    // (an output: one a channel it sends on where it names an instrument a channel, else its one — none sending none)
+    if is_input { (instrument() || hears_midi()) as u32 } else if ports_by_channel() { index().channels.count_ones() } else { (index().channels != 0) as u32 }
 }
 pub(crate) unsafe extern "C" fn notes_get(_p: *const clap_plugin, index: u32, is_input: bool, info: *mut clap_note_port_info) -> bool {
-    if index != 0 || notes_count(_p, is_input) == 0 {
+    if index >= notes_count(_p, is_input) {
         return false;
     }
-    // the output (a note effect's): CLAP's notes, the only dialect it sends (send_notes)
+    // an output (a note effect's): CLAP's notes, the only dialect it sends (send_notes) — one a channel it sends on,
+    // named by it when there are more ("notes out ch 10": MIDI's number)
     if !is_input {
-        (*info).id = 0;
+        (*info).id = index;
         (*info).supported_dialects = 1; // CLAP
         (*info).preferred_dialect = 1;
-        let name: &[u8] = b"notes out\0";
-        copy_text((*info).name.as_mut_ptr(), 256, name.as_ptr(), name.len());
+        let mut name = *b"notes out ch 00\0";
+        let mut len = 9;
+        if notes_count(_p, false) > 1 {
+            // (the index-th channel sent on: there is one, index < the ports)
+            let channels = crate::index().channels;
+            let (mut c, mut k) = (0, 0);
+            while channels & (1 << c) == 0 || k < index {
+                k += (channels & (1 << c) != 0) as u32;
+                c += 1;
+            }
+            let midi = c + 1;
+            len = if midi < 10 { name[13] = b'0' + midi as u8; 14 } else { name[13] = b'1'; name[14] = b'0' + (midi - 10) as u8; 15 };
+        }
+        name[len] = 0;
+        copy_text((*info).name.as_mut_ptr(), 256, name.as_ptr(), len + 1);
         return true;
+    }
+    if index != 0 {
+        return false;
     }
     (*info).id = 0;
     (*info).supported_dialects = 1 | 2; // CLAP, MIDI
