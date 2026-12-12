@@ -845,12 +845,19 @@ process = *(a * b) <: attach(_, (_ <: par(i, 300, abs : hbargraph("h:m/m%i", 0, 
     const WIDE = `declare name "Wide";
 process = *(par(i, 2000, hslider("c%i", 0, 0, 1, 0.001)) :> _) <: attach(_, (_ <: par(i, 200, hbargraph("m%i", 0, 1)) :> _));
 `;
-    const host = await pluginOf(WIDE, 0);
+    // (built once — Faust compiling it is most of the test's time — and played as two plugins: one saves, one loads)
+    const bytes = await bytesOf(WIDE, 0);
+    const played = async () => {
+      const h = await ClapHost.load(bytes);
+      h.activate(SR, BLOCK, BPM);
+      return h;
+    };
+    const host = await played();
     expect(host.params).toHaveLength(2000);
     const [first, last] = [host.params[0].id, host.params[1999].id];
     host.flush([{ time: 0, type: 'param', id: first, value: 0.25 }, { time: 0, type: 'param', id: last, value: 0.75 }]);
     expect([host.value(first), host.value(last)]).toEqual([0.25, 0.75]);
-    const other = await pluginOf(WIDE, 0);
+    const other = await played();
     expect(other.loadState(host.saveState()!)).toBe(true);
     expect([other.value(first), other.value(last)]).toEqual([0.25, 0.75]);
   }, 120_000);
