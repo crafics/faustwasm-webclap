@@ -234,22 +234,40 @@ pub(crate) unsafe extern "C" fn preset_load(p: *const clap_plugin, kind: u32, lo
 /** One of its own presets loaded, by its number — for the host's preset-load and its page's preset bar alike: its values
  *  set as a state's are, the host told every value may have changed (rescan). */
 pub(crate) unsafe fn load_preset(s: &mut Inst, k: usize) {
+    set_preset(s, k);
+    rescan_values(s);
+}
+/** The preset a new instance starts with (a presets file's `"start": true`, config 8 bits 8..23), if there is one. */
+pub(crate) unsafe fn start_preset() -> Option<usize> {
+    let k = ((cfg_u32(8) >> 8) & 0xFFFF) as usize;
+    if k == 0 || k > presets() { None } else { Some(k - 1) }
+}
+/** Whether a preset sets control `i`: what the transport plays — [midi:start], clock … — is the transport's, what a
+ *  key plays — [midi:key N] — the keys': a preset leaves them as they stand; a key held stays held. */
+unsafe fn preset_sets(i: usize) -> bool {
+    let flags = cfg_u32(param(i) + 88);
+    let keyed = (flags >> 24) & 3 == KEY && (flags >> 8) & 0xFF != 0;
+    flags & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) == 0 && !keyed
+}
+/** A control's default, where a new instance stands (clap_param_info's default_value; clap-validator's
+ *  param-default-values): the start preset's value where it sets one, else the patch's own start. */
+pub(crate) unsafe fn default_of(i: usize) -> f64 {
+    let at = index().start;
+    if at != 0 && !is_output(i) && preset_sets(i) { cfg_f64(at + i * 8) } else { cfg_f64(param(i) + 24) }
+}
+/** A preset's values set, the host not told (load_preset tells it). */
+pub(crate) unsafe fn set_preset(s: &mut Inst, k: usize) {
     let at = preset_at(k) + PRESET_NAME;
     // (counted once: preset_params walks the params — in the loop's test it made a load quadratic, a sequencer's ten
     // thousand controls a second and more)
     let n = preset_params();
     let mut i = 0;
     while i < n {
-        // (what the transport plays — [midi:start], clock … — is the transport's, what a key plays — [midi:key N] — the
-        // keys': a preset leaves them as they stand; a key held stays held)
-        let flags = cfg_u32(param(i) + 88);
-        let keyed = (flags >> 24) & 3 == KEY && (flags >> 8) & 0xFF != 0;
-        if flags & (SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS) == 0 && !keyed {
+        if preset_sets(i) {
             apply(s, i, cfg_f64(at + i * 8));
         }
         i += 1;
     }
-    rescan_values(s);
 }
 pub(crate) static PRESET_LOAD: clap_plugin_preset_load = clap_plugin_preset_load { from_location: preset_load };
 

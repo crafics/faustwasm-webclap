@@ -7,7 +7,7 @@
 use crate::*;
 
 // 0 magic[8] | 8 flags (1: an instrument, 2: a note output port each channel sent on — declare instrument names one a
-//   channel) | 12 faust_size | 16 effect_size | 20 voices | 24 faust_in | 28 faust_out | 32 out
+//   channel; bits 8..23: the preset it starts with, its number + 1 — 0: none) | 12 faust_size | 16 effect_size | 20 voices | 24 faust_in | 28 faust_out | 32 out
 // 36 freq | 40 gain | 44 gate | 48 menus u32, 52 their table u32 | 56 key | 60 vel  (indices in the "faust" module, NONE when absent)
 // 64 params | 68 id[64] | 132 name[64] | 196 vendor[64] | 260 version[16] | 276 presets u32, 280 their table u32
 // 284 gui u32 (1: the package carries a GUI — clap.gui + clap.webview) | 288 tail f64 (seconds; < 0: endless)
@@ -144,8 +144,10 @@ pub(crate) struct Index {
     pub(crate) pages: &'static [Page],
     /** The params that name a key, the first bound to each (make_named). */
     pub(crate) named: &'static [u32],
+    /** Where the start preset's values lie in the config (presets.rs start_preset); 0: it has none. */
+    pub(crate) start: usize,
 }
-static mut INDEX: Index = Index { outs: &[], heard: &[], controls: &[], by_id: &[], channels: 0, members: &[], pages: &[], named: &[] };
+static mut INDEX: Index = Index { outs: &[], heard: &[], controls: &[], by_id: &[], channels: 0, members: &[], pages: &[], named: &[], start: 0 };
 static mut INDEXED: bool = false;
 /** The index — made by the first instance (`make_index`: an instance is made only when it could be). */
 pub(crate) unsafe fn index() -> &'static Index {
@@ -195,7 +197,8 @@ pub(crate) unsafe fn make_index() -> bool {
     let (Some((members, pages)), Some(named)) = (make_pages(), make_named()) else {
         return false;
     };
-    INDEX = Index { outs: o, heard: h, controls: c, by_id: b, channels, members, pages, named };
+    let start = start_preset().map_or(0, |k| preset_at(k) + PRESET_NAME);
+    INDEX = Index { outs: o, heard: h, controls: c, by_id: b, channels, members, pages, named, start };
     INDEXED = true;
     true
 }
