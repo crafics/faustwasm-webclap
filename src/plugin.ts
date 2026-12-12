@@ -505,6 +505,9 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     if (unknown.length) throw new Error(`preset "${p.name}": the patch has no control ${unknown.join(', ')}`);
   }
   if (new Set(presets.map((p) => p.name)).size !== presets.length) throw new Error('two presets share a name');
+  // (as parsePresets refuses them: one start, said as true)
+  if (presets.some((p) => p.start !== undefined && typeof p.start !== 'boolean')) throw new Error('a preset\'s "start" is true or false');
+  if (presets.filter((p) => p.start).length > 1) throw new Error('two presets say "start": a plugin starts with one');
   // its description (clap_plugin_descriptor.description): what the patch declares, a text after the presets
   const description = declaredOf(faust).description ?? '';
   const descriptionAt = presetsAt + presets.length * presetSize;
@@ -524,7 +527,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   if (new TextEncoder().encode(info.id).length > 63) throw new Error(`the plugin id "${info.id}" is longer than 63 bytes — a CLAP id is not cut, choose a shorter one`);
   text(MAGIC, 0, 9);
   const u32s = [
-    (instrument ? 1 : 0) | (byChannel ? 2 : 0),
+    (instrument ? 1 : 0) | (byChannel ? 2 : 0) | ((presets.findIndex((p) => p.start) + 1) << 8),
     faust.size,
     effect.size,
     info.voices ?? 1,

@@ -834,7 +834,27 @@ it("a control's id is a hash of its path (the patch's own name not in it, an eff
     // a preset naming a control the patch lacks, or two of one name: refused at the build
     await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'X', values: { '/nope': 1 } }] })).rejects.toThrow('the patch has no control /nope');
     await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'A', values: {} }, { name: 'A', values: {} }] })).rejects.toThrow('two presets share a name');
+    await expect(bytesOf(SYNTH, 2, { presets: [{ name: 'A', values: {}, start: true }, { name: 'B', values: {}, start: true }] })).rejects.toThrow('two presets say "start"');
   }, 60_000);
+
+  it('its start preset ("start": true): a new instance plays its values, kept through activate — its defaults, as CLAP asks', async () => {
+    const { faust, effect } = await partsOf(SYNTH, 2);
+    const addressOf = (json: { ui: any[] }, end: string) => {
+      const walk = (items: any[]): string[] => items.flatMap((it) => (it.items ? walk(it.items) : [it.address]));
+      return walk(json.ui).find((a) => a.endsWith(end))!;
+    };
+    const [bright, echo] = [addressOf(faust.json, '/bright'), addressOf(effect.json, '/echo')];
+    const host = await pluginOf(SYNTH, 2, { presets: [{ name: 'Init', values: {} }, { name: 'Dark', values: { [bright]: 400, [echo]: 0.8 }, start: true }] });
+    const [brightId, echoId] = host.params.map((p) => p.id);
+    expect([host.value(brightId), host.value(echoId)]).toEqual([400, 0.8]);
+    host.activate(SR, BLOCK, BPM);
+    expect([host.value(brightId), host.value(echoId)]).toEqual([400, 0.8]);
+    // (where a new instance stands is its default — clap-validator's param-default-values: a host's "reset to default" goes there)
+    expect(host.params.map((p) => p.init).slice(0, 2)).toEqual([400, 0.8]);
+    // none marked: the patch's own start, as before
+    const plain = await pluginOf(SYNTH, 2, { presets: [{ name: 'Dark', values: { [bright]: 400 } }] });
+    expect(plain.value(plain.params[0].id)).toBe(2400);
+  }, 30_000);
 
   it('a preset holds the controls only — bargraphs keep no value; as many presets as the patch brings', async () => {
     // (two controls and 300 bargraphs: a table with a value for each bargraph too held 6 presets of them)

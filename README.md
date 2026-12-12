@@ -168,6 +168,10 @@ preset does not name stands at its start:
 ] }
 ```
 
+One preset may say `"start": true`: a new instance stands on it — its values are the controls' defaults in the
+plugin (CLAP's `default_value`), so a host's reset returns to it and Play sounds before anything is loaded. A preset
+that sets few controls starts the rest at their own defaults, as Faust declares them.
+
 `parsePresets(text)` reads one (`presetsFileOf(patch)` names it, `presetsText` writes one), `compilePlugin` /
 `pluginModule` take them as `presets` (a preset naming a control the patch has not is refused), and `presetValue` is
 the one rule of what a preset sets a control to — a host that loads presets from the file sets what the plugin sets.

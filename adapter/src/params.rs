@@ -78,7 +78,7 @@ pub(crate) unsafe extern "C" fn params_info(_p: *const clap_plugin, index: u32, 
     copy_text((*info).module.as_mut_ptr(), 1024, cfg(at + 96), 64);
     (*info).min_value = cfg_f64(at + 8);
     (*info).max_value = cfg_f64(at + 16);
-    (*info).default_value = cfg_f64(at + 24);
+    (*info).default_value = default_of(i);
     true
 }
 pub(crate) unsafe extern "C" fn params_value(p: *const clap_plugin, id: u32, out: *mut f64) -> bool {

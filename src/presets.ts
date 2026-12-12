@@ -16,6 +16,8 @@
 export interface PluginPreset {
   name: string;
   values: Record<string, number>;
+  /** The plugin starts with it: a new instance's values are its (at most one preset says so). */
+  start?: boolean;
 }
 
 /** The presets file of a patch: beside it, its name with `.presets.json` for `.dsp`. */
@@ -32,13 +34,15 @@ export function parsePresets(text: string): PluginPreset[] {
   }
   const d = doc as { format?: unknown; presets?: unknown } | null;
   if (d?.format !== 'presets' || !Array.isArray(d.presets)) throw new Error('not a presets file — { "format": "presets", "presets": [ … ] }');
-  return d.presets.map((p: unknown, k: number) => {
-    const q = p as { name?: unknown; values?: unknown } | null;
+  const presets = d.presets.map((p: unknown, k: number) => {
+    const q = p as { name?: unknown; values?: unknown; start?: unknown } | null;
     const values = q?.values as Record<string, unknown> | undefined;
-    const ok = typeof q?.name === 'string' && q.name.trim() !== '' && !!values && typeof values === 'object' && !Array.isArray(values) && Object.values(values).every((v) => typeof v === 'number' && Number.isFinite(v));
-    if (!ok) throw new Error(`preset ${k + 1} — { "name": "…", "values": { "<Faust address>": <number>, … } }`);
-    return { name: q!.name as string, values: { ...(values as Record<string, number>) } };
+    const ok = typeof q?.name === 'string' && q.name.trim() !== '' && !!values && typeof values === 'object' && !Array.isArray(values) && Object.values(values).every((v) => typeof v === 'number' && Number.isFinite(v)) && (q.start === undefined || typeof q.start === 'boolean');
+    if (!ok) throw new Error(`preset ${k + 1} — { "name": "…", "values": { "<Faust address>": <number>, … } } (and "start": true for the one it starts with)`);
+    return { name: q!.name as string, values: { ...(values as Record<string, number>) }, ...(q!.start ? { start: true } : {}) };
   });
+  if (presets.filter((p) => p.start).length > 1) throw new Error('two presets say "start": a plugin starts with one');
+  return presets;
 }
 
 /** A presets file's text: its presets, as it is read. */

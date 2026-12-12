@@ -133,7 +133,7 @@ pub(crate) unsafe fn start(s: &mut Inst, sample_rate: i32, fresh: bool) {
     give_soundfiles(s.effect, true);
     let mut i = 0;
     while i < params() {
-        apply(s, i, if fresh { cfg_f64(param(i) + 24) } else { s.values[i] });
+        apply(s, i, if fresh { default_of(i) } else { s.values[i] });
         i += 1;
     }
 }

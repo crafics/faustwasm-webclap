@@ -20,6 +20,11 @@ describe('presets', () => {
     expect(() => parsePresets('{"presets":[]}')).toThrow(/not a presets file/);
     expect(() => parsePresets('{"format":"presets","presets":[{"name":"","values":{}}]}')).toThrow(/preset 1/);
     expect(() => parsePresets('{"format":"presets","presets":[{"name":"A","values":{"/a":"x"}}]}')).toThrow(/preset 1/);
+    // the one it starts with: kept as read; two refused
+    const started = [{ name: 'A', values: {} }, { name: 'B', values: {}, start: true }];
+    expect(parsePresets(presetsText(started))).toEqual(started);
+    expect(() => parsePresets('{"format":"presets","presets":[{"name":"A","values":{},"start":true},{"name":"B","values":{},"start":true}]}')).toThrow(/two presets say "start"/);
+    expect(() => parsePresets('{"format":"presets","presets":[{"name":"A","values":{},"start":1}]}')).toThrow(/preset 1/);
   });
 
   it('a value kept in its range; one not named at its start', () => {
