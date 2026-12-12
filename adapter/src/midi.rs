@@ -49,10 +49,14 @@ pub(crate) unsafe fn sends_notes() -> bool {
     }
     false
 }
-/** The note output port of a CLAP channel the patch sends on: a port each such channel, in the channels' order — a
+/** The note output port of a CLAP channel the patch sends on — where it names an instrument a channel
+ *  (ports_by_channel), else its one, 0: a port each such channel, in the channels' order — a
  *  patch's parts on their own channels (a sequencer's tracks) each its own port, each played by its own instrument
  *  (note-ports.h: a plugin's ports, as many as it has; events.h: a note's port_index). */
 pub(crate) unsafe fn note_port_of(channel: i16) -> i16 {
+    if !ports_by_channel() {
+        return 0;
+    }
     (index().channels & ((1u16 << channel) - 1)).count_ones() as i16
 }
 /** The notes the bargraphs send after a block: each tagged bargraph whose value changed since the block before (the

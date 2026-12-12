@@ -479,10 +479,14 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   // are its, not a voice's; a note effect has no audio ports, adapter/src/ports.rs)
   // (the instrument it names: a slug, and only a note effect's — instrumentAfterOf refuses what is none)
   const after = instrumentAfterOf(faust) ?? declaredInstrument(faust);
+  // (its notes on a port each channel: where it names an instrument a channel — else on one port, as a DAW routes them)
+  let byChannel = false;
+  // (the page is told the controls' and bargraphs' count in 16 bits: adapter/src/page.rs tell_page, gui.ts)
+  if (params.length > 0xffff) throw new Error(`${params.length} controls and bargraphs — a plugin has at most 65535: its page is told their count in 16 bits`);
   if (params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0)) {
     if (instrument) throw new Error('a patch with voices sends no notes — its notes come from a patch without voices ([midi:keyon N] on a bargraph)');
     if (faust.inputs > 0) throw new Error(`a patch that sends notes hears no sound — it has ${faust.inputs} inputs`);
-    instrumentsOf(faust, sentChannels(params));
+    byChannel = instrumentsOf(faust, sentChannels(params)) !== undefined;
   } else if (after !== undefined) throw new Error('declare instrument names the instrument after a note effect — this patch sends no notes ([midi:keyon N] on a bargraph)');
 
   // the named values, a table after the params
@@ -520,7 +524,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   if (new TextEncoder().encode(info.id).length > 63) throw new Error(`the plugin id "${info.id}" is longer than 63 bytes — a CLAP id is not cut, choose a shorter one`);
   text(MAGIC, 0, 9);
   const u32s = [
-    instrument ? 1 : 0,
+    (instrument ? 1 : 0) | (byChannel ? 2 : 0),
     faust.size,
     effect.size,
     info.voices ?? 1,

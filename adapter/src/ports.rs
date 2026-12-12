@@ -27,7 +27,8 @@ pub(crate) unsafe extern "C" fn ports_get(_p: *const clap_plugin, index: u32, is
 pub(crate) static AUDIO_PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports { count: ports_count, get: ports_get };
 
 pub(crate) unsafe extern "C" fn notes_count(_p: *const clap_plugin, is_input: bool) -> u32 {
-    if is_input { (instrument() || hears_midi()) as u32 } else { index().channels.count_ones() }
+    // (an output: one a channel it sends on where it names an instrument a channel, else its one — none sending none)
+    if is_input { (instrument() || hears_midi()) as u32 } else if ports_by_channel() { index().channels.count_ones() } else { (index().channels != 0) as u32 }
 }
 pub(crate) unsafe extern "C" fn notes_get(_p: *const clap_plugin, index: u32, is_input: bool, info: *mut clap_note_port_info) -> bool {
     if index >= notes_count(_p, is_input) {

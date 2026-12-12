@@ -6,7 +6,8 @@
 
 use crate::*;
 
-// 0 magic[8] | 8 flags (1: an instrument) | 12 faust_size | 16 effect_size | 20 voices | 24 faust_in | 28 faust_out | 32 out
+// 0 magic[8] | 8 flags (1: an instrument, 2: a note output port each channel sent on — declare instrument names one a
+//   channel) | 12 faust_size | 16 effect_size | 20 voices | 24 faust_in | 28 faust_out | 32 out
 // 36 freq | 40 gain | 44 gate | 48 menus u32, 52 their table u32 | 56 key | 60 vel  (indices in the "faust" module, NONE when absent)
 // 64 params | 68 id[64] | 132 name[64] | 196 vendor[64] | 260 version[16] | 276 presets u32, 280 their table u32
 // 284 gui u32 (1: the package carries a GUI — clap.gui + clap.webview) | 288 tail f64 (seconds; < 0: endless)
@@ -93,6 +94,12 @@ pub(crate) unsafe fn cfg_u32(off: usize) -> u32 {
 }
 pub(crate) unsafe fn cfg_f64(off: usize) -> f64 {
     f64::from_bits(cfg_u32(off) as u64 | (cfg_u32(off + 4) as u64) << 32)
+}
+/** Whether a note effect sends each channel on a port of its own (config flag 2: `declare instrument` names an
+ *  instrument a channel — the website plays each port on its own); else every note goes out on its one port, its
+ *  channel in the note, as a DAW routes them. */
+pub(crate) unsafe fn ports_by_channel() -> bool {
+    cfg_u32(8) & 2 != 0
 }
 pub(crate) unsafe fn instrument() -> bool {
     cfg_u32(8) & 1 != 0

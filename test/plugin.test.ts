@@ -606,6 +606,27 @@ describe("every address starts with the patch's name — in its voice and its ef
 });
 
 describe('the build refuses what the adapter cannot hold (review 2026-11-20, R1)', () => {
+  it('more than 65535 controls and bargraphs — its page is told their count in 16 bits (adapter/src/page.rs, gui.ts)', async () => {
+    // (a patch of one control, its description made one of many: Faust compiling 65536 would take minutes)
+    const { faust, effect } = await partsOf('process = hslider("c", 0, 0, 1, 0.001);', 0);
+    const many = (n: number) => {
+      const json = structuredClone(faust.json);
+      const group = json.ui[0] as { items: Record<string, unknown>[] };
+      const item = group.items[0];
+      group.items = Array.from({ length: n }, (_, i) => ({ ...item, label: `c${i}`, address: `${String(item.address)}${i}` }));
+      return () => pluginModule(adapter, { ...faust, json }, effect, { id: 'com.example.test.many', name: 'Many', vendor: 'Example', version: '1.0.0' });
+    };
+    expect(many(65536)).toThrow('65536 controls and bargraphs — a plugin has at most 65535: its page is told their count in 16 bits');
+    // (at the limit, not that: whatever else it says of a description no patch has)
+    let said = '';
+    try {
+      many(65535)();
+    } catch (e) {
+      said = String(e);
+    }
+    expect(said).not.toContain('at most 65535');
+  }, 120_000);
+
   it('more than 8 channels a side, more than 32 voices, more than 16 soundfiles — said, never clamped', async () => {
     // (clamped, a Faust module of 9 outputs still wrote all 9: past the adapter's pointer tables into the instance)
     await expect(bytesOf('process = par(i, 9, _);')).rejects.toThrow('9 inputs — a plugin has at most 8 channels a side');

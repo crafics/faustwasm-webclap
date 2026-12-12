@@ -72,8 +72,10 @@ needed to make a plugin — the built adapter ships with the package.
   Only a note effect names one, and only a slug (a-z, 0-9, -): otherwise the build fails. A note effect of parts on
   several channels names one a channel — `declare instrument "1: cellar-pipe; 2: tine-73; 10: lino-drum"` (MIDI's
   numbering; a tag without a channel sends on 1): `plugin.json` says them as `instruments`, each with the note output
-  port of its channel (a port each channel it sends on, in order), for a host to play each port on its own. A channel it
-  sends on not, one twice: the build fails.
+  port of its channel, for a host to play each port on its own: such a plugin has a note output port each channel it
+  sends on, in order (`notes out ch 1`, …). Any other sends every note on its one port, its channel in the note, as a
+  DAW routes them. A channel it sends on not, one twice: the build fails. At most 65535 controls and bargraphs: the
+  plugin's page is told their count in 16 bits.
 - **Transport** through Faust's own MIDI sync metadata: `[midi:start]` is 1 as the host's transport begins,
   `[midi:stop]` 0 as it ends, `[midi:clock]` toggles 24 times a quarter note at the host's tempo, on its sample. No hand turns
   them, so they are `CLAP_PARAM_IS_HIDDEN` params (as Faust's `[hidden:1]`): a host shows them to no one.

@@ -78,16 +78,16 @@ ${MIRROR}`, { voices: 0, args: '-ftz 2 -double' });
     await expect(of('1: Tine 73')).rejects.toThrow(/a channel and an instrument's name/);
   }, 180_000);
 
-  it('is a note effect: the feature, a note output port a channel it sends on, no audio ports', async () => {
+  it('is a note effect: the feature, one note output port — a port a channel where it names an instrument a channel —, no audio ports', async () => {
     const host = await hostOf(MIRROR);
     expect(host.descriptor.features).toEqual(['note-effect']);
     expect(host.inPorts).toEqual([]);
     expect(host.outPorts).toEqual([]);
-    // (MIRROR sends on channels 1 and 3: two ports)
-    expect(host.noteOutPorts).toEqual([{ supported: 1, preferred: 1, name: 'notes out ch 1' }, { supported: 1, preferred: 1, name: 'notes out ch 3' }]);
-    // one that sends on one channel alone: one port, as ever
-    const one = await hostOf(MIRROR.replace('[midi:keyon 64 3]', '[midi:keyon 64]'));
-    expect(one.noteOutPorts).toEqual([{ supported: 1, preferred: 1, name: 'notes out' }]);
+    // (MIRROR sends on channels 1 and 3: one port, the channels in its notes — as a DAW routes them)
+    expect(host.noteOutPorts).toEqual([{ supported: 1, preferred: 1, name: 'notes out' }]);
+    // naming an instrument a channel: a port each
+    const parts = await hostOf(`declare instrument "1: cellar-pipe; 3: tine-73";\n${MIRROR}`);
+    expect(parts.noteOutPorts).toEqual([{ supported: 1, preferred: 1, name: 'notes out ch 1' }, { supported: 1, preferred: 1, name: 'notes out ch 3' }]);
     // (it hears no notes: none of its controls listens to MIDI — its bargraphs' tags are what it sends — and names
     // no key: clap.note-name names the keys it hears)
     expect(host.notePorts).toEqual([]);
@@ -139,9 +139,10 @@ process = attach(0, a + b + c);
     expect(host.sentNotes().map((n) => [n.key, n.channel])).toEqual([[60, 0], [64, 2]]);
   }, 180_000);
 
-  it("sends each note on its channel's port: a port each channel sent on, in the channels' order (a sequencer's tracks, each its own instrument)", async () => {
+  it("naming an instrument a channel, sends each note on its channel's port: a port each channel sent on, in the channels' order (a sequencer's tracks, each its own instrument) — else all on its one", async () => {
     // three parts as a step sequencer has them: two lines on channels 1 and 2, drums on 10 — sent in another order
-    const source = `import("stdfaust.lib");
+    const source = `declare instrument "1: cellar-pipe; 2: tine-73; 10: lino-drum";
+import("stdfaust.lib");
 d = hslider("d", 0, 0, 1, 0.001) : hbargraph("kick[midi:keyon 36 10]", 0, 1);
 b = hslider("b", 0, 0, 1, 0.001) : hbargraph("lead[midi:keyon 72 2]", 0, 1);
 a = hslider("a", 0, 0, 1, 0.001) : hbargraph("bass[midi:keyon 48 1]", 0, 1);
@@ -152,6 +153,11 @@ process = attach(0, d + b + a);
     host.process([set(host, 'a', 1), set(host, 'b', 1), set(host, 'd', 1)]);
     const sent = host.sentNotes().map((n) => [n.key, n.channel, n.port]).sort((x, y) => x[0] - y[0]);
     expect(sent).toEqual([[36, 9, 2], [48, 0, 0], [72, 1, 1]]);
+    // naming none so: one port, every note on it, its channel in it
+    const one = await hostOf(source.replace(/^declare instrument .*\n/, ''));
+    expect(one.noteOutPorts.length).toBe(1);
+    one.process([set(one, 'a', 1), set(one, 'b', 1), set(one, 'd', 1)]);
+    expect(one.sentNotes().map((n) => [n.key, n.channel, n.port]).sort((x, y) => x[0] - y[0])).toEqual([[36, 9, 0], [48, 0, 0], [72, 1, 0]]);
   }, 180_000);
 
   it('a reset while a note sounds does not send it again', async () => {
@@ -177,12 +183,15 @@ process = attach(0, d + b + a);
     const source = MIRROR.replace('process =', 'hear = checkbox("held[midi:key 48]");\nprocess = attach(hear,');
     const host = await hostOf(source.replace(/;\n$/, ');\n'));
     expect(host.notePorts.length).toBe(1);
-    expect(host.noteOutPorts.length).toBe(2);
+    expect(host.noteOutPorts.length).toBe(1);
   }, 180_000);
 
   it("passes clap-validator's tests as webclap-host carries them", async () => {
     const failed = (await validate(await moduleOf(MIRROR, 'com.example.test.notes'))).filter((r) => r.status === 'failed');
     expect(failed.map((r) => `${r.test}: ${r.details}`)).toEqual([]);
+    // (and with a note output port a channel)
+    const ports = (await validate(await moduleOf(`declare instrument "1: cellar-pipe; 3: tine-73";\n${MIRROR}`, 'com.example.test.notes'))).filter((r) => r.status === 'failed');
+    expect(ports.map((r) => `${r.test}: ${r.details}`)).toEqual([]);
   }, 180_000);
 });
 
