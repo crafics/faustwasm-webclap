@@ -26,7 +26,9 @@ button:active { transform: translateY(1px); }
 
 .mid { display: flex; flex-direction: column; }
 .track { flex: 1; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; opacity: .8; cursor: pointer; }
-.track.sel { opacity: 1; box-shadow: inset 4px 0 0 rgba(255,255,255,.85); }
+.track.sel { opacity: 1; }
+/* the selected strip's name lit, as the device lights its SEQ button */
+.track.sel .name { background: #fff; border-color: #fff; box-shadow: 0 0 8px rgba(255,255,255,.9); }
 .track .row { display: flex; gap: 8px; align-items: center; }
 .track .lcd { flex: 1; padding: 6px 10px; }
 .track .lcd b { font-size: 26px; }
