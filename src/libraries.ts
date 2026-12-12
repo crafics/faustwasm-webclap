@@ -10,6 +10,7 @@
  */
 
 import type { FaustJson } from './plugin.js';
+import { APACHE_2_0, BSD_3_CLAUSE, ISC } from './licenceTexts.js';
 
 /** The STK 4.3 licence, as Faust's libraries write it (filters.lib, "# Licenses"). */
 const STK = `Permission is hereby granted, free of charge, to any person obtaining a copy of
@@ -55,8 +56,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
 
-/** A licence's text by its name as the libraries write it (with or without SPDX's `LicenseRef-`). */
-const TEXTS: Record<string, string> = { 'STK-4.3': STK, MIT };
+/** A licence's text by its name as the libraries write it (SPDX's `LicenseRef-` taken off): each that asks for its text
+ *  beside the code. */
+const TEXTS: Record<string, string> = { 'STK-4.3': STK, MIT, ISC, 'BSD-3-Clause': BSD_3_CLAUSE, 'Apache-2.0': APACHE_2_0, 'Apache License, Version 2.0': APACHE_2_0 };
+
+/** A licence that asks nothing of the compiled code: LGPL with the Faust exception (its text: "the resulting compiled
+ *  code has no obligation to be LGPL or GPL"). */
+const FREE = /^(LGPL-2\.1-or-later-with-Faust-exception|LGPL with exception)$/;
+
+/** A licence that asks the plugin to be under it too: GPL, AGPL, LGPL without the exception. */
+export const isCopyleft = (licence: string): boolean => /\b(A?GPL|LGPL)\b/.test(licence) && !FREE.test(licence.replace(/^LicenseRef-/, ''));
 
 interface Used {
   /** `filters.lib/lowpass`, or a whole library's `maths.lib`. */
@@ -89,17 +98,28 @@ export function libraryNotices(...modules: FaustJson[]): string {
   const used = librariesUsed(...modules);
   if (!used.length) return '';
   const cell = (s: string | undefined) => (s ?? '—').replace(/\|/g, '\\|').replace(/\s+/g, ' ');
-  const named = [...new Set(used.map((u) => (u.licence ?? '').replace(/^LicenseRef-/, '')))].filter((l) => TEXTS[l]);
+  const licences = [...new Set(used.map((u) => (u.licence ?? '').replace(/^LicenseRef-/, '')))].filter(Boolean);
+  const named = licences.filter((l) => TEXTS[l]);
+  // (a licence neither free of duties, nor with its text here, nor copyleft: said, not passed over)
+  const unknown = licences.filter((l) => !TEXTS[l] && !FREE.test(l) && !isCopyleft(l));
+  const copyleft = used.filter((u) => u.licence !== undefined && isCopyleft(u.licence));
   return [
     '# Faust libraries — third-party notices',
     '',
     "The plugin's code is compiled by Faust from its patch and from these parts of Faust's libraries — each library or",
     'function with its author, copyright and licence, as the libraries declare them.',
     '',
+    ...(copyleft.length
+      ? [
+          '**Copyleft:** these parts ask the plugin to be under their licence too — ' + copyleft.map((u) => `${u.what} (${u.licence})`).join(', ') + '.',
+          '',
+        ]
+      : []),
     '| Library / function | Author | Copyright | Licence |',
     '|---|---|---|---|',
     ...used.map((u) => `| ${cell(u.what)} | ${cell(u.author)} | ${cell(u.copyright)} | ${cell(u.licence)} |`),
     ...named.flatMap((l) => ['', `## ${l}`, '', '```', TEXTS[l], '```']),
+    ...(unknown.length ? ['', `Their texts are not here: ${unknown.join(', ')} — see the library that declares it.`] : []),
     '',
   ].join('\n');
 }

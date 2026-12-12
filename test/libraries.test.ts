@@ -6,7 +6,7 @@
 // What of Faust's libraries a plugin carries — read from what libfaust itself writes into a module's meta.
 
 import { describe, expect, it } from 'vitest';
-import { librariesUsed, libraryNotices } from '../src/libraries.js';
+import { isCopyleft, librariesUsed, libraryNotices } from '../src/libraries.js';
 import type { FaustJson } from '../src/plugin.js';
 import { faustTools } from './faust.js';
 
@@ -36,9 +36,19 @@ describe("the notices of Faust's libraries", () => {
   }, 120_000);
 
   it('a function the libraries spell its licence "licence" of: listed as any other (basics.lib parallelMax, GPL-3.0-only)', async () => {
-    const used = librariesUsed(await jsonOf('import("stdfaust.lib"); process = ba.parallelMax(3);'));
-    expect(used.find((u) => u.what === 'basics.lib/parallelMax')?.licence).toBe('GPL-3.0-only');
+    const json = await jsonOf('import("stdfaust.lib"); process = ba.parallelMax(3);');
+    expect(librariesUsed(json).find((u) => u.what === 'basics.lib/parallelMax')?.licence).toBe('GPL-3.0-only');
+    // (and said as copyleft, above the table — not one more row)
+    expect(libraryNotices(json)).toMatch(/^\*\*Copyleft:\*\* .*basics\.lib\/parallelMax \(GPL-3\.0-only\)/m);
   }, 120_000);
+
+  it("each licence Faust's libraries declare: copyleft or not, as its terms say", () => {
+    // (every one the libraries of faustwasm 0.21.1 declare, counted in its libfaust-wasm.data)
+    const copyleft = ['GPL-3.0-only', 'GPL-2.0-or-later', 'AGPL-3.0-only', 'LGPL-2.1-only', 'LGPL-3.0-only', 'LGPL-2.1-or-later'];
+    const not = ['LicenseRef-STK-4.3', 'STK-4.3', 'MIT', 'LicenseRef-LGPL-2.1-or-later-with-Faust-exception', 'LGPL with exception', 'Apache License, Version 2.0', 'ISC', 'BSD-3-Clause'];
+    expect(copyleft.filter((l) => !isCopyleft(l))).toEqual([]);
+    expect(not.filter(isCopyleft)).toEqual([]);
+  });
 
   it('a patch of no library: no notices', async () => {
     expect(libraryNotices(await jsonOf('process = _ * 0.5;'))).toBe('');
