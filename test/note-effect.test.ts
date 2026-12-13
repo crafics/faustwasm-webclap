@@ -84,10 +84,10 @@ ${MIRROR}`, { voices: 0, args: '-ftz 2 -double' });
     expect(host.inPorts).toEqual([]);
     expect(host.outPorts).toEqual([]);
     // (MIRROR sends on channels 1 and 3: one port, the channels in its notes — as a DAW routes them)
-    expect(host.noteOutPorts).toEqual([{ supported: 1, preferred: 1, name: 'notes out' }]);
+    expect(host.noteOutPorts).toEqual([{ supported: 3, preferred: 1, name: 'notes out' }]);
     // naming an instrument a channel: a port each
     const parts = await hostOf(`declare instrument "1: cellar-pipe; 3: tine-73";\n${MIRROR}`);
-    expect(parts.noteOutPorts).toEqual([{ supported: 1, preferred: 1, name: 'notes out ch 1' }, { supported: 1, preferred: 1, name: 'notes out ch 3' }]);
+    expect(parts.noteOutPorts).toEqual([{ supported: 3, preferred: 1, name: 'notes out ch 1' }, { supported: 3, preferred: 1, name: 'notes out ch 3' }]);
     // (it hears no notes: none of its controls listens to MIDI — its bargraphs' tags are what it sends — and names
     // no key: clap.note-name names the keys it hears)
     expect(host.notePorts).toEqual([]);
@@ -131,6 +131,39 @@ process = attach(0, a + b + c);
     host.process([set(host, 'a', 1), set(host, 'b', 1), set(host, 'c', 1)]);
     // (the notes of one sample in the bargraphs' order, as Faust lists them)
     expect(host.sentNotes().map((n) => [n.key, n.channel]).sort((x, y) => x[0] - y[0])).toEqual([[61, 0], [62, 0], [127, 15]]);
+  }, 180_000);
+
+  it("sends a [midi:ctrl N] bargraph's change as MidiUI does: a control change of the value laid onto 0..127, on its channel, as it comes to another number", async () => {
+    const source = `import("stdfaust.lib");
+n = hslider("n", 0, 0, 1, 0.001) : hbargraph("note[midi:keyon 60]", 0, 1);
+c = hslider("c", 0, 0, 2, 0.001) : hbargraph("cutoff[midi:ctrl 74 2]", 0, 2);
+process = attach(0, n + c);
+`;
+    const host = await hostOf(source);
+    host.process();
+    expect(host.sentNotes()).toEqual([]);
+    host.process([set(host, 'c', 1), set(host, 'n', 1)]);
+    // (beside the note, in the bargraphs' order; channel 2: status 0xB1)
+    expect(host.sentNotes()).toContainEqual({ time: BLOCK - 1, type: 'midi', data: [0xb1, 74, 64], port: 0 });
+    // a change too small for another of MIDI's numbers is none
+    host.process([set(host, 'c', 1.001)]);
+    expect(host.sentNotes()).toEqual([]);
+    // clipped to its range, as a note's velocity
+    host.process([set(host, 'c', 2)]);
+    expect(host.sentNotes()).toEqual([{ time: BLOCK - 1, type: 'midi', data: [0xb1, 74, 127], port: 0 }]);
+  }, 180_000);
+
+  it("a patch that sends no notes: its meter tagged [midi:ctrl N] sends nothing, adds no note port, and builds whatever its tags", async () => {
+    // (an effect's meter, tagged as MidiUI would send it: here a meter, no controller — a log one too)
+    const source = `import("stdfaust.lib");
+process = _ <: attach(_, abs : hbargraph("level[midi:ctrl 7][scale:log]", 0.001, 1));
+`;
+    const host = await hostOf(source);
+    expect(host.noteOutPorts).toEqual([]);
+    const loud = [new Float32Array(BLOCK).fill(0.5)];
+    host.process([], loud);
+    host.process([], [new Float32Array(BLOCK).fill(0.01)]);
+    expect(host.sentNotes()).toEqual([]);
   }, 180_000);
 
   it("sends on its tag's channel — on the first without one (a CLAP note on names one)", async () => {
@@ -224,6 +257,12 @@ describe('what cannot send notes is no plugin', () => {
       expect(await build(`process = attach(0, 1 : hbargraph("n[midi:keyon 60][midi:${other}]", 0, 1));`)).toThrow(/sends nothing else/);
     }
     for (const scale of ['log', 'exp']) expect(await build(`process = attach(0, 1 : hbargraph("n[midi:keyon 60][scale:${scale}]", 0.01, 1));`)).toThrow(/velocity is linear here/);
+    // a controller as a note: one alone, MIDI's numbers, linear
+    const cc = (tags: string) => build(`process = attach(0, 1 : hbargraph("c${tags}", 0, 1)) + attach(0, 1 : hbargraph("n[midi:keyon 60]", 0, 1));`);
+    expect(await cc('[midi:ctrl 74][midi:ctrl 71]')).toThrow(/sends a controller sends nothing else/);
+    expect(await cc('[midi:ctrl 128]')).toThrow(/a controller is 0..127, channel 1..16/);
+    expect(await cc('[midi:ctrl 74 17]')).toThrow(/a controller is 0..127, channel 1..16/);
+    expect(await cc('[midi:ctrl 74][scale:log]')).toThrow(/controller's value is linear here/);
   }, 180_000);
 });
 

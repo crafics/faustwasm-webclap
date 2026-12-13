@@ -323,6 +323,25 @@ export function sentKeyBits(it: FaustControlMeta): number {
   return ((Number(key) + 1) << 8) | (Number(channel) << 16) | ({ key: 1, keyon: 2, keyoff: 3 }[which as 'key'] << 24);
 }
 
+/**
+ * The controller a bargraph sends, as Faust's MidiUI binds a passive widget's `[midi:ctrl N]` (with a channel M or not)
+ * to its MIDI output: control change N as its value changes — the config's bits as a control's (N + 1 in bits 8..15, M
+ * in 16..23, which 0), 0 for a bargraph of no ctrl tag. Read as MidiUI reads it (`sscanf(tag, "ctrl %u %u")`). What the
+ * adapter would send otherwise than MidiUI is an error, as with a note: a controller past 127 or a channel past 16, two
+ * controllers or another MIDI tag beside one, a value through `[scale:log]` or `[scale:exp]`.
+ */
+export function sentCtrlBits(it: FaustControlMeta): number {
+  const midi = (it.meta ?? []).map((m) => m.midi?.trim()).filter((m): m is string => m !== undefined);
+  const ctrls = midi.map((m) => /^ctrl\s*\+?(\d+)(?:\s*\+?(\d+))?/.exec(m)).filter((t) => t !== null);
+  if (ctrls.length === 0) return 0;
+  const tags = midi.map((m) => `[midi:${m}]`).join('');
+  if (midi.length > 1) throw new Error(`${tags} — a bargraph that sends a controller sends nothing else`);
+  const [, ctrl, channel = '0'] = ctrls[0];
+  if (Number(ctrl) > 127 || Number(channel) > 16) throw new Error(`${tags} — a controller is 0..127, channel 1..16 (0 or none: the first)`);
+  if (scaleOf(it) !== 'linear') throw new Error(`${tags} with [scale:${metaOf(it, 'scale').trim()}] — a controller's value is linear here`);
+  return ((Number(ctrl) + 1) << 8) | (Number(channel) << 16);
+}
+
 /** The patch's MIDI channel as faustwasm reads it (FaustBaseWebAudioDsp.parseMidiChannel): `[midichannel:N]` in its
  *  options, else a `midichannel` meta; 1..16, 0 (or anything else) every channel. */
 export function midiChannelOf(json: FaustJson): number {
@@ -431,11 +450,20 @@ export function instrumentsOf(json: FaustJson, channels: number[]): { channel: n
   return named;
 }
 
-/** The channels a note effect sends on (MIDI's numbering: a `[midi:keyon N]` without one, channel 1 — as the adapter
+/** A bargraph's sent bits, by the patch's controls: a key tag's note, or a ctrl tag's controller — that only in a
+ *  note effect (a patch that sends notes): another patch's meter tagged [midi:ctrl N] sends nothing, and is not
+ *  checked as a controller. */
+function sentOf(params: { it: FaustControlMeta }[]): (it: FaustControlMeta) => number {
+  const notes = params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0);
+  return (it) => (isOutput(it) ? sentKeyBits(it) || (notes ? sentCtrlBits(it) : 0) : 0);
+}
+
+/** The channels a note effect sends on (its notes and its controllers) (MIDI's numbering: a `[midi:keyon N]` without one, channel 1 — as the adapter
  *  reads it, adapter/src/midi.rs sent_key). */
 function sentChannels(params: { it: FaustControlMeta }[]): number[] {
+  const sent = sentOf(params);
   return params.flatMap(({ it }) => {
-    const bits = isOutput(it) ? sentKeyBits(it) : 0;
+    const bits = sent(it);
     return bits ? [Math.max((bits >> 16) & 0xff, 1)] : [];
   });
 }
@@ -558,6 +586,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   d.setUint32(316, midiChannelOf(faust), true);
   // each key's frequency as faustwasm computes it (FaustWebAudioDspVoice.midiToFreq), to the last bit
   for (let key = 0; key < 128; key++) d.setFloat64(CFG_FREQ + 8 * key, 440 * 2 ** ((key - 69) / 12), true);
+  const sent = sentOf(params);
   params.forEach(({ target, it }, i) => {
     const o = CFG_PARAMS + i * CFG_PARAM;
     const toggle = isToggle(it);
@@ -578,8 +607,9 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     const named = menuOf(it).length > 0;
     const whole = (x: number) => Number.isInteger(x);
     const stepped = toggle || named || (step > 0 && whole(step) && whole(min) && whole(max)) ? 1 : 0;
-    // (a bargraph's key tag is the note it sends — sentKeyBits; adapter/src/midi.rs sent_key)
-    const flags = isOutput(it) ? PARAM_OUTPUT | sentKeyBits(it) : stepped | midiBits(it) | (named ? 32 : 0);
+    // (a bargraph's key tag is the note it sends, its ctrl tag the controller — sentKeyBits, sentCtrlBits; adapter/src/midi.rs
+    // sent_key, sent_ctrl)
+    const flags = isOutput(it) ? PARAM_OUTPUT | sent(it) : stepped | midiBits(it) | (named ? 32 : 0);
     d.setUint32(o + 88, (flags | (isHidden(it) ? PARAM_HIDDEN : 0)) >>> 0, true);
     d.setUint32(o + 92, ids[i], true);
   });

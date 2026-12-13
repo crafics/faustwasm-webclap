@@ -34,11 +34,12 @@ pub(crate) unsafe extern "C" fn notes_get(_p: *const clap_plugin, index: u32, is
     if index >= notes_count(_p, is_input) {
         return false;
     }
-    // an output (a note effect's): CLAP's notes, the only dialect it sends (send_notes) — one a channel it sends on,
+    // an output (a note effect's): CLAP's notes, and MIDI for the control changes a bargraph sends (send_notes: CLAP has
+    // no controller of its own, events.h) — one a channel it sends on,
     // named by it when there are more ("notes out ch 10": MIDI's number)
     if !is_input {
         (*info).id = index;
-        (*info).supported_dialects = 1; // CLAP
+        (*info).supported_dialects = 1 | 2; // CLAP, MIDI
         (*info).preferred_dialect = 1;
         let mut name = *b"notes out ch 00\0";
         let mut len = 9;
