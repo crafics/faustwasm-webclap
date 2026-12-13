@@ -133,13 +133,16 @@ process = attach(0, a + b + c);
     expect(host.sentNotes().map((n) => [n.key, n.channel]).sort((x, y) => x[0] - y[0])).toEqual([[61, 0], [62, 0], [127, 15]]);
   }, 180_000);
 
-  it("sends a [midi:ctrl N] bargraph's change as MidiUI does: a control change of the value laid onto 0..127, on its channel, as it comes to another number", async () => {
+  it("sends a [midi:ctrl N] bargraph's change as MidiUI does: a control change of the value laid onto 0..127, on its channel, at first and as it comes to another number", async () => {
     const source = `import("stdfaust.lib");
 n = hslider("n", 0, 0, 1, 0.001) : hbargraph("note[midi:keyon 60]", 0, 1);
 c = hslider("c", 0, 0, 2, 0.001) : hbargraph("cutoff[midi:ctrl 74 2]", 0, 2);
 process = attach(0, n + c);
 `;
     const host = await hostOf(source);
+    // the first block sends it, its default too (MidiUI's first reflectZone) — an instrument after it knows it at once
+    host.process();
+    expect(host.sentNotes()).toEqual([{ time: BLOCK - 1, type: 'midi', data: [0xb1, 74, 0], port: 0 }]);
     host.process();
     expect(host.sentNotes()).toEqual([]);
     host.process([set(host, 'c', 1), set(host, 'n', 1)]);

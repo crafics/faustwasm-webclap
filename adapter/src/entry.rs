@@ -78,6 +78,7 @@ pub(crate) unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, h
         pos_at: 0.0,
         pos_beat: 0.0,
         pos_known: false,
+        ctrls_sent: false,
         next_tick: 0.0,
         told,
         sleeps: false,
