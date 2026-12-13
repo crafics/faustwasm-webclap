@@ -124,6 +124,10 @@ pub(crate) struct Inst {
     /** Its page's size now (clap.gui set_size, or a resize the host took); 0: the size it was built with. */
     pub(crate) gui_w: u32,
     pub(crate) gui_h: u32,
+    /** Whether the bargraphs' control changes have gone out once (send_notes): the first block sends each, as MidiUI's
+     *  first reflectZone does (its cache starts at a value no zone holds, GUI.h) — an instrument after it then knows them
+     *  all, a value equal to the bargraph's default too. */
+    pub(crate) ctrls_sent: bool,
 }
 /** The instance a host's plugin pointer is. */
 pub(crate) unsafe fn inst<'a>(p: *const clap_plugin) -> &'a mut Inst {

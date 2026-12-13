@@ -85,6 +85,8 @@ pub(crate) unsafe fn note_port_of(channel: i16) -> i16 {
  *  (uiConverter, LinearValueConverter) — a key-on of velocity 0 is MIDI's note off, CLAP's NOTE_OFF (events.h: a CLAP
  *  NOTE_ON of velocity 0 is no off). On its channel's note output port (note_port_of), no note id. */
 pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, time: u32) {
+    // (the first block sends every control change, whatever its value — MidiUI's first reflectZone: s.ctrls_sent)
+    let first = !s.ctrls_sent;
     for &i in index().outs {
         let i = i as usize;
         if let Some((ctrl, channel)) = sent_ctrl(i) {
@@ -92,7 +94,7 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
             // one that stays on the same number is none to MIDI), on its channel's port — MIDI's dialect
             let v = as_midi(i, output_value(s, i));
             // (a value that is no number sends nothing: NaN is never equal, it would send 0 each block)
-            if v.is_finite() && v != as_midi(i, s.values[i]) && !out.is_null() {
+            if v.is_finite() && (first || v != as_midi(i, s.values[i])) && !out.is_null() {
                 let e = clap_event_midi {
                     header: clap_event_header { size: 24, time, space_id: 0, type_: EV_MIDI, flags: 0 },
                     port_index: note_port_of(channel) as u16,
@@ -116,6 +118,9 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
                 ((*out).try_push)(out, ptr::addr_of!(e).cast());
             }
         }
+    }
+    if !out.is_null() {
+        s.ctrls_sent = true;
     }
 }
 /** The patch's channel (`[midichannel:N]`, config 316): 0 hears every channel, else only N (1..16) — faustwasm's
