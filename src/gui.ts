@@ -69,8 +69,9 @@ export interface PluginDescription {
   vendor: string;
   version: string;
   /** Its CLAP features (clap_plugin_descriptor.features, the names of plugin-features.h), as the adapter gives them
-   *  to a host: `note-effect` | `instrument`, `synthesizer` | `instrument` | `audio-effect`. */
-  features: string[];
+   *  to a host: `note-effect` | `instrument`, `synthesizer` | `instrument` | `audio-effect`. A plugin.json built before 2.9.0
+   *  says none. */
+  features?: string[];
   /** An instrument (it has voices, or takes no sound in) — else an effect; a note effect is neither. */
   instrument: boolean;
   /** A note effect: it sends notes (a bargraph tagged `[midi:keyon N]`, …) and sounds nothing — CLAP's `note-effect`. */
