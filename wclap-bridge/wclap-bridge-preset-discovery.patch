@@ -1,0 +1,565 @@
+From d204ce90059c4e8384b92f19df8a55bd87590a35 Mon Sep 17 00:00:00 2001
+From: Mani <171147+crafics@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 21:52:25 +0100
+Subject: [PATCH] Preset discovery across the bridge; preset-load's NULL
+ location kept NULL
+
+A WCLAP's clap.preset-discovery-factory/2 (or the draft) becomes a native one: each provider made with an
+indexer in the WCLAP's memory, crawled with a metadata receiver there - their functions are registered host
+functions that forward to the host's indexer and receiver, found by the index in indexer_data /
+receiver_data (as a plugin by its host_data). Provider ids and a preset's CLAP plugin ids get the bridge's
+prefix, so a host finds the plugin a preset is for. The bridge plugin gathers the providers of the WCLAPs
+whose plugins it lists when a host first asks.
+
+clap_host_preset_load's loaded / on_error passed an empty string for a NULL location or load key: a preset
+in the plugin (CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN) has no location, and clap-validator refused it.
+
+clap-validator's preset-discovery-crawl, -descriptor-consistency and -load pass on a WCLAP with presets
+(faustwasm-webclap); 118 tests on three WCLAPs, none failed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ plugin/source/wclap-bridge-plugin.cpp    |  64 ++++-
+ source/_generic/wclap-module-base.h      |   6 +
+ source/_generic/wclap-module.h           |  56 ++++-
+ source/_generic/wclap-preset-discovery.h | 284 +++++++++++++++++++++++
+ 4 files changed, 406 insertions(+), 4 deletions(-)
+ create mode 100644 source/_generic/wclap-preset-discovery.h
+
+diff --git a/plugin/source/wclap-bridge-plugin.cpp b/plugin/source/wclap-bridge-plugin.cpp
+index dbe376b..9e69fa4 100644
+--- a/plugin/source/wclap-bridge-plugin.cpp
++++ b/plugin/source/wclap-bridge-plugin.cpp
+@@ -11,6 +11,7 @@
+ #include <cstring>
+ #include <vector>
+ #include <filesystem>
++#include <algorithm>
+ 
+ #ifndef LOG_EXPR
+ #	define LOG_EXPR(expr) std::cout << #expr " = " << (expr) << std::endl;
+@@ -149,7 +150,14 @@ struct Wclap {
+ 		if (!handle) return nullptr;
+ 		return (const clap_plugin_factory *)wclap_get_factory(handle, CLAP_PLUGIN_FACTORY_ID);
+ 	}
+-	
++
++	// Its presets' providers (factory/preset-discovery.h) - the WCLAP opened (and kept open) for them, as for its plugins
++	const clap_preset_discovery_factory * getPresetDiscoveryFactory() {
++		if (!getPluginFactory()) return nullptr;
++		std::lock_guard<std::mutex> lock{mutex};
++		return (const clap_preset_discovery_factory *)wclap_get_factory(handle, CLAP_PRESET_DISCOVERY_FACTORY_ID);
++	}
++
+ 	std::vector<PluginDescriptor> plugins;
+ 	
+ 	void scanPlugins() {
+@@ -206,6 +214,15 @@ struct Plugin {
+ };
+ static struct std::vector<Plugin> pluginList;
+ 
++// The presets' providers of every WCLAP whose plugins are listed, together (factory/preset-discovery.h): gathered when a
++// host first asks for them - each such WCLAP opened then, not at init (most hosts never ask)
++struct PresetProviderRef {
++	const clap_preset_discovery_factory *factory;
++	uint32_t index;
++};
++static std::vector<PresetProviderRef> presetProviders;
++static bool presetProvidersGathered = false;
++
+ CLAP_EXPORT bool clap_init(const char *modulePath) {
+ 	std::lock_guard<std::mutex> lock{initMutex};
+ 	if (initCounter++) return true;
+@@ -266,6 +283,8 @@ CLAP_EXPORT void clap_deinit() {
+ 
+ 	wclapDirs.clear();
+ 	invalidations.clear();
++	presetProviders.clear();
++	presetProvidersGathered = false;
+ 	wclapList.clear();
+ 	pluginList.clear();
+ 
+@@ -305,6 +324,41 @@ static bool pluginInvalidationFactory_refresh(const struct clap_plugin_invalidat
+ 	return true;
+ }
+ 
++static void gatherPresetProviders() {
++	std::lock_guard<std::mutex> lock{initMutex};
++	if (presetProvidersGathered) return;
++	presetProvidersGathered = true;
++	std::vector<size_t> wclaps;
++	for (auto &plugin : pluginList) {
++		if (std::find(wclaps.begin(), wclaps.end(), plugin.wclapIndex) == wclaps.end()) wclaps.push_back(plugin.wclapIndex);
++	}
++	for (auto wclapIndex : wclaps) {
++		auto *factory = wclapList[wclapIndex].getPresetDiscoveryFactory();
++		if (!factory) continue;
++		auto count = factory->count(factory);
++		for (uint32_t i = 0; i < count; ++i) presetProviders.push_back({factory, i});
++	}
++}
++static uint32_t presetDiscoveryFactory_count(const struct clap_preset_discovery_factory *) {
++	gatherPresetProviders();
++	return uint32_t(presetProviders.size());
++}
++static const clap_preset_discovery_provider_descriptor * presetDiscoveryFactory_get_descriptor(const struct clap_preset_discovery_factory *, uint32_t index) {
++	gatherPresetProviders();
++	if (index >= presetProviders.size()) return nullptr;
++	auto &ref = presetProviders[index];
++	return ref.factory->get_descriptor(ref.factory, ref.index);
++}
++static const clap_preset_discovery_provider * presetDiscoveryFactory_create(const struct clap_preset_discovery_factory *, const clap_preset_discovery_indexer *indexer, const char *providerId) {
++	gatherPresetProviders();
++	if (!providerId) return nullptr;
++	for (auto &ref : presetProviders) {
++		auto *desc = ref.factory->get_descriptor(ref.factory, ref.index);
++		if (desc && desc->id && !std::strcmp(desc->id, providerId)) return ref.factory->create(ref.factory, indexer, providerId);
++	}
++	return nullptr;
++}
++
+ CLAP_EXPORT const void * clap_get_factory(const char* factoryId) {
+ 	if (!std::strcmp(factoryId, CLAP_PLUGIN_FACTORY_ID)) {
+ 		static const clap_plugin_factory factory{
+@@ -314,6 +368,14 @@ CLAP_EXPORT const void * clap_get_factory(const char* factoryId) {
+ 		};
+ 		return &factory;
+ 	}
++	if (!std::strcmp(factoryId, CLAP_PRESET_DISCOVERY_FACTORY_ID) || !std::strcmp(factoryId, CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT)) {
++		static const clap_preset_discovery_factory factory{
++			.count=presetDiscoveryFactory_count,
++			.get_descriptor=presetDiscoveryFactory_get_descriptor,
++			.create=presetDiscoveryFactory_create
++		};
++		return &factory;
++	}
+ 	if (!std::strcmp(factoryId, CLAP_PLUGIN_INVALIDATION_FACTORY_ID)) {
+ 		static const clap_plugin_invalidation_factory factory{
+ 			.count=pluginInvalidationFactory_count,
+diff --git a/source/_generic/wclap-module-base.h b/source/_generic/wclap-module-base.h
+index 059277b..0c030c9 100644
+--- a/source/_generic/wclap-module-base.h
++++ b/source/_generic/wclap-module-base.h
+@@ -16,6 +16,7 @@ namespace WCLAP_BRIDGE_NAMESPACE {
+ using namespace WCLAP_API_NAMESPACE;
+ 
+ class Plugin;
++struct PresetProvider;
+ 
+ using MemoryArenaPool = wclap::MemoryArenaPool<Instance, WCLAP_BRIDGE_IS64>;
+ using MemoryArenaPtr = std::unique_ptr<wclap::MemoryArena<Instance, WCLAP_BRIDGE_IS64>>;
+@@ -79,6 +80,8 @@ struct WclapModuleBase {
+ 	}
+ 
+ 	wclap::IndexLookup<Plugin> pluginList;
++	/** The preset providers made (wclap-preset-discovery.h): their place is in their indexer's and receivers' data. */
++	wclap::IndexLookup<PresetProvider> presetProviders;
+ 	
+ 	// Use the `void *` context pointer of a struct to find the `Plugin`.
+ 	static Plugin * getPlugin(void *context, Pointer<const wclap_host> host) {
+@@ -129,6 +132,9 @@ struct WclapModuleBase {
+ 	wclap_output_events outputEventsTemplate;
+ 	wclap_istream istreamTemplate;
+ 	wclap_ostream ostreamTemplate;
++	// (a preset provider's indexer and its metadata receiver: copied across with the provider's place in their data)
++	wclap_preset_discovery_indexer presetIndexerTemplate;
++	wclap_preset_discovery_metadata_receiver presetReceiverTemplate;
+ 
+ 	// Other constants
+ 	Pointer<const char> wclapPortMonoPtr, wclapPortStereoPtr, wclapPortSurroundPtr, wclapPortAmbisonicPtr, wclapPortOtherPtr;
+diff --git a/source/_generic/wclap-module.h b/source/_generic/wclap-module.h
+index 737ce82..6e9bd0d 100644
+--- a/source/_generic/wclap-module.h
++++ b/source/_generic/wclap-module.h
+@@ -3,6 +3,7 @@
+ #include "./wclap-module-base.h"
+ 
+ #include "./wclap-plugin-factory.h"
++#include "./wclap-preset-discovery.h"
+ 
+ namespace WCLAP_BRIDGE_NAMESPACE {
+ 
+@@ -66,8 +67,23 @@ struct WclapModule : public WclapModuleBase {
+ 	}
+ 
+ 	std::optional<PluginFactory> pluginFactory;
+-	
++	std::optional<PresetDiscoveryFactory> presetDiscoveryFactory;
++
+ 	void * getFactory(const char *factoryId) {
++		// its presets' providers (factory/preset-discovery.h): asked of the WCLAP by its id, else by the draft's
++		if (!std::strcmp(factoryId, CLAP_PRESET_DISCOVERY_FACTORY_ID) || !std::strcmp(factoryId, CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT)) {
++			if (!presetDiscoveryFactory) {
++				Pointer<const void> factoryPtr{0};
++				for (const char *id : {WCLAP_PRESET_DISCOVERY_FACTORY_ID, WCLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT}) {
++					auto scoped = arenaPool.scoped();
++					factoryPtr = mainThread->call(entryPtr[&wclap_plugin_entry::get_factory], scoped.writeString(id));
++					if (factoryPtr) break;
++				}
++				presetDiscoveryFactory.emplace(*this, factoryPtr.cast<wclap_preset_discovery_factory>());
++			}
++			if (!presetDiscoveryFactory->ptr) return nullptr;
++			return &presetDiscoveryFactory->clapFactory;
++		}
+ 		if (!std::strcmp(factoryId, CLAP_PLUGIN_FACTORY_ID)) {
+ 			if (!pluginFactory) {
+ 				auto scoped = arenaPool.scoped();
+@@ -81,6 +97,22 @@ struct WclapModule : public WclapModuleBase {
+ 		return nullptr;
+ 	}
+ 
++	// (the preset discovery's host functions, by the names HOST_METHOD makes: PresetProvider's)
++	static constexpr auto presetIndexerTemplate_declare_filetype = &PresetProvider::indexer_declare_filetype;
++	static constexpr auto presetIndexerTemplate_declare_location = &PresetProvider::indexer_declare_location;
++	static constexpr auto presetIndexerTemplate_declare_soundpack = &PresetProvider::indexer_declare_soundpack;
++	static constexpr auto presetIndexerTemplate_get_extension = &PresetProvider::indexer_get_extension;
++	static constexpr auto presetReceiverTemplate_on_error = &PresetProvider::receiver_on_error;
++	static constexpr auto presetReceiverTemplate_begin_preset = &PresetProvider::receiver_begin_preset;
++	static constexpr auto presetReceiverTemplate_add_plugin_id = &PresetProvider::receiver_add_plugin_id;
++	static constexpr auto presetReceiverTemplate_set_soundpack_id = &PresetProvider::receiver_set_soundpack_id;
++	static constexpr auto presetReceiverTemplate_set_flags = &PresetProvider::receiver_set_flags;
++	static constexpr auto presetReceiverTemplate_add_creator = &PresetProvider::receiver_add_creator;
++	static constexpr auto presetReceiverTemplate_set_description = &PresetProvider::receiver_set_description;
++	static constexpr auto presetReceiverTemplate_set_timestamps = &PresetProvider::receiver_set_timestamps;
++	static constexpr auto presetReceiverTemplate_add_feature = &PresetProvider::receiver_add_feature;
++	static constexpr auto presetReceiverTemplate_add_extra_info = &PresetProvider::receiver_add_extra_info;
++
+ 	bool addHostFunctions(Instance *instance) {
+ #define HOST_METHOD(obj, name) \
+ 		if (!registerHost(instance, obj.name, obj##_##name)) return false;
+@@ -168,6 +200,22 @@ struct WclapModule : public WclapModuleBase {
+ 
+ 		HOST_METHOD(hostWebview, send);
+ 
++		//---- Preset discovery (wclap-preset-discovery.h): a provider's indexer and its metadata receivers ----
++		HOST_METHOD(presetIndexerTemplate, declare_filetype);
++		HOST_METHOD(presetIndexerTemplate, declare_location);
++		HOST_METHOD(presetIndexerTemplate, declare_soundpack);
++		HOST_METHOD(presetIndexerTemplate, get_extension);
++		HOST_METHOD(presetReceiverTemplate, on_error);
++		HOST_METHOD(presetReceiverTemplate, begin_preset);
++		HOST_METHOD(presetReceiverTemplate, add_plugin_id);
++		HOST_METHOD(presetReceiverTemplate, set_soundpack_id);
++		HOST_METHOD(presetReceiverTemplate, set_flags);
++		HOST_METHOD(presetReceiverTemplate, add_creator);
++		HOST_METHOD(presetReceiverTemplate, set_description);
++		HOST_METHOD(presetReceiverTemplate, set_timestamps);
++		HOST_METHOD(presetReceiverTemplate, add_feature);
++		HOST_METHOD(presetReceiverTemplate, add_extra_info);
++
+ #undef HOST_METHOD
+ 		return true;
+ 	}
+@@ -458,7 +506,9 @@ LOG_EXPR(hostExtStr);
+ 			auto locationString = plugin->mainThread->getString(location, wclap_bridge::maxLogStringLength);
+ 			auto loadKeyString = plugin->mainThread->getString(load_key, wclap_bridge::maxLogStringLength);
+ 			auto msgString = plugin->mainThread->getString(msg, wclap_bridge::maxLogStringLength);
+-			return plugin->hostPresetLoad->on_error(plugin->host, location_kind, locationString.c_str(), loadKeyString.c_str(), os_error, msgString.c_str());
++			// (a NULL location or load key stays NULL: CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN has no location, a file preset
++			// no load key - an empty string is another value, and a host refuses it)
++			return plugin->hostPresetLoad->on_error(plugin->host, location_kind, location ? locationString.c_str() : nullptr, load_key ? loadKeyString.c_str() : nullptr, os_error, msgString.c_str());
+ 		}
+ 	}
+ 	static void hostPresetLoad_loaded(void *context, Pointer<const wclap_host> wHost, uint32_t location_kind, Pointer<const char> location, Pointer<const char> load_key) {
+@@ -466,7 +516,7 @@ LOG_EXPR(hostExtStr);
+ 		if (plugin) {
+ 			auto locationString = plugin->mainThread->getString(location, wclap_bridge::maxLogStringLength);
+ 			auto loadKeyString = plugin->mainThread->getString(load_key, wclap_bridge::maxLogStringLength);
+-			return plugin->hostPresetLoad->loaded(plugin->host, location_kind, locationString.c_str(), loadKeyString.c_str());
++			return plugin->hostPresetLoad->loaded(plugin->host, location_kind, location ? locationString.c_str() : nullptr, load_key ? loadKeyString.c_str() : nullptr);
+ 		}
+ 	}
+ 
+diff --git a/source/_generic/wclap-preset-discovery.h b/source/_generic/wclap-preset-discovery.h
+new file mode 100644
+index 0000000..4566466
+--- /dev/null
++++ b/source/_generic/wclap-preset-discovery.h
+@@ -0,0 +1,284 @@
++// No `#pragma once`, because we deliberately get included multiple times by `../wclap.h`, with different WCLAP_API_NAMESPACE, WCLAP_BRIDGE_NAMESPACE and WCLAP_BRIDGE_IS64 values
++
++/* factory/preset-discovery.h across the bridge: the WCLAP's preset providers as native ones. A provider is made with an
++   indexer in the WCLAP's memory whose functions (the module's registered host functions) forward to the indexer the host
++   gave; it is crawled with a metadata receiver in the WCLAP's memory forwarding likewise. Each finds its native provider
++   by the index in its `indexer_data` / `receiver_data` (as a plugin by its `host_data`): the WCLAP's values are not
++   trusted beyond that. A preset's CLAP plugin ids get the bridge's id prefix, as its plugins do - so a host finds the
++   plugin a preset is for. */
++
++// (after wclap-module-base.h - wclap-module.h includes it first)
++#include "../config.h"
++
++#include <memory>
++#include <string>
++#include <vector>
++
++namespace WCLAP_BRIDGE_NAMESPACE {
++
++using namespace WCLAP_API_NAMESPACE;
++
++/** A text read from the WCLAP's memory - or none (a NULL pointer stays NULL). */
++struct PresetText {
++	std::string text;
++	bool null = true;
++	const char * c() const {
++		return null ? nullptr : text.c_str();
++	}
++};
++
++struct PresetProvider {
++	clap_preset_discovery_provider clapProvider; // first: a host's provider pointer is this object
++
++	WclapModuleBase &module;
++	const clap_preset_discovery_indexer *indexer;
++	/** The receiver of the crawl under way (get_metadata) - none between crawls. */
++	const clap_preset_discovery_metadata_receiver *receiver = nullptr;
++	Pointer<wclap_preset_discovery_provider> ptr{0};
++	/** Its indexer and strings in the WCLAP's memory, for its lifetime. */
++	MemoryArenaPtr arena;
++	/** Its place in the module's providers - in its indexer's `indexer_data` and its receivers' `receiver_data`. */
++	uint32_t index = 0;
++
++	PresetProvider(WclapModuleBase &module, const clap_preset_discovery_indexer *indexer, const clap_preset_discovery_provider_descriptor *desc) : module(module), indexer(indexer) {
++		clapProvider = {
++			.desc=desc,
++			.provider_data=this,
++			.init=init,
++			.destroy=destroy,
++			.get_metadata=get_metadata,
++			.get_extension=get_extension,
++		};
++	}
++	PresetProvider(const PresetProvider &other) = delete;
++
++	PresetText text(Pointer<const char> p) {
++		if (!p) return {};
++		return {module.mainThread->getString(p, 4096), false};
++	}
++
++	static bool init(const clap_preset_discovery_provider *provider) {
++		auto &self = *(PresetProvider *)provider->provider_data;
++		return self.module.mainThread->call(self.ptr[&wclap_preset_discovery_provider::init], self.ptr);
++	}
++	static void destroy(const clap_preset_discovery_provider *provider) {
++		auto &self = *(PresetProvider *)provider->provider_data;
++		self.module.mainThread->call(self.ptr[&wclap_preset_discovery_provider::destroy], self.ptr);
++		// (gone with it: its indexer's memory, its place)
++		self.module.presetProviders.release(self.index);
++	}
++	static bool get_metadata(const clap_preset_discovery_provider *provider, uint32_t location_kind, const char *location, const clap_preset_discovery_metadata_receiver *receiver) {
++		auto &self = *(PresetProvider *)provider->provider_data;
++		if (!receiver) return false;
++		auto scoped = self.module.arenaPool.scoped();
++		Pointer<const char> locationPtr{0};
++		if (location) locationPtr = scoped.writeString(location);
++		auto wReceiver = self.module.presetReceiverTemplate;
++		wReceiver.receiver_data = {Size(self.index)};
++		auto receiverPtr = scoped.copyAcross(wReceiver);
++		self.receiver = receiver;
++		bool ok = self.module.mainThread->call(self.ptr[&wclap_preset_discovery_provider::get_metadata], self.ptr, location_kind, locationPtr, receiverPtr);
++		self.receiver = nullptr;
++		return ok;
++	}
++	static const void * get_extension(const clap_preset_discovery_provider *, const char *) {
++		return nullptr;
++	}
++
++	// ---- the WCLAP's calls on its indexer and receivers (registered as host functions; `context` is the module)
++	static PresetProvider * ofIndexer(void *context, Pointer<const wclap_preset_discovery_indexer> indexer) {
++		auto &module = *(WclapModuleBase *)context;
++		if (!indexer) return nullptr;
++		auto data = module.mainThread->get(indexer[&wclap_preset_discovery_indexer::indexer_data]);
++		return module.presetProviders.get(data.wasmPointer);
++	}
++	static PresetProvider * ofReceiver(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> receiver) {
++		auto &module = *(WclapModuleBase *)context;
++		if (!receiver) return nullptr;
++		auto data = module.mainThread->get(receiver[&wclap_preset_discovery_metadata_receiver::receiver_data]);
++		auto *self = module.presetProviders.get(data.wasmPointer);
++		return self && self->receiver ? self : nullptr;
++	}
++
++	static bool indexer_declare_filetype(void *context, Pointer<const wclap_preset_discovery_indexer> i, Pointer<const wclap_preset_discovery_filetype> filetype) {
++		auto *self = ofIndexer(context, i);
++		if (!self || !filetype) return false;
++		auto w = self->module.mainThread->get(filetype);
++		auto name = self->text(w.name), description = self->text(w.description), extension = self->text(w.file_extension);
++		clap_preset_discovery_filetype native{.name=name.c(), .description=description.c(), .file_extension=extension.c()};
++		return self->indexer->declare_filetype(self->indexer, &native);
++	}
++	static bool indexer_declare_location(void *context, Pointer<const wclap_preset_discovery_indexer> i, Pointer<const wclap_preset_discovery_location> location) {
++		auto *self = ofIndexer(context, i);
++		if (!self || !location) return false;
++		auto w = self->module.mainThread->get(location);
++		auto name = self->text(w.name), path = self->text(w.location);
++		clap_preset_discovery_location native{.flags=w.flags, .name=name.c(), .kind=w.kind, .location=path.c()};
++		return self->indexer->declare_location(self->indexer, &native);
++	}
++	static bool indexer_declare_soundpack(void *context, Pointer<const wclap_preset_discovery_indexer> i, Pointer<const wclap_preset_discovery_soundpack> soundpack) {
++		auto *self = ofIndexer(context, i);
++		if (!self || !soundpack) return false;
++		auto w = self->module.mainThread->get(soundpack);
++		auto id = self->text(w.id), name = self->text(w.name), description = self->text(w.description), homepage = self->text(w.homepage_url),
++			vendor = self->text(w.vendor), image = self->text(w.image_path);
++		clap_preset_discovery_soundpack native{
++			.flags=w.flags, .id=id.c(), .name=name.c(), .description=description.c(), .homepage_url=homepage.c(), .vendor=vendor.c(),
++			.image_path=image.c(), .release_timestamp=w.release_timestamp,
++		};
++		return self->indexer->declare_soundpack(self->indexer, &native);
++	}
++	static Pointer<const void> indexer_get_extension(void *, Pointer<const wclap_preset_discovery_indexer>, Pointer<const char>) {
++		return {0};
++	}
++
++	static void receiver_on_error(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> r, int32_t os_error, Pointer<const char> message) {
++		auto *self = ofReceiver(context, r);
++		if (!self) return;
++		auto text = self->text(message);
++		self->receiver->on_error(self->receiver, os_error, text.c());
++	}
++	static bool receiver_begin_preset(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> r, Pointer<const char> name, Pointer<const char> load_key) {
++		auto *self = ofReceiver(context, r);
++		if (!self) return false;
++		auto n = self->text(name), k = self->text(load_key);
++		return self->receiver->begin_preset(self->receiver, n.c(), k.c());
++	}
++	static void receiver_add_plugin_id(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> r, Pointer<const wclap_universal_plugin_id> pluginId) {
++		auto *self = ofReceiver(context, r);
++		if (!self || !pluginId) return;
++		auto w = self->module.mainThread->get(pluginId);
++		auto abi = self->text(w.abi), id = self->text(w.id);
++		// (a CLAP plugin of the WCLAP is the bridge's plugin of the prefixed id)
++		if (!abi.null && !id.null && abi.text == "clap") id.text = wclap_bridge::pluginIdPrefix + id.text;
++		clap_universal_plugin_id native{.abi=abi.c(), .id=id.c()};
++		self->receiver->add_plugin_id(self->receiver, &native);
++	}
++	static void receiver_set_soundpack_id(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> r, Pointer<const char> soundpackId) {
++		auto *self = ofReceiver(context, r);
++		if (!self) return;
++		auto t = self->text(soundpackId);
++		self->receiver->set_soundpack_id(self->receiver, t.c());
++	}
++	static void receiver_set_flags(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> r, uint32_t flags) {
++		auto *self = ofReceiver(context, r);
++		if (self) self->receiver->set_flags(self->receiver, flags);
++	}
++	static void receiver_add_creator(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> r, Pointer<const char> creator) {
++		auto *self = ofReceiver(context, r);
++		if (!self) return;
++		auto t = self->text(creator);
++		self->receiver->add_creator(self->receiver, t.c());
++	}
++	static void receiver_set_description(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> r, Pointer<const char> description) {
++		auto *self = ofReceiver(context, r);
++		if (!self) return;
++		auto t = self->text(description);
++		self->receiver->set_description(self->receiver, t.c());
++	}
++	static void receiver_set_timestamps(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> r, wclap_timestamp creation, wclap_timestamp modification) {
++		auto *self = ofReceiver(context, r);
++		if (self) self->receiver->set_timestamps(self->receiver, creation, modification);
++	}
++	static void receiver_add_feature(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> r, Pointer<const char> feature) {
++		auto *self = ofReceiver(context, r);
++		if (!self) return;
++		auto t = self->text(feature);
++		self->receiver->add_feature(self->receiver, t.c());
++	}
++	static void receiver_add_extra_info(void *context, Pointer<const wclap_preset_discovery_metadata_receiver> r, Pointer<const char> key, Pointer<const char> value) {
++		auto *self = ofReceiver(context, r);
++		if (!self) return;
++		auto k = self->text(key), v = self->text(value);
++		self->receiver->add_extra_info(self->receiver, k.c(), v.c());
++	}
++};
++
++struct PresetDiscoveryFactory {
++	clap_preset_discovery_factory clapFactory{
++		.count=count,
++		.get_descriptor=get_descriptor,
++		.create=create,
++	};
++
++	WclapModuleBase &module;
++	Pointer<wclap_preset_discovery_factory> ptr;
++
++	std::vector<std::unique_ptr<std::string>> strings;
++	std::vector<clap_preset_discovery_provider_descriptor> descriptors;
++	/** Each provider's id as the WCLAP knows it (its descriptor's, without the bridge's prefix). */
++	std::vector<std::string> wclapIds;
++
++	const char * readString(Pointer<const char> p, const char *nullValue=nullptr, const char *prefix="") {
++		if (!p) return nullValue;
++		strings.emplace_back(new std::string(prefix + module.mainThread->getString(p, 2048)));
++		return strings.back()->data();
++	}
++
++	PresetDiscoveryFactory(WclapModuleBase &module, Pointer<wclap_preset_discovery_factory> ptr) : module(module), ptr(ptr) {
++		if (!ptr) return;
++		auto &instance = *module.mainThread;
++		// the providers' descriptors, up-front (a provider gives its factory's descriptor as its own: one pointer)
++		auto n = instance.call(ptr[&wclap_preset_discovery_factory::count], ptr);
++		for (uint32_t i = 0; i < n; ++i) {
++			auto descPtr = instance.call(ptr[&wclap_preset_discovery_factory::get_descriptor], ptr, i);
++			if (!descPtr) continue;
++			auto w = instance.get(descPtr);
++			if (!w.id) continue;
++			wclapIds.push_back(instance.getString(w.id, 2048));
++			descriptors.push_back({
++				.clap_version{.major=w.clap_version.major, .minor=w.clap_version.minor, .revision=w.clap_version.revision},
++				.id=readString(w.id, nullptr, wclap_bridge::pluginIdPrefix.c_str()),
++				.name=readString(w.name, "Unknown preset provider"),
++				.vendor=readString(w.vendor),
++			});
++		}
++	}
++	PresetDiscoveryFactory(const PresetDiscoveryFactory &other) = delete;
++
++	const clap_preset_discovery_provider * createProvider(const clap_preset_discovery_indexer *indexer, const char *providerId) {
++		if (!indexer || !providerId) return nullptr;
++		size_t i = 0;
++		while (i < descriptors.size() && std::strcmp(descriptors[i].id, providerId)) ++i;
++		if (i >= descriptors.size()) return nullptr;
++
++		auto *provider = new PresetProvider(module, indexer, &descriptors[i]);
++		provider->index = module.presetProviders.retain(provider);
++		auto scoped = module.arenaPool.scoped();
++		// its indexer in the WCLAP's memory: the host's texts, the registered functions, its place
++		auto wIndexer = module.presetIndexerTemplate;
++		wIndexer.clap_version = {indexer->clap_version.major, indexer->clap_version.minor, indexer->clap_version.revision};
++		auto writeOr = [&](const char *s) -> Pointer<const char> { return s ? scoped.writeString(s) : Pointer<const char>{0}; };
++		wIndexer.name = writeOr(indexer->name);
++		wIndexer.vendor = writeOr(indexer->vendor);
++		wIndexer.url = writeOr(indexer->url);
++		wIndexer.version = writeOr(indexer->version);
++		wIndexer.indexer_data = {Size(provider->index)};
++		auto indexerPtr = scoped.copyAcross(wIndexer);
++		auto idPtr = scoped.writeString(wclapIds[i].c_str());
++		auto providerPtr = module.mainThread->call(ptr[&wclap_preset_discovery_factory::create], ptr, indexerPtr, idPtr);
++		if (!providerPtr) {
++			module.presetProviders.release(provider->index);
++			return nullptr;
++		}
++		provider->ptr = providerPtr.template cast<wclap_preset_discovery_provider>();
++		provider->arena = scoped.commit();
++		return &provider->clapProvider;
++	}
++
++	static uint32_t count(const clap_preset_discovery_factory *factory) {
++		auto &self = *(const PresetDiscoveryFactory *)factory;
++		return uint32_t(self.descriptors.size());
++	}
++	static const clap_preset_discovery_provider_descriptor * get_descriptor(const clap_preset_discovery_factory *factory, uint32_t index) {
++		auto &self = *(const PresetDiscoveryFactory *)factory;
++		if (index >= self.descriptors.size()) return nullptr;
++		return &self.descriptors[index];
++	}
++	static const clap_preset_discovery_provider * create(const clap_preset_discovery_factory *factory, const clap_preset_discovery_indexer *indexer, const char *provider_id) {
++		auto &self = *(PresetDiscoveryFactory *)factory;
++		return self.createProvider(indexer, provider_id);
++	}
++};
++
++}; // namespace
+-- 
+2.50.1.windows.1
+

@@ -1,0 +1,31 @@
+From f7c428f586d5b5eff5d12851ee8033901d62efe6 Mon Sep 17 00:00:00 2001
+From: Mani <171147+crafics@users.noreply.github.com>
+Date: Fri, 20 Nov 2026 03:52:18 +0100
+Subject: [PATCH] MemoryArenaPool::scoped: take the reference before the
+ pointer moves
+
+MSVC evaluates the braced list {*arena, std::move(arena)} right to left
+here: the unique_ptr is moved into the Scoped first, then *arena reads
+null - a crash reading 0x70 (arena.start) as a WCLAP opens on Windows.
+---
+ include/wclap/memory-arena.hpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/include/wclap/memory-arena.hpp b/include/wclap/memory-arena.hpp
+index 462f779..4683533 100644
+--- a/include/wclap/memory-arena.hpp
++++ b/include/wclap/memory-arena.hpp
+@@ -166,7 +166,9 @@ struct MemoryArenaPool {
+ 	}
+ 	typename Arena::Scoped scoped() {
+ 		auto arena = getOrCreate();
+-		return {*arena, std::move(arena)};
++		// (the reference is taken before the pointer moves: MSVC evaluates a braced list right to left here)
++		auto &ref = *arena;
++		return {ref, std::move(arena)};
+ 	}
+ private:
+ 	Instance *instance;
+-- 
+2.50.1.windows.1
+

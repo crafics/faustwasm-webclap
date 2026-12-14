@@ -5,7 +5,7 @@
  * T2 (the refactor's test suite): a WCLAP bundle through the NATIVE clap-validator (free-audio, MIT), as a native DAW
  * meets it — through the wclap-bridge (WebCLAP, BSL-1.0), a native CLAP plugin that plays the `.wclap` bundles in the
  * WCLAP folder. Neither ships here: CLAP_VALIDATOR and WCLAP_BRIDGE name them (on Windows the bridge needs two fixes of
- * ours; FaustWave keeps them, tools/wclap-bridge/) — or `validator.local.json` beside this package's package.json
+ * ours; they are kept in wclap-bridge/ of this repository) — or `validator.local.json` beside this package's package.json
  * (`{ "validator": …, "bridge": … }`, not committed: this machine's paths).
  *
  * The bundle is put into the folder the bridge reads for the run, ALONE: the bridge opens every bundle there and the
