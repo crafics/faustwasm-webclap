@@ -43,10 +43,12 @@ describe('a patch that sends notes', () => {
     const parts = await faustParts(fw, compiler, MIRROR, { voices: 0, args: '-ftz 2 -double' });
     const d = pluginDescription(parts.faust.json, parts.effect.json, { id: 'com.example.test.notes', name: 'Notes', vendor: 'Example', version: '1.0.0' });
     expect([d.noteEffect, d.instrument]).toEqual([true, false]);
+    expect(d.features).toEqual(['note-effect']);
     // (a patch that plays by itself and sends none stays an instrument)
     const plain = await faustParts(fw, compiler, 'import("stdfaust.lib");\nprocess = os.osc(440);', { voices: 0, args: '-ftz 2 -double' });
     const p = pluginDescription(plain.faust.json, plain.effect.json, { id: 'com.example.test.osc', name: 'Osc', vendor: 'Example', version: '1.0.0' });
     expect([p.noteEffect, p.instrument]).toEqual([undefined, true]);
+    expect(p.features).toEqual(['instrument']);
   }, 180_000);
 
   it('says the instrument it names (declare instrument): plugin.json instrumentAfter — none named, none said', async () => {

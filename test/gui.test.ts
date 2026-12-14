@@ -46,6 +46,9 @@ const ask = () => {
 describe("a plugin's page", () => {
   it('plugin.json names what the plugin has: its controls with the ids the host knows, and its bargraphs (no params)', () => {
     expect(description).toMatchObject({ id: 'com.example.ui', name: 'Ui', vendor: 'Example', version: '1.0.0', instrument: true, voices: 2 });
+    // its features: what the plugin itself tells a host (its descriptor)
+    expect(description.features).toEqual(host.descriptor.features);
+    expect(description.features).toEqual(['instrument', 'synthesizer']);
     expect(description.params.map((p) => [p.path, p.group, p.label, p.type, p.min, p.max, p.init, p.step, p.unit, p.scale, p.style])).toEqual([
       ['filter/cut', 'filter', 'cut', 'hslider', 200, 9000, 2400, 1, 'Hz', 'log', ''],
       ['hard', '', 'hard', 'checkbox', 0, 1, 0, 1, '', 'linear', ''],
