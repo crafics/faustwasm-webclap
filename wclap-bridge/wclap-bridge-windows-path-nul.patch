@@ -1,0 +1,30 @@
+From 06bbf89f2d0cb035197cd12ed07527cc28120fde Mon Sep 17 00:00:00 2001
+From: Mani <171147+crafics@users.noreply.github.com>
+Date: Fri, 20 Nov 2026 03:52:19 +0100
+Subject: [PATCH] Windows: the scanned folder's path without its terminating
+ NUL; wclap-cpp's MSVC fix
+
+stringFromPWSTR sized its string by WideCharToMultiByte(..., -1, ...),
+which counts the NUL: the path became 'Common Files<NUL>\WCLAP\',
+exists() saw it up to the NUL, recursive_directory_iterator threw, and
+the exception through Wasmtime's Rust frames aborted the host (clap-
+validator: 'Rust cannot catch foreign exceptions', 0xC0000409).
+---
+ plugin/source/wclap-bridge-plugin.cpp | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/plugin/source/wclap-bridge-plugin.cpp b/plugin/source/wclap-bridge-plugin.cpp
+index 3957f88..86936f1 100644
+--- a/plugin/source/wclap-bridge-plugin.cpp
++++ b/plugin/source/wclap-bridge-plugin.cpp
+@@ -37,6 +37,7 @@ std::string stringFromPWSTR(PWSTR pwstr) {
+ 	std::string result;
+ 	result.resize(length);
+ 	WideCharToMultiByte(CP_UTF8, 0, pwstr, -1, result.data(), length, nullptr, nullptr);
++	if (!result.empty() && result.back() == '\0') result.pop_back(); // the length counted the terminating NUL
+ 	return result;
+ }
+ void scanWclapDirectories() {
+-- 
+2.50.1.windows.1
+

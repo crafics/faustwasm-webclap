@@ -1,0 +1,41 @@
+From afc7ce643f938485d8489acb9ab2e83708bc1e4c Mon Sep 17 00:00:00 2001
+From: Mani <171147+crafics@users.noreply.github.com>
+Date: Fri, 20 Nov 2026 10:04:58 +0100
+Subject: [PATCH] Windows: pin the library - after an unload, an exception ran
+ code of the unloaded library
+
+clap-validator unloads the plugin library between runs and loads it again. After the
+unload the next exception in the process ran code of the unloaded library - Wasmtime's
+exception handler, left registered - and recursed into an access violation (0xC0000005
+reading 0xFFFFFFFFFFFFFFFF): validate crashed in 10-50% of runs, the fuzzer out of
+process at once. Pinned (GetModuleHandleExW ..._PIN in clap_init), Windows never unloads
+it: 0 crashes in 240 runs, fuzzing 90 s x 4 jobs on three plugins clean.
+---
+ plugin/source/wclap-bridge-plugin.cpp | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/plugin/source/wclap-bridge-plugin.cpp b/plugin/source/wclap-bridge-plugin.cpp
+index 86936f1..dbe376b 100644
+--- a/plugin/source/wclap-bridge-plugin.cpp
++++ b/plugin/source/wclap-bridge-plugin.cpp
+@@ -209,7 +209,16 @@ static struct std::vector<Plugin> pluginList;
+ CLAP_EXPORT bool clap_init(const char *modulePath) {
+ 	std::lock_guard<std::mutex> lock{initMutex};
+ 	if (initCounter++) return true;
+-	
++#ifdef _WIN32
++	// Pinned: Windows never unloads this library. Once a host unloaded it (clap-validator between runs), the next
++	// exception in the process ran code of the unloaded library - Wasmtime's exception handler, left registered - and
++	// recursed into an access violation (0xC0000005 reading 0xFFFFFFFFFFFFFFFF).
++	{
++		HMODULE self = nullptr;
++		GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(&clap_init), &self);
++	}
++#endif
++
+ 	auto globalInit = wclap_global_init(250); // allow 250ms for any given function call
+ 	if (!globalInit) return false;
+ 	wclap_set_strings("wclap:", "[WCLAP] ", "");
+-- 
+2.50.1.windows.1
+
