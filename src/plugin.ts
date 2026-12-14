@@ -367,6 +367,8 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
     name: info.name,
     vendor: info.vendor,
     version: info.version,
+    // (the adapter's own rule for its descriptor: adapter/src/presets.rs — test/gui.test.ts holds the two together)
+    features: noteEffect ? ['note-effect'] : info.voices !== undefined ? ['instrument', 'synthesizer'] : faust.inputs === 0 ? ['instrument'] : ['audio-effect'],
     instrument: !noteEffect && (info.voices !== undefined || faust.inputs === 0),
     ...(noteEffect ? { noteEffect: true as const } : {}),
     ...(noteEffect && instrumentAfterOf(faust) !== undefined ? { instrumentAfter: instrumentAfterOf(faust) } : {}),
