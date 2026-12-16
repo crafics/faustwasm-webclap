@@ -96,7 +96,7 @@ pub(crate) static GUI: clap_plugin_gui = clap_plugin_gui {
     is_api_supported: gui_api,
     get_preferred_api: gui_preferred,
     create: gui_create,
-    destroy: plugin_nothing,
+    destroy: page_gone,
     set_scale: gui_scale,
     get_size: gui_size,
     can_resize: gui_true,

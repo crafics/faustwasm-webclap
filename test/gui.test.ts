@@ -11,7 +11,7 @@ import { faustParts } from '../src/compile.js';
 import { ClapHost } from '@faustwave/webclap-host';
 import { faustTools } from './faust.js';
 import { pluginDescription, pluginModule, type PluginInfo } from '../src/plugin.js';
-import { askMessage, gestureMessage, hostMessage, readHost, readState, resizeMessage, valueMessage, type PluginDescription } from '../src/gui.js';
+import { askMessage, gestureMessage, hostMessage, noteMessage, readHost, readState, releaseMessage, resizeMessage, valueMessage, type PluginDescription } from '../src/gui.js';
 
 const SOURCE = `declare options "[nvoices:2]";
 import("stdfaust.lib");
@@ -28,6 +28,14 @@ effect = _, _ : attach(_, 0.75 : vbargraph("level", 0, 1)), _;`;
 const INFO: PluginInfo = { id: 'com.example.ui', name: 'Ui', vendor: 'Example', version: '1.0.0', voices: 2, gui: { width: 640, height: 400 } };
 let host: ClapHost;
 let description: PluginDescription;
+/** Two more of the same plugin, side by side: one struck by its page, one by the host. */
+let byPage: ClapHost;
+let byHost: ClapHost;
+/** An effect: it takes no notes. */
+let effectOnly: ClapHost;
+/** Two more for the page's taps: the plain one, and one whose patch hears MIDI channel 3 only. */
+let tapper: ClapHost;
+let onThree: ClapHost;
 
 beforeAll(async () => {
   const { fw, compiler, adapter } = await faustTools();
@@ -35,6 +43,17 @@ beforeAll(async () => {
   description = pluginDescription(faust.json, effect.json, INFO);
   host = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
   host.activate(48000, 128, 96);
+  byPage = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
+  byHost = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
+  for (const h of [byPage, byHost]) h.activate(48000, 128, 96);
+  const fx = await faustParts(fw, compiler, 'import("stdfaust.lib");\ng = hslider("g", 0.5, 0, 1, 0.01);\nprocess = *(g), *(g);', { args: '-ftz 2 -double' });
+  effectOnly = await ClapHost.load(pluginModule(adapter, fx.faust, fx.effect, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0', gui: { width: 320, height: 200 } }));
+  effectOnly.activate(48000, 128, 96);
+  tapper = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
+  tapper.activate(48000, 128, 96);
+  const three = await faustParts(fw, compiler, SOURCE.replace('[nvoices:2]', '[nvoices:2][midichannel:3]'), { voices: 2, args: '-ftz 2 -double' });
+  onThree = await ClapHost.load(pluginModule(adapter, three.faust, three.effect, INFO));
+  onThree.activate(48000, 128, 96);
 }, 180_000);
 
 /** The page asks; what the plugin sent it, read as the page reads it. */
@@ -167,5 +186,79 @@ describe("a plugin's page", () => {
     expect(asked).toEqual([[520, 260], [240, 120]]);
     expect(host.pageSize()).toEqual({ width: 240, height: 120 });
     host.onResize = null;
+  });
+
+  it('a key the page strikes: played as the host plays a note at the next block\'s first sample, through the same voices, and let go', () => {
+    const blocks = 40;
+    let peak = 0;
+    for (let b = 0; b < blocks; b++) {
+      const events: Parameters<ClapHost['process']>[0] = [];
+      if (b === 2) {
+        expect(byPage.fromPage(noteMessage(57, 0.8))).toBe(true);
+        expect(byPage.fromPage(noteMessage(64, 0.6))).toBe(true);
+        events.push({ time: 0, type: 'on', key: 57, velocity: 0.8 }, { time: 0, type: 'on', key: 64, velocity: 0.6 });
+      }
+      if (b === 20) {
+        expect(byPage.fromPage(releaseMessage(57))).toBe(true);
+        events.push({ time: 0, type: 'off', key: 57 });
+      }
+      const a = byPage.process();
+      const h = byHost.process(events);
+      for (let c = 0; c < a.length; c++) {
+        expect(Array.from(a[c])).toEqual(Array.from(h[c]));
+        for (const x of a[c]) peak = Math.max(peak, Math.abs(x));
+      }
+      if (b < 2) expect(a.every((ch) => ch.every((x) => x === 0))).toBe(true);
+    }
+    expect(peak).toBeGreaterThan(0.05);
+  });
+
+  it('a note the plugin cannot take is dropped, said why: from a plugin without notes, a key outside 0..127, too many before a process', () => {
+    expect(effectOnly.fromPage(noteMessage(60, 1))).toBe(false);
+    expect(effectOnly.logs.at(-1)?.message).toMatch(/takes none/);
+    expect(host.fromPage(noteMessage(128, 1))).toBe(false);
+    expect(host.logs.at(-1)?.message).toMatch(/outside 0\.\.127/);
+    for (let i = 0; i < 32; i++) expect(host.fromPage(noteMessage(60, 0.5))).toBe(true);
+    expect(host.fromPage(noteMessage(60, 0.5))).toBe(false);
+    expect(host.logs.at(-1)?.message).toMatch(/too many notes/);
+    host.process();
+    expect(host.fromPage(releaseMessage(60))).toBe(true);
+    host.process();
+  });
+
+  /** The loudest sample of `blocks` blocks. */
+  const loudest = (h: ClapHost, blocks: number) => {
+    let peak = 0;
+    for (let b = 0; b < blocks; b++) for (const ch of h.process()) for (const x of ch) peak = Math.max(peak, Math.abs(x));
+    return peak;
+  };
+
+  it('a tap shorter than a block still sounds: its release waits a block', () => {
+    expect(tapper.fromPage(noteMessage(60, 0.8))).toBe(true);
+    expect(tapper.fromPage(releaseMessage(60))).toBe(true);
+    expect(loudest(tapper, 1)).toBeGreaterThan(0.05);
+    expect(loudest(tapper, 4)).toBe(0);
+  });
+
+  it("a release is never lost: one that comes with the queue full is played after it — no note hangs", () => {
+    for (let k = 0; k < 32; k++) expect(tapper.fromPage(noteMessage(60 + k, 0.5))).toBe(true);
+    for (let k = 0; k < 32; k++) expect(tapper.fromPage(releaseMessage(60 + k))).toBe(true);
+    expect(loudest(tapper, 1)).toBeGreaterThan(0.05);
+    expect(loudest(tapper, 1)).toBe(0);
+  });
+
+  it('the page goes (clap.gui destroy) holding a key: the key is let go', () => {
+    tapper.pageSize();
+    expect(tapper.fromPage(noteMessage(62, 0.8))).toBe(true);
+    expect(loudest(tapper, 3)).toBeGreaterThan(0.05);
+    // (the host's gui destroy, called as a host closes the window — the test host makes it only with the plugin's)
+    const h = tapper as unknown as { fn(p: number): (...a: unknown[]) => unknown; u32(p: number): number; need(e: number, n: string): number; extension(n: string): number; plugin: number };
+    h.fn(h.u32(h.need(h.extension('clap.gui'), 'clap.gui') + 12))(h.plugin);
+    expect(loudest(tapper, 3)).toBe(0);
+  });
+
+  it("a patch that hears one MIDI channel: the page's notes are played on it", () => {
+    expect(onThree.fromPage(noteMessage(57, 0.8))).toBe(true);
+    expect(loudest(onThree, 2)).toBeGreaterThan(0.05);
   });
 });
