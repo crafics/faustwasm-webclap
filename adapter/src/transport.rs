@@ -110,6 +110,8 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
         }
         render_stolen(s, frames);
     }
+    // the notes the page played, at the block's start
+    play_page_notes(s);
     // the patch, slice by slice between the events — each event on its sample
     let mut at = 0usize;
     if !pr.in_events.is_null() {

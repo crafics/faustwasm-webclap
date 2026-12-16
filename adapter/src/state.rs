@@ -35,6 +35,16 @@ pub(crate) struct Pending {
     pub(crate) value: f64,
 }
 pub(crate) const MAX_PENDING: usize = 64;
+/** A note the page played (a key on screen tapped, let go) — played at the top of the next process, before the host's
+ *  events of that block, through the voices the host's notes take (CLAP leaves a GUI's notes to the plugin: params.h,
+ *  "keeping its audio processor and its GUI in sync"; Surge XT's on-screen keyboard does so). Not told the host. */
+#[derive(Clone, Copy)]
+pub(crate) struct PageNote {
+    pub(crate) key: i32,
+    pub(crate) velocity: f64,
+    pub(crate) on: bool,
+}
+pub(crate) const MAX_PAGE_NOTES: usize = 32;
 /** The MIDI clock the host's transport gives the patch: whether a control listens to it, the samples until its next tick,
  *  and what the last tick left the controls at. */
 /** An instrument's "effect" module runs once over the block, after the voices: what changes its controls while the
@@ -93,6 +103,9 @@ pub(crate) struct Inst {
     /** The controls MIDI moved in this block (a ctrl, the pitch wheel, a key): told the host at its end (moved_told). */
     pub(crate) moved: &'static mut [u64],
     pub(crate) pending_n: usize,
+    /** The page's notes, for the next process (page_notes, play_page_notes). */
+    pub(crate) page_notes: [PageNote; MAX_PAGE_NOTES],
+    pub(crate) page_notes_n: usize,
     /** The MIDI clock the host's transport gives the patch: whether a control listens to it, the samples until its next
      *  tick, and what the last tick left the controls at. */
     pub(crate) has_clock: bool,

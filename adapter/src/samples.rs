@@ -244,6 +244,7 @@ pub(crate) unsafe extern "C" fn plugin_reset(p: *const clap_plugin) {
     s.clock_wait = 0.0;
     s.clock_state = false;
     s.effect_changes_n = 0;
+    s.page_notes_n = 0;
     s.in_voices = false;
     s.voices_at = 0;
     s.samples = 0.0;

@@ -207,6 +207,8 @@ plugin.begin('filter/cutoff'); // a hand takes a control (by its description, id
 plugin.set('filter/cutoff', 1200);
 plugin.end('filter/cutoff'); // … and lets go: the host records automation between the two
 plugin.loadPreset(1); // one of its own presets, by its number — as clap.preset-load loads it (a host that never asks for them too)
+plugin.note(60, 0.8); // a key on the page struck: an instrument plays it at its next block, through the voices the host's notes take …
+plugin.release(60);   // … and lets it go (CLAP leaves a GUI's notes to the plugin; they are not told the host)
 ```
 
 The plugin tells its page the host's own name (`plugin.host`), so the page can look at home where it is shown.

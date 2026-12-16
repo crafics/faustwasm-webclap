@@ -13,6 +13,7 @@
  *   plugin.host;                           // the host's own name: a page may look at home in it
  *   plugin.onState((state) => …);          // every picture: the params' values (the bargraphs' too), the transport
  *   plugin.begin('filter/cutoff'); plugin.set('filter/cutoff', 1200); plugin.end('filter/cutoff');   // a hand on a control
+ *   plugin.note(60, 0.8); plugin.release(60);   // a key on screen: played by the plugin as a host's note is
  *
  * The messages are the adapter's (adapter/src/page.rs, webview_receive and tell_page); they travel as clap.webview/3 has
  * them — to the plugin by `window.parent.postMessage`, from it as a `message` event, each an ArrayBuffer.
@@ -146,6 +147,24 @@ export function presetMessage(preset: number): Uint8Array<ArrayBuffer> {
   d.setUint32(1, preset, true);
   return b;
 }
+/** The message that plays a note (a key on the page, struck): its key 0..127, its velocity 0..1. The plugin plays it at
+ *  its next process through the voices the host's notes take — CLAP leaves a GUI's notes to the plugin. */
+export function noteMessage(key: number, velocity: number): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(13);
+  const d = new DataView(b.buffer);
+  d.setUint8(0, 10);
+  d.setUint32(1, key, true);
+  d.setFloat64(5, velocity, true);
+  return b;
+}
+/** The message that lets a note go. */
+export function releaseMessage(key: number): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(5);
+  const d = new DataView(b.buffer);
+  d.setUint8(0, 11);
+  d.setUint32(1, key, true);
+  return b;
+}
 /** The message that asks which host the plugin is in. */
 export function hostMessage(): Uint8Array<ArrayBuffer> {
   return new Uint8Array([2]);
@@ -256,6 +275,14 @@ export class PluginGui {
   /** … and lets it go. */
   end(ref: ParamRef): void {
     this.post(gestureMessage(this.param(ref).id, false));
+  }
+  /** Play a note — a key on the page struck: key 0..127, velocity 0..1 (an instrument's; another plugin drops it). */
+  note(key: number, velocity: number): void {
+    this.post(noteMessage(key, velocity));
+  }
+  /** … and let it go. */
+  release(key: number): void {
+    this.post(releaseMessage(key));
   }
   /** Load one of the plugin's own presets, by its number — a preset bar's: in any host, one that never asks for them too. */
   loadPreset(preset: number): void {

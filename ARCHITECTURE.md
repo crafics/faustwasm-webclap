@@ -62,7 +62,7 @@ Rust is needed to make a plugin. Its modules (`adapter/src/`), one each:
 Checked as one: the package's tests, among them the native clap-validator (`test/native.test.ts`, T2).
 
 **The GUI side** (`gui.ts`, `scale.ts`) is a library for a plugin's GUI: `connect()`, the controls by their
-description, gestures. It speaks the page messages the adapter defines.
+description, gestures, notes struck on the page. It speaks the page messages the adapter defines.
 
 ## Extending it
 

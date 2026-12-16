@@ -11,7 +11,7 @@ import { faustParts } from '../src/compile.js';
 import { ClapHost } from '@faustwave/webclap-host';
 import { faustTools } from './faust.js';
 import { pluginDescription, pluginModule, type PluginInfo } from '../src/plugin.js';
-import { askMessage, gestureMessage, hostMessage, readHost, readState, resizeMessage, valueMessage, type PluginDescription } from '../src/gui.js';
+import { askMessage, gestureMessage, hostMessage, noteMessage, readHost, readState, releaseMessage, resizeMessage, valueMessage, type PluginDescription } from '../src/gui.js';
 
 const SOURCE = `declare options "[nvoices:2]";
 import("stdfaust.lib");
@@ -28,6 +28,11 @@ effect = _, _ : attach(_, 0.75 : vbargraph("level", 0, 1)), _;`;
 const INFO: PluginInfo = { id: 'com.example.ui', name: 'Ui', vendor: 'Example', version: '1.0.0', voices: 2, gui: { width: 640, height: 400 } };
 let host: ClapHost;
 let description: PluginDescription;
+/** Two more of the same plugin, side by side: one struck by its page, one by the host. */
+let byPage: ClapHost;
+let byHost: ClapHost;
+/** An effect: it takes no notes. */
+let effectOnly: ClapHost;
 
 beforeAll(async () => {
   const { fw, compiler, adapter } = await faustTools();
@@ -35,6 +40,12 @@ beforeAll(async () => {
   description = pluginDescription(faust.json, effect.json, INFO);
   host = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
   host.activate(48000, 128, 96);
+  byPage = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
+  byHost = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
+  for (const h of [byPage, byHost]) h.activate(48000, 128, 96);
+  const fx = await faustParts(fw, compiler, 'import("stdfaust.lib");\ng = hslider("g", 0.5, 0, 1, 0.01);\nprocess = *(g), *(g);', { args: '-ftz 2 -double' });
+  effectOnly = await ClapHost.load(pluginModule(adapter, fx.faust, fx.effect, { id: 'com.example.fx', name: 'Fx', vendor: 'Example', version: '1.0.0', gui: { width: 320, height: 200 } }));
+  effectOnly.activate(48000, 128, 96);
 }, 180_000);
 
 /** The page asks; what the plugin sent it, read as the page reads it. */
@@ -167,5 +178,43 @@ describe("a plugin's page", () => {
     expect(asked).toEqual([[520, 260], [240, 120]]);
     expect(host.pageSize()).toEqual({ width: 240, height: 120 });
     host.onResize = null;
+  });
+
+  it('a key the page strikes: played as the host plays a note at the next block\'s first sample, through the same voices, and let go', () => {
+    const blocks = 40;
+    let peak = 0;
+    for (let b = 0; b < blocks; b++) {
+      const events: Parameters<ClapHost['process']>[0] = [];
+      if (b === 2) {
+        expect(byPage.fromPage(noteMessage(57, 0.8))).toBe(true);
+        expect(byPage.fromPage(noteMessage(64, 0.6))).toBe(true);
+        events.push({ time: 0, type: 'on', key: 57, velocity: 0.8 }, { time: 0, type: 'on', key: 64, velocity: 0.6 });
+      }
+      if (b === 20) {
+        expect(byPage.fromPage(releaseMessage(57))).toBe(true);
+        events.push({ time: 0, type: 'off', key: 57 });
+      }
+      const a = byPage.process();
+      const h = byHost.process(events);
+      for (let c = 0; c < a.length; c++) {
+        expect(Array.from(a[c])).toEqual(Array.from(h[c]));
+        for (const x of a[c]) peak = Math.max(peak, Math.abs(x));
+      }
+      if (b < 2) expect(a.every((ch) => ch.every((x) => x === 0))).toBe(true);
+    }
+    expect(peak).toBeGreaterThan(0.05);
+  });
+
+  it('a note the plugin cannot take is dropped, said why: from a plugin without notes, a key outside 0..127, too many before a process', () => {
+    expect(effectOnly.fromPage(noteMessage(60, 1))).toBe(false);
+    expect(effectOnly.logs.at(-1)?.message).toMatch(/takes none/);
+    expect(host.fromPage(noteMessage(128, 1))).toBe(false);
+    expect(host.logs.at(-1)?.message).toMatch(/outside 0\.\.127/);
+    for (let i = 0; i < 32; i++) expect(host.fromPage(noteMessage(60, 0.5))).toBe(true);
+    expect(host.fromPage(noteMessage(60, 0.5))).toBe(false);
+    expect(host.logs.at(-1)?.message).toMatch(/too many notes/);
+    host.process();
+    expect(host.fromPage(releaseMessage(60))).toBe(true);
+    host.process();
   });
 });
