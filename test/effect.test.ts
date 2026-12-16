@@ -79,4 +79,42 @@ describe("an instrument's effect", () => {
     expect(out.length).toBe(2);
     expect(out.every((ch) => ch.some((v) => v !== 0))).toBe(true);
   }, 180_000);
+
+  it('that says [hears:N] hears the host on its last inputs: a side input port, the analyzer feature, its sound in the effect', async () => {
+    const { fw, compiler, adapter } = await faustTools();
+    // (a mono voice, the host's mono after it: the effect gives the host's sound out on both sides, beside the voice's)
+    const mono = 'import("stdfaust.lib");\ndeclare options "[nvoices:2][hears:1]";\nfreq = hslider("freq", 440, 20, 8000, 0.01);\ngate = button("gate");\nprocess = os.osc(freq) * en.ar(0.01, 0.2, gate);\n';
+    const parts = await faustParts(fw, compiler, `${mono}effect(v, h) = v + h, v + h;\n`, { args: ARGS });
+    const host = await ClapHost.load(pluginModule(adapter, parts.faust, parts.effect, { id: 'com.example.hears', name: 'Hears', vendor: 'E', version: '1', voices: 2 }));
+    expect([host.audioIn, host.audioOut, host.notes]).toEqual([1, 2, true]);
+    const info = host.info();
+    const port = (info.extensions['clap.audio-ports'] as { 'input-ports': { name: string; flags: { value: number }; 'port-type': string }[] })['input-ports'][0];
+    expect([port.name, port.flags.value & 1, port['port-type']]).toEqual(['side in', 0, 'mono']);
+    expect(info.descriptor.features).toEqual(['instrument', 'synthesizer', 'analyzer']);
+    host.activate(48000, 128);
+    host.startProcessing();
+    const sine = Float32Array.from({ length: 128 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 1000 * i) / 48000));
+    // the host's sound heard, no voice playing: it comes out on both sides as it went in
+    const out = host.process([], [sine]);
+    for (const ch of out) expect(Math.max(...ch.map((v, i) => Math.abs(v - sine[i])))).toBeLessThan(1e-6);
+    // and a note beside it: the voice's sound and the host's together
+    const both = host.process([{ time: 0, type: 'on', key: 69, velocity: 1 }], [sine]);
+    expect(both[0].some((v, i) => Math.abs(v - sine[i]) > 1e-3)).toBe(true);
+  }, 180_000);
+
+  it('that does not say [hears:N] hears nothing — a mono voice into a stereo effect stays as it was', async () => {
+    const { fw, compiler, adapter } = await faustTools();
+    const mono = 'import("stdfaust.lib");\nfreq = hslider("freq", 440, 20, 8000, 0.01);\ngate = button("gate");\nprocess = os.osc(freq) * en.ar(0.01, 0.2, gate);\n';
+    const parts = await faustParts(fw, compiler, `${mono}effect = _, _ : par(i, 2, fi.lowpass(1, 2000));\n`, { voices: 2, args: ARGS });
+    const host = await ClapHost.load(pluginModule(adapter, parts.faust, parts.effect, { id: 'com.example.deaf', name: 'Deaf', vendor: 'E', version: '1', voices: 2 }));
+    expect(host.audioIn).toBe(0);
+    expect(host.info().descriptor.features).toEqual(['instrument', 'synthesizer']);
+  }, 180_000);
+
+  it('[hears:N] that does not fit the effect is refused, with the counts', async () => {
+    const { fw, compiler } = await faustTools();
+    const stereo = 'import("stdfaust.lib");\ndeclare options "[nvoices:2][hears:1]";\nprocess = os.osc(440) * button("gate") <: _, _;\n';
+    await expect(faustParts(fw, compiler, `${stereo}effect = _, _, _, _ :> _, _;\n`, { args: ARGS })).rejects.toThrow(/\[hears:1\]: the effect takes 4 inputs, the voice gives 2/);
+    await expect(faustParts(fw, compiler, 'declare options "[hears:1]";\nprocess = _ <: _, _;\n', { args: ARGS })).rejects.toThrow(/an instrument's/);
+  }, 180_000);
 });

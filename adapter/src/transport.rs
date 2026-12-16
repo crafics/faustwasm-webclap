@@ -153,6 +153,15 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
         let to = if k < s.effect_changes_n { s.effect_changes[k].0.min(frames) } else { frames };
         if to > from {
             pointers(ptr::addr_of_mut!(s.mix_ptrs), &s.mix, from);
+            // (an instrument's effect hears the host on its last inputs, past the voice's own outputs — faustwasm widened the
+            // voice to the effect's bus: those channels of it are silence, the host's input stands there instead)
+            if instrument() {
+                let mut c = 0;
+                while c < fin {
+                    s.mix_ptrs[faust_out() - fin + c] = s.in_[c] + (SB * from) as u32;
+                    c += 1;
+                }
+            }
             pointers(ptr::addr_of_mut!(s.out_ptrs), &s.out, from);
             effect_compute(s.effect, (to - from) as i32, ptr::addr_of!(s.mix_ptrs) as u32, ptr::addr_of!(s.out_ptrs) as u32);
             from = to;

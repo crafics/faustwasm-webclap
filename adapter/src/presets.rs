@@ -282,6 +282,10 @@ pub(crate) unsafe extern "C" fn entry_init(path: *const c_char) -> bool {
     } else if instrument() {
         FEATURES[0] = FEATURE_INSTRUMENT.as_ptr().cast();
         FEATURES[1] = FEATURE_SYNTH.as_ptr().cast();
+        // (one that hears the host: it listens to it — plugin-features.h "add this feature if your plugin is an analyzer")
+        if faust_in() > 0 {
+            FEATURES[2] = FEATURE_ANALYZER.as_ptr().cast();
+        }
     } else if faust_in() == 0 {
         FEATURES[0] = FEATURE_INSTRUMENT.as_ptr().cast();
     } else {

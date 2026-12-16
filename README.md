@@ -48,6 +48,10 @@ needed to make a plugin — the built adapter ships with the package.
   its old note out over 10 ms with the gate down, then its new note in over as long, a raised cosine each, from the
   top of the block after the note — faustwasm (and Faust's poly-dsp) fade over half a block, linearly: 1.3 ms at a
   browser's 128 frames, shorter than one wave of a low note, so a stolen bass note was heard to wobble.
+- **An instrument that hears the host.** `declare options "[nvoices:N][hears:M]";`: the effect's last M inputs are the
+  host's sound, after the voice's own outputs — the effect takes them both (Faust joins the voice to it by `<:`, so
+  the voice's outputs plus M). The plugin gets a second input, no main one, named "side in", and the feature
+  `analyzer` (ext/audio-ports.h, plugin-features.h). A tuner listening to a real instrument while its own voices play.
 - **Params**: every other control, automatable, with its unit and steps as text, its groups (`hgroup`, `vgroup`) as
   the param's module, a menu's or radio's values (`[style:menu{'Sine':0;'Saw':1}]`) by their names. A param's id is a hash of its Faust
   path — it stays the same while the control is where it is, so automation and saved states survive a changed patch.
