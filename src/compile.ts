@@ -11,7 +11,7 @@
  * faustwasm is the caller's — its module and a compiler of it are handed in, so this package loads none (it runs in a
  * browser as in Node).
  */
-import { declaredOf, nameLabel, pluginDescription, type Declared, type FaustJson, type FaustPart, type PluginInfo, isDouble } from './plugin.js';
+import { declaredOf, hearsOf, nameLabel, pluginDescription, type Declared, type FaustJson, type FaustPart, type PluginInfo, isDouble } from './plugin.js';
 import { buildPlugin, samplesFor, type Sounds } from './build.js';
 import type { PluginDescription } from './gui.js';
 
@@ -43,7 +43,6 @@ export function voicesOf(json: FaustJson): number {
   for (const m of json.meta ?? []) if (typeof m.nvoices === 'string' && /^\s*\d+\s*$/.test(m.nvoices)) return Number(m.nvoices);
   return 0;
 }
-
 
 
 /** Does the source define a top-level `effect` (Faust's poly convention: one effect over the voices' sum)? A look before
@@ -119,12 +118,18 @@ export async function faustParts(
   // (an effect, or an instrument without an `effect`: faustwasm's poly generator would try the effect anyway — libfaust
   // fails it with an exception it cannot catch, "Aborted(…exception catching…)" — and then compile just the patch,
   // which is `patch` already)
+  if (hearsOf(patch.json) && !(voices && definesEffect(source))) throw new Error('[hears:N] is an instrument\'s: its effect hears the host — the patch has no voices or no effect');
   if (!voices || !definesEffect(source)) return { faust: await alone(), effect: await through(patch.json.outputs), voices: voices || undefined, declared };
   const first = await generated(faustwasm, compiler, source, args);
   // (an `effect =` the compiler does not see, in a comment: there is no effect)
   if (!first) return { faust: await alone(), effect: await through(patch.json.outputs), voices, declared };
   const wrap = { process: wrapOf(first.faust.json, label), effect: wrapOf(first.effect.json, label) };
   const made = wrap.process || wrap.effect ? (await generated(faustwasm, compiler, namedSource(source, label, wrap, own), args))! : first;
+  // (what it hears of the host, `[hears:N]`: the effect's last N inputs, past the voice's own outputs — Faust joins the
+  // voice to the effect by `<:`, so the effect takes a multiple of them; its inputs past the voice's are the host's)
+  const hears = hearsOf(patch.json);
+  if (hears && made.effect.json.inputs - patch.json.outputs !== hears)
+    throw new Error(`[hears:${hears}]: the effect takes ${made.effect.json.inputs} inputs, the voice gives ${patch.json.outputs} — the host's ${hears} come after the voice's, ${patch.json.outputs + hears} in all`);
   return { ...made, voices, declared };
 }
 

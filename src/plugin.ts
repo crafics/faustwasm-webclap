@@ -368,7 +368,7 @@ export function pluginDescription(faust: FaustJson, effect: FaustJson, info: Plu
     vendor: info.vendor,
     version: info.version,
     // (the adapter's own rule for its descriptor: adapter/src/presets.rs — test/gui.test.ts holds the two together)
-    features: noteEffect ? ['note-effect'] : info.voices !== undefined ? ['instrument', 'synthesizer'] : faust.inputs === 0 ? ['instrument'] : ['audio-effect'],
+    features: noteEffect ? ['note-effect'] : info.voices !== undefined ? ['instrument', 'synthesizer', ...(hearsOf(faust) ? ['analyzer'] : [])] : faust.inputs === 0 ? ['instrument'] : ['audio-effect'],
     instrument: !noteEffect && (info.voices !== undefined || faust.inputs === 0),
     ...(noteEffect ? { noteEffect: true as const } : {}),
     ...(noteEffect && instrumentAfterOf(faust) !== undefined ? { instrumentAfter: instrumentAfterOf(faust) } : {}),
@@ -491,6 +491,18 @@ export function paramIdOf(files: ReadonlyMap<string, Uint8Array>, address: strin
   return p.id;
 }
 
+/** What an instrument hears of the host: `declare options "[hears:N]";` — its effect's last N inputs are the host's
+ *  sound (a tuner's microphone), not the voices'; 0: none. (Faust names no such input — its poly architecture gives the
+ *  host's input to the voices, which compute only while a note sounds; CLAP leaves it the plugin's: a port that is no
+ *  main one, ext/audio-ports.h.) */
+export function hearsOf(json: FaustJson): number {
+  for (const m of json.meta ?? []) {
+    const found = typeof m.options === 'string' ? /\[hears:\s*(\d+)\s*\]/.exec(m.options) : null;
+    if (found) return Number(found[1]);
+  }
+  return 0;
+}
+
 /** The adapter with the patch's facts written into its config block, and the tables after it as one more data segment
  *  (a copy). */
 /** (`outputs`: the channels of the plugin's port — the effect's sounding ones) */
@@ -504,6 +516,15 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   if (!(outputs >= 1 && outputs <= effect.outputs)) throw new Error(`${outputs} outputs of the effect's ${effect.outputs} — a plugin sounds on 1 to all of them`);
   if (instrument && !(Number.isInteger(info.voices) && info.voices! >= 1 && info.voices! <= MAX_VOICES))
     throw new Error(`${info.voices} voices — an instrument has 1 to ${MAX_VOICES}`);
+  // the host's input: an effect's own inputs; an instrument's, its effect's last inputs past its voice's own outputs
+  // (an instrument that hears a sound — the voices' sum first, then the host's channels: a tuner listening to a real
+  // instrument) — an input port that is no main one (ext/audio-ports.h)
+  const hears = hearsOf(faust);
+  if (hears && !instrument) throw new Error('[hears:N] is an instrument\'s: its effect hears the host past its voices — this patch has none');
+  // (the adapter lays the host's channels on the effect's last inputs of the voices' bus: the bus is the effect's inputs)
+  if (hears && (hears >= effect.inputs || faust.outputs !== effect.inputs))
+    throw new Error(`[hears:${hears}]: the effect's ${effect.inputs} inputs are the voices' ${faust.outputs} and the host's — it hears fewer than it takes`);
+  const hostIn = instrument ? hears : faust.inputs;
   const { roles, params, ids } = controlsOf(faust, effect, instrument);
   // a note effect: bargraphs that send notes (sentKeyBits) — of a patch that hears no sound and has no voices (its notes
   // are its, not a voice's; a note effect has no audio ports, adapter/src/ports.rs)
@@ -561,7 +582,7 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     faust.size,
     effect.size,
     info.voices ?? 1,
-    faust.inputs,
+    hostIn,
     faust.outputs,
     outputs,
     roles.freq,

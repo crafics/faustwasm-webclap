@@ -8,17 +8,20 @@ use crate::*;
 
 pub(crate) unsafe extern "C" fn ports_count(_p: *const clap_plugin, is_input: bool) -> u32 {
     // (a note effect has none: it sends notes, its sound is no one's — nih-plug's midi_inverter, a note effect, has none)
-    if is_input { (faust_in() > 0 && !instrument()) as u32 } else { !sends_notes() as u32 }
+    // (an instrument's input: what its effect hears past the voices — a tuner's microphone; an effect's: its sound)
+    if is_input { (faust_in() > 0) as u32 } else { !sends_notes() as u32 }
 }
 pub(crate) unsafe extern "C" fn ports_get(_p: *const clap_plugin, index: u32, is_input: bool, info: *mut clap_audio_port_info) -> bool {
-    if index != 0 || (is_input && (instrument() || faust_in() == 0)) || (!is_input && sends_notes()) {
+    if index != 0 || (is_input && faust_in() == 0) || (!is_input && sends_notes()) {
         return false;
     }
     let channels = if is_input { faust_in() } else { out_channels() };
     (*info).id = if is_input { 0 } else { 1 };
-    let name: &[u8] = if is_input { b"in\0" } else { b"out\0" };
+    // (an instrument's input is a side one — what it hears beside its own sound: named so in a DAW, as a sidechain is)
+    let name: &[u8] = if !is_input { b"out\0" } else if instrument() { b"side in\0" } else { b"in\0" };
     copy_text((*info).name.as_mut_ptr(), 256, name.as_ptr(), name.len());
-    (*info).flags = 1; // CLAP_AUDIO_PORT_IS_MAIN
+    // CLAP_AUDIO_PORT_IS_MAIN — but an instrument's input: its main sound is its own, what it hears is a side one
+    (*info).flags = if is_input && instrument() { 0 } else { 1 };
     (*info).channel_count = channels as u32;
     (*info).port_type = if channels == 2 { STEREO.as_ptr().cast() } else if channels == 1 { MONO.as_ptr().cast() } else { ptr::null() };
     (*info).in_place_pair = u32::MAX;
