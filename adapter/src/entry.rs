@@ -66,6 +66,8 @@ pub(crate) unsafe extern "C" fn factory_create(_f: *const clap_plugin_factory, h
         pending_n: 0,
         page_notes: [PageNote { key: 0, velocity: 0.0, on: false }; MAX_PAGE_NOTES],
         page_notes_n: 0,
+        page_held: [0; 2],
+        page_offs: [0; 2],
         has_clock: false,
         clock_wait: 0.0,
         clock_state: false,

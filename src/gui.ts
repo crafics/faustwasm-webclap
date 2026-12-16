@@ -212,6 +212,9 @@ export class PluginGui {
   state: PluginState | null = null;
   private toldHost: (() => void) | null = null;
   private readonly listeners = new Set<(state: PluginState) => void>();
+  /** The keys this page holds: let go when it closes or leaves (pagehide), so none hangs. */
+  private readonly held = new Set<number>();
+  private readonly onLeave = () => this.releaseAll();
   private frame = 0;
   private readonly onMessage = (e: MessageEvent) => {
     const data = e.data as unknown;
@@ -233,6 +236,7 @@ export class PluginGui {
     private readonly post: (message: Uint8Array<ArrayBuffer>) => void,
   ) {
     window.addEventListener('message', this.onMessage);
+    window.addEventListener('pagehide', this.onLeave);
     const ask = () => {
       this.post(askMessage());
       this.frame = requestAnimationFrame(ask);
@@ -278,11 +282,17 @@ export class PluginGui {
   }
   /** Play a note — a key on the page struck: key 0..127, velocity 0..1 (an instrument's; another plugin drops it). */
   note(key: number, velocity: number): void {
+    this.held.add(key);
     this.post(noteMessage(key, velocity));
   }
   /** … and let it go. */
   release(key: number): void {
+    this.held.delete(key);
     this.post(releaseMessage(key));
+  }
+  /** Let go every key this page holds. */
+  releaseAll(): void {
+    for (const key of [...this.held]) this.release(key);
   }
   /** Load one of the plugin's own presets, by its number — a preset bar's: in any host, one that never asks for them too. */
   loadPreset(preset: number): void {
@@ -299,8 +309,10 @@ export class PluginGui {
   }
   /** The page leaves: no more questions, no more answers. */
   close(): void {
+    this.releaseAll();
     cancelAnimationFrame(this.frame);
     window.removeEventListener('message', this.onMessage);
+    window.removeEventListener('pagehide', this.onLeave);
     this.listeners.clear();
   }
 }

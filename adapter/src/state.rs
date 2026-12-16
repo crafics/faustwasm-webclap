@@ -106,6 +106,10 @@ pub(crate) struct Inst {
     /** The page's notes, for the next process (page_notes, play_page_notes). */
     pub(crate) page_notes: [PageNote; MAX_PAGE_NOTES],
     pub(crate) page_notes_n: usize,
+    /** The keys the page holds (struck, not yet let go), and the releases that came with the queue full — a bit a key
+     *  (two u64 each): a release is never lost, so no note the page struck hangs. */
+    pub(crate) page_held: [u64; 2],
+    pub(crate) page_offs: [u64; 2],
     /** The MIDI clock the host's transport gives the patch: whether a control listens to it, the samples until its next
      *  tick, and what the last tick left the controls at. */
     pub(crate) has_clock: bool,
