@@ -98,7 +98,17 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
             // one that stays on the same number is none to MIDI), on its channel's port — MIDI's dialect
             let v = as_midi(i, output_value(s, i));
             // (a value that is no number sends nothing: NaN is never equal, it would send 0 each block)
-            if v.is_finite() && (first || v != as_midi(i, s.values[i])) && !out.is_null() {
+            let moved = v.is_finite() && (first || v != as_midi(i, s.values[i]));
+            // an instrument plays its own, as its notes: the change moves its controls tagged with the same controller
+            // (its voices' — a sequencer in the patch moving the instrument it is part of: a bend, a filter); none leaves
+            // the plugin (it has no note output). Not filtered by the channel the patch hears, as its own notes
+            if instrument() {
+                if moved {
+                    control_change(s, channel as i32, ctrl as u32, v);
+                }
+                continue;
+            }
+            if moved && !out.is_null() {
                 let e = clap_event_midi {
                     header: clap_event_header { size: 24, time, space_id: 0, type_: EV_MIDI, flags: 0 },
                     port_index: note_port_of(channel) as u16,

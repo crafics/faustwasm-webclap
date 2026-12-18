@@ -413,6 +413,20 @@ effect = _, attach(_, hslider("seq", 0, 0, 1, 0.001) : hbargraph("a4[midi:keyon 
     peak(30, [{ time: 0, type: 'param', id: seq, value: 0 }]);
     expect(peak(10)).toBeLessThan(1e-4);
   }, 180_000);
+  it("moves its voices' controls by its own [midi:ctrl N] — as it plays its own notes: none sent out", async () => {
+    // (the effect's slider shown as controller 102; the voice's level listens to 102 — a sequencer bending its own voices)
+    const source = SELF.replace('hslider("gain", 0.5, 0, 1, 0.01)', 'hslider("gain", 0.5, 0, 1, 0.01) * hslider("lvl[midi:ctrl 102]", 1, 0, 1, 0.001)')
+      .replace('effect = _, attach(_, ', 'effect = _, attach(attach(_, hslider("bend", 1, 0, 1, 0.001) : hbargraph("out[midi:ctrl 102]", 0, 1)), ');
+    const { host, seq, peak } = await selfHost(source);
+    const bend = host.params.find((p) => p.name === 'bend')!.id;
+    const full = peak(8, [{ time: 0, type: 'param', id: seq, value: 1 }]);
+    expect(full).toBeGreaterThan(0.1);
+    expect(host.sentNotes()).toEqual([]);
+    // (the controller at a quarter: the voice a quarter as loud — from the next block on, as its own notes)
+    peak(2, [{ time: 0, type: 'param', id: bend, value: 0.25 }]);
+    expect(peak(4) / full).toBeCloseTo(32 / 127, 1);
+    expect(host.sentNotes()).toEqual([]);
+  }, 180_000);
   it('has no note output port: its notes are its own voices\'', async () => {
     const { host } = await selfHost();
     expect(host.noteOutPorts).toEqual([]);
