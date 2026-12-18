@@ -432,6 +432,12 @@ effect = _, attach(_, hslider("seq", 0, 0, 1, 0.001) : hbargraph("a4[midi:keyon 
     const lvl = set.host.params.find((p) => p.name === 'lvl')!.id;
     const quarter = set.peak(8, [{ time: 0, type: 'param', id: lvl, value: 0.25 }, { time: 0, type: 'param', id: set.seq, value: 1 }]);
     expect(quarter / full).toBeCloseTo(0.25, 1);
+    // (and no note output port for them: nothing leaves)
+    expect(host.noteOutPorts).toEqual([]);
+  }, 180_000);
+  it("refuses a voice's [midi:ctrl N] bargraph once it plays its own notes: one voice's would move every voice", async () => {
+    const source = SELF.replace('* en.asr(0.001, 1, 0.05, button("gate"))', '* en.asr(0.001, 1, 0.05, button("gate")) : attach(_, button("gate") : hbargraph("env[midi:ctrl 74]", 0, 1))');
+    await expect(moduleOf(source, 'com.example.test.self', 4)).rejects.toThrow(/a voice sends no controllers/);
   }, 180_000);
   it('has no note output port: its notes are its own voices\'', async () => {
     const { host } = await selfHost();
@@ -451,10 +457,15 @@ effect = _, attach(_, hslider("seq", 0, 0, 1, 0.001) : hbargraph("a4[midi:keyon 
     for (let k = 0; k < 400; k++) host.process([], [new Float32Array(BLOCK), new Float32Array(BLOCK)]);
     expect(host.lastStatus).not.toBe(4);
   }, 180_000);
-  it('a reset while its key is on: struck again after it', async () => {
+  it('a reset while its key is on: struck again after it — also where its bargraph\'s range puts velocity 0 elsewhere than at 0', async () => {
     const { host, seq, peak } = await selfHost();
     expect(peak(8, [{ time: 0, type: 'param', id: seq, value: 1 }])).toBeGreaterThan(0.1);
     host.reset();
     expect(peak(8)).toBeGreaterThan(0.1);
+    // (-1 … 1: its value 0 is velocity 64)
+    const mid = await selfHost(SELF.replace('hslider("seq", 0, 0, 1, 0.001) : hbargraph("a4[midi:keyon 69]", 0, 1)', 'hslider("seq", -1, -1, 1, 0.001) : hbargraph("a4[midi:keyon 69]", -1, 1)'));
+    expect(mid.peak(8, [{ time: 0, type: 'param', id: mid.seq, value: 0 }])).toBeGreaterThan(0.05);
+    mid.host.reset();
+    expect(mid.peak(8)).toBeGreaterThan(0.05);
   }, 180_000);
 });

@@ -539,6 +539,9 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
     // an instrument plays its effect's note bargraphs itself (a sequencer in the patch: adapter/src/midi.rs send_notes); a
     // voice's would be one voice's
     if (params.some(({ target, it }) => target === 0 && isOutput(it) && sentKeyBits(it) !== 0)) throw new Error('a voice sends no notes — an instrument\'s notes come from its effect ([midi:keyon N] on a bargraph there), which its voices play');
+    // (and no controllers, once it plays its own notes: one voice's bargraph would move every voice's control)
+    if (params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0) && params.some(({ target, it }) => target === 0 && isOutput(it) && sentCtrlBits(it) !== 0))
+      throw new Error('a voice sends no controllers — an instrument that plays its own notes moves its voices\' controls from its effect ([midi:ctrl N] on a bargraph there)');
     if (after !== undefined) throw new Error('declare instrument names the instrument after a note effect — an instrument plays its own notes');
   } else if (params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0)) {
     if (faust.inputs > 0) throw new Error(`a patch that sends notes hears no sound — it has ${faust.inputs} inputs`);

@@ -133,6 +133,11 @@ pub(crate) unsafe fn start(s: &mut Inst, sample_rate: i32, fresh: bool) {
     give_soundfiles(s.effect, true);
     let mut i = 0;
     while i < params() {
+        // (a bargraph is the patch's: fresh, it stands at its low end — an instrument's own key there at velocity 0, so
+        // the first value its sequencer gives it strikes)
+        if fresh && is_output(i) {
+            s.values[i] = cfg_f64(param(i) + 8);
+        }
         apply(s, i, if fresh { default_of(i) } else { s.values[i] });
         i += 1;
     }
@@ -230,11 +235,11 @@ pub(crate) unsafe extern "C" fn plugin_reset(p: *const clap_plugin) {
     // (the controls the transport plays are this adapter's, not the host's: back where a new instance has them — and a
     // `[midi:key N]` held: in a patch without voices that control is the voice, and a reset kills the voices; no
     // note-off follows a reset to let it go. `[midi:keyon]`/`[midi:keyoff]` hold a velocity, not a sounding key.)
-    // (an instrument's own notes, its bargraphs': its voices are gone — a key still on is struck again. A note effect's
-    // were sent: sent again they would be twice)
+    // (an instrument's own notes, its bargraphs': its voices are gone — a key still on is struck again: its last value
+    // back at the bargraph's low end, MIDI 0. A note effect's were sent: sent again they would be twice)
     for &i in index().outs {
         if instrument() && sent_key(i as usize).is_some() {
-            s.values[i as usize] = 0.0;
+            s.values[i as usize] = cfg_f64(param(i as usize) + 8);
         }
     }
     let mut i = 0;
