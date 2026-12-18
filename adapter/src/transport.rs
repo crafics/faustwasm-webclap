@@ -224,8 +224,9 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
  *  sync tags: it plays while the transport runs, no event needed) and none held by a key (`[midi:key N]` holds its value
  *  while the key is down, between two events). */
 pub(crate) unsafe fn may_sleep(s: &mut Inst) -> bool {
-    // (a note effect never: it sounds nothing, its tail says nothing of when its notes end)
-    !sends_notes() && cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && index().named.is_empty()
+    // (a patch that makes notes never — a note effect sounds nothing, an instrument's own sequencer strikes without an
+    // event: the tail says nothing of when its notes come)
+    !has_key_bargraphs() && cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && index().named.is_empty()
 }
 
 /** The bargraphs as they stand after the block — what the page is told (tell_page); no event to the host: a bargraph

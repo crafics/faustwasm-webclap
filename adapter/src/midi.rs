@@ -60,9 +60,10 @@ unsafe fn as_midi(i: usize, v: f64) -> f64 {
 /** Whether the patch sends notes — a bargraph with a key tag: a note effect (CLAP's `note-effect`, a note output port,
  *  no audio ports). An instrument's key bargraphs are no notes out: it plays them itself (send_notes). */
 pub(crate) unsafe fn sends_notes() -> bool {
-    if instrument() {
-        return false;
-    }
+    !instrument() && has_key_bargraphs()
+}
+/** Whether a bargraph has a key tag: notes the patch makes itself — sent out, or played by its own voices. */
+pub(crate) unsafe fn has_key_bargraphs() -> bool {
     let mut i = 0;
     while i < params() {
         if sent_key(i).is_some() {
@@ -108,11 +109,22 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
         } else if let Some((key, channel, which)) = sent_key(i) {
             let v = output_value(s, i);
             // an instrument plays its own: its voices take the note as one played to it (from the next block on, as the
-            // page's) — a sequencer in the patch strikes the instrument it is part of
+            // page's) — a sequencer in the patch strikes the instrument it is part of. A note as MIDI has it: struck as its
+            // velocity comes to another of MIDI's numbers (a value moving within one strikes nothing), the key's note
+            // before it ended first — one voice a key, none left sounding. Its own notes: not filtered by the channel the
+            // patch hears ([midichannel:N] is what comes from outside)
             if instrument() {
-                if v != s.values[i] {
-                    let velocity = as_midi(i, v);
-                    note(s, key as i32, channel as i32, which != KEY_OFF && velocity > 0.0, velocity / 127.0);
+                let (was, now) = (as_midi(i, s.values[i]), as_midi(i, v));
+                let on = which != KEY_OFF && now > 0.0;
+                if now != was || (which == KEY_OFF && v != s.values[i]) {
+                    if was > 0.0 && which != KEY_OFF {
+                        note_off(s, key as i32, channel as i32);
+                    }
+                    if on {
+                        note_on(s, key as i32, now / 127.0, channel as i32);
+                    } else if which == KEY_OFF {
+                        note_off(s, key as i32, channel as i32);
+                    }
                 }
                 continue;
             }
