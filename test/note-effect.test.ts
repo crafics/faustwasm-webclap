@@ -15,7 +15,8 @@ import { describe, expect, it } from 'vitest';
 import { ClapHost, validate, type ClapEvent } from '@faustwave/webclap-host';
 import { faustTools, moduleOf } from './faust.js';
 import { faustParts } from '../src/compile.js';
-import { pluginDescription, pluginModule } from '../src/plugin.js';
+import { pluginDescription, pluginModule, withTail } from '../src/plugin.js';
+import { measureTail } from '../src/tail.js';
 
 const SR = 48000;
 const BLOCK = 128;
@@ -239,12 +240,14 @@ describe('what cannot send notes is no plugin', () => {
     const parts = await faustParts(fw, compiler, source, { voices, args: '-ftz 2 -double' });
     return () => pluginModule(adapter, parts.faust, parts.effect, { id: 'com.example.test.no', name: 'No', vendor: 'Example', version: '1.0.0', ...(voices ? { voices } : {}) }, []);
   };
-  it('a patch with voices (its notes would be one voice\'s)', async () => {
+  it('a voice of an instrument (its notes would be one voice\'s; its effect\'s are played by its voices)', async () => {
     const voice = 'freq = hslider("freq", 440, 20, 8000, 1);\ngate = button("gate");\nprocess = attach(gate * 0, gate : hbargraph("n[midi:keyon 60]", 0, 1)) <: _, _;\n';
-    expect(await build(voice, 2)).toThrow(/a patch with voices sends no notes/);
+    expect(await build(voice, 2)).toThrow(/a voice sends no notes/);
   }, 180_000);
   it("an instrument named by a patch that sends no notes, or a name that is none of the catalog's", async () => {
     expect(await build('declare instrument "warm-keys";\nimport("stdfaust.lib");\nprocess = os.osc(440);')).toThrow(/names the instrument after a note effect — this patch sends no notes/);
+    // (an instrument is none: it plays its own notes)
+    expect(await build('declare instrument "warm-keys";\nimport("stdfaust.lib");\nprocess = os.osc(hslider("freq", 440, 20, 2000, 1)) * button("gate") <: _, _;', 2)).toThrow(/an instrument plays its own notes/);
     for (const name of ['Warm Keys', '-warm', 'warm_keys', ''])
       expect(await build(`declare instrument "${name}";\nprocess = attach(0, 1 : hbargraph("n[midi:keyon 60]", 0, 1));`)).toThrow(`declare instrument "${name}" — an instrument's name in the catalog`);
   }, 180_000);
@@ -360,5 +363,109 @@ describe('examples/arp.dsp — an arpeggiator', () => {
     }
     expect(standing.filter((t) => t === 'on')).toEqual([]);
     expect(sent.filter((n) => n.type === 'off').length).toBe(ons.length);
+  }, 180_000);
+});
+
+// An instrument (voices) whose patch has such bargraphs plays them itself: its voices take the notes as notes played to
+// it — a sequencer in the patch strikes the instrument it is part of. It stays an instrument (audio out, no note out).
+describe('an instrument whose patch sends notes', () => {
+  // (the voice: a decaying sine while its gate is on; the effect: a slider shown as a key-on of key 69 — the sequencer)
+  const SELF = `import("stdfaust.lib");
+declare options "[midi:on][nvoices:4]";
+process = os.osc(hslider("freq", 440, 20, 2000, 0.01)) * hslider("gain", 0.5, 0, 1, 0.01) * en.asr(0.001, 1, 0.05, button("gate"));
+effect = _, attach(_, hslider("seq", 0, 0, 1, 0.001) : hbargraph("a4[midi:keyon 69]", 0, 1));
+`;
+  it('is an instrument, not a note effect', async () => {
+    const { fw, compiler } = await faustTools();
+    const parts = await faustParts(fw, compiler, SELF, { voices: 4, args: '-ftz 2 -double' });
+    const d = pluginDescription(parts.faust.json, parts.effect.json, { id: 'com.example.test.self', name: 'Self', vendor: 'Example', version: '1.0.0', voices: 4 });
+    expect([d.noteEffect, d.instrument]).toEqual([undefined, true]);
+    expect(d.features).toContain('instrument');
+  }, 180_000);
+
+  it('sounds the notes its bargraphs send, and lets them go — none sent out', async () => {
+    const host = await ClapHost.load(await moduleOf(SELF, 'com.example.test.self', 4));
+    host.activate(SR, BLOCK);
+    host.startProcessing();
+    const seq = host.params.find((p) => p.name === 'seq')!.id;
+    const level = (o: Float32Array[]) => Math.max(...o[0].map(Math.abs));
+    const run = (n: number, events: ClapEvent[] = []) => { let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, level(host.process(i === 0 ? events : []))); return { peak, out: host.sentNotes().length }; };
+    expect(run(8).peak).toBe(0);
+    const on = run(8, [{ time: 0, type: 'param', id: seq, value: 1 }]);
+    expect(on.peak).toBeGreaterThan(0.1);
+    expect(on.out).toBe(0);
+    // (let go: it rings out over its release, 50 ms — some 20 blocks)
+    run(30, [{ time: 0, type: 'param', id: seq, value: 0 }]);
+    expect(run(10).peak).toBeLessThan(1e-4);
+  }, 180_000);
+
+  const selfHost = async (source = SELF) => {
+    const host = await ClapHost.load(await moduleOf(source, 'com.example.test.self', 4));
+    host.activate(SR, BLOCK);
+    host.startProcessing();
+    const seq = host.params.find((p) => p.name === 'seq')!.id;
+    const peak = (n: number, events: ClapEvent[] = []) => { let m = 0; for (let i = 0; i < n; i++) m = Math.max(m, ...host.process(i === 0 ? events : [])[0].map(Math.abs)); return m; };
+    return { host, seq, peak };
+  };
+  it('a velocity moving while its key is on strikes it again, the note before ended — let go, none is left sounding', async () => {
+    const { seq, peak } = await selfHost();
+    for (const v of [1, 0.9, 0.8, 0.7, 0.6]) peak(2, [{ time: 0, type: 'param', id: seq, value: v }]);
+    peak(30, [{ time: 0, type: 'param', id: seq, value: 0 }]);
+    expect(peak(10)).toBeLessThan(1e-4);
+  }, 180_000);
+  it("moves its voices' controls by its own [midi:ctrl N] — as it plays its own notes: none sent out", async () => {
+    // (the effect's slider shown as controller 102; the voice's level listens to 102 — a sequencer bending its own voices)
+    const source = SELF.replace('hslider("gain", 0.5, 0, 1, 0.01)', 'hslider("gain", 0.5, 0, 1, 0.01) * hslider("lvl[midi:ctrl 102]", 1, 0, 1, 0.001)')
+      .replace('effect = _, attach(_, ', 'effect = _, attach(attach(_, hslider("bend", 1, 0, 1, 0.001) : hbargraph("out[midi:ctrl 102]", 0, 1)), ');
+    const { host, seq, peak } = await selfHost(source);
+    const bend = host.params.find((p) => p.name === 'bend')!.id;
+    const full = peak(8, [{ time: 0, type: 'param', id: seq, value: 1 }]);
+    expect(full).toBeGreaterThan(0.1);
+    expect(host.sentNotes()).toEqual([]);
+    // (the controller at a quarter: the voice a quarter as loud — from the next block on, as its own notes)
+    peak(2, [{ time: 0, type: 'param', id: bend, value: 0.25 }]);
+    expect(peak(4) / full).toBeCloseTo(32 / 127, 1);
+    expect(host.sentNotes()).toEqual([]);
+    // (not at its start: a voice's control the host sets in the first block stays — the effect's controller moves it only
+    // as it changes)
+    const set = await selfHost(source);
+    const lvl = set.host.params.find((p) => p.name === 'lvl')!.id;
+    const quarter = set.peak(8, [{ time: 0, type: 'param', id: lvl, value: 0.25 }, { time: 0, type: 'param', id: set.seq, value: 1 }]);
+    expect(quarter / full).toBeCloseTo(0.25, 1);
+    // (and no note output port for them: nothing leaves)
+    expect(host.noteOutPorts).toEqual([]);
+  }, 180_000);
+  it("refuses a voice's [midi:ctrl N] bargraph once it plays its own notes: one voice's would move every voice", async () => {
+    const source = SELF.replace('* en.asr(0.001, 1, 0.05, button("gate"))', '* en.asr(0.001, 1, 0.05, button("gate")) : attach(_, button("gate") : hbargraph("env[midi:ctrl 74]", 0, 1))');
+    await expect(moduleOf(source, 'com.example.test.self', 4)).rejects.toThrow(/a voice sends no controllers/);
+  }, 180_000);
+  it('has no note output port: its notes are its own voices\'', async () => {
+    const { host } = await selfHost();
+    expect(host.noteOutPorts).toEqual([]);
+  }, 180_000);
+  it('plays its own notes whatever channel it hears ([midichannel:N] is for notes from outside)', async () => {
+    const { seq, peak } = await selfHost(SELF.replace('[midi:on][nvoices:4]', '[midi:on][nvoices:4][midichannel:2]'));
+    expect(peak(8, [{ time: 0, type: 'param', id: seq, value: 1 }])).toBeGreaterThan(0.1);
+  }, 180_000);
+  it('never sleeps, its tail known: its own sequencer strikes without an event', async () => {
+    const bytes = await moduleOf(SELF, 'com.example.test.self', 4);
+    const { seconds } = await measureTail(bytes);
+    expect(seconds).toBeGreaterThanOrEqual(0);
+    const host = await ClapHost.load(withTail(bytes, seconds));
+    host.activate(SR, BLOCK);
+    host.startProcessing();
+    for (let k = 0; k < 400; k++) host.process([], [new Float32Array(BLOCK), new Float32Array(BLOCK)]);
+    expect(host.lastStatus).not.toBe(4);
+  }, 180_000);
+  it('a reset while its key is on: struck again after it — also where its bargraph\'s range puts velocity 0 elsewhere than at 0', async () => {
+    const { host, seq, peak } = await selfHost();
+    expect(peak(8, [{ time: 0, type: 'param', id: seq, value: 1 }])).toBeGreaterThan(0.1);
+    host.reset();
+    expect(peak(8)).toBeGreaterThan(0.1);
+    // (-1 … 1: its value 0 is velocity 64)
+    const mid = await selfHost(SELF.replace('hslider("seq", 0, 0, 1, 0.001) : hbargraph("a4[midi:keyon 69]", 0, 1)', 'hslider("seq", -1, -1, 1, 0.001) : hbargraph("a4[midi:keyon 69]", -1, 1)'));
+    expect(mid.peak(8, [{ time: 0, type: 'param', id: mid.seq, value: 0 }])).toBeGreaterThan(0.05);
+    mid.host.reset();
+    expect(mid.peak(8)).toBeGreaterThan(0.05);
   }, 180_000);
 });

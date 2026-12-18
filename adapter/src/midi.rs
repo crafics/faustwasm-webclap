@@ -58,8 +58,12 @@ unsafe fn as_midi(i: usize, v: f64) -> f64 {
     libm::round(if hi != lo { (v.clamp(lo.min(hi), lo.max(hi)) - lo) / (hi - lo) * 127.0 } else { 63.5 })
 }
 /** Whether the patch sends notes — a bargraph with a key tag: a note effect (CLAP's `note-effect`, a note output port,
- *  no audio ports). */
+ *  no audio ports). An instrument's key bargraphs are no notes out: it plays them itself (send_notes). */
 pub(crate) unsafe fn sends_notes() -> bool {
+    !instrument() && has_key_bargraphs()
+}
+/** Whether a bargraph has a key tag: notes the patch makes itself — sent out, or played by its own voices. */
+pub(crate) unsafe fn has_key_bargraphs() -> bool {
     let mut i = 0;
     while i < params() {
         if sent_key(i).is_some() {
@@ -94,7 +98,19 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
             // one that stays on the same number is none to MIDI), on its channel's port — MIDI's dialect
             let v = as_midi(i, output_value(s, i));
             // (a value that is no number sends nothing: NaN is never equal, it would send 0 each block)
-            if v.is_finite() && (first || v != as_midi(i, s.values[i])) && !out.is_null() {
+            let moved = v.is_finite() && (first || v != as_midi(i, s.values[i]));
+            // an instrument plays its own, as its notes: the change moves its controls tagged with the same controller
+            // (its voices' — a sequencer in the patch moving the instrument it is part of: a bend, a filter); none leaves
+            // the plugin (it has no note output). Not filtered by the channel the patch hears, as its own notes. Only as it
+            // changes: not the first block's (that one tells a device outside where the controller stands — here it would
+            // put the effect's start over what the host or a state set)
+            if instrument() {
+                if moved && !first {
+                    control_change(s, channel as i32, ctrl as u32, v);
+                }
+                continue;
+            }
+            if moved && !out.is_null() {
                 let e = clap_event_midi {
                     header: clap_event_header { size: 24, time, space_id: 0, type_: EV_MIDI, flags: 0 },
                     port_index: note_port_of(channel) as u16,
@@ -104,6 +120,26 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
             }
         } else if let Some((key, channel, which)) = sent_key(i) {
             let v = output_value(s, i);
+            // an instrument plays its own: its voices take the note as one played to it (from the next block on, as the
+            // page's) — a sequencer in the patch strikes the instrument it is part of. A note as MIDI has it: struck as its
+            // velocity comes to another of MIDI's numbers (a value moving within one strikes nothing), the key's note
+            // before it ended first — one voice a key, none left sounding. Its own notes: not filtered by the channel the
+            // patch hears ([midichannel:N] is what comes from outside)
+            if instrument() {
+                let (was, now) = (as_midi(i, s.values[i]), as_midi(i, v));
+                let on = which != KEY_OFF && now > 0.0;
+                if now != was || (which == KEY_OFF && v != s.values[i]) {
+                    if was > 0.0 && which != KEY_OFF {
+                        note_off(s, key as i32, channel as i32);
+                    }
+                    if on {
+                        note_on(s, key as i32, now / 127.0, channel as i32);
+                    } else if which == KEY_OFF {
+                        note_off(s, key as i32, channel as i32);
+                    }
+                }
+                continue;
+            }
             if v != s.values[i] && !out.is_null() {
                 let velocity = as_midi(i, v);
                 let type_ = if which != KEY_OFF && velocity > 0.0 { EV_NOTE_ON } else { EV_NOTE_OFF };

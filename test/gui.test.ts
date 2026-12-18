@@ -36,6 +36,9 @@ let effectOnly: ClapHost;
 /** Two more for the page's taps: the plain one, and one whose patch hears MIDI channel 3 only. */
 let tapper: ClapHost;
 let onThree: ClapHost;
+/** Two more: a control written and a key struck in one go — by the page, and by the host. */
+let ordered: ClapHost;
+let orderedByHost: ClapHost;
 
 beforeAll(async () => {
   const { fw, compiler, adapter } = await faustTools();
@@ -51,6 +54,9 @@ beforeAll(async () => {
   effectOnly.activate(48000, 128, 96);
   tapper = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
   tapper.activate(48000, 128, 96);
+  ordered = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
+  orderedByHost = await ClapHost.load(pluginModule(adapter, faust, effect, INFO));
+  for (const h of [ordered, orderedByHost]) h.activate(48000, 128, 96);
   const three = await faustParts(fw, compiler, SOURCE.replace('[nvoices:2]', '[nvoices:2][midichannel:3]'), { voices: 2, args: '-ftz 2 -double' });
   onThree = await ClapHost.load(pluginModule(adapter, three.faust, three.effect, INFO));
   onThree.activate(48000, 128, 96);
@@ -211,6 +217,21 @@ describe("a plugin's page", () => {
       if (b < 2) expect(a.every((ch) => ch.every((x) => x === 0))).toBe(true);
     }
     expect(peak).toBeGreaterThan(0.05);
+  });
+
+  it("the page's own order: a control written, then a key struck — the key sounds with the control as written, as the host's events in their order", () => {
+    const hard = description.params[1].id;
+    for (let b = 0; b < 6; b++) {
+      const events: Parameters<ClapHost['process']>[0] = [];
+      if (b === 2) {
+        expect(ordered.fromPage(valueMessage(hard, 1))).toBe(true);
+        expect(ordered.fromPage(noteMessage(57, 0.8))).toBe(true);
+        events.push({ time: 0, type: 'param', id: hard, value: 1 }, { time: 0, type: 'on', key: 57, velocity: 0.8 });
+      }
+      const a = ordered.process();
+      const h = orderedByHost.process(events);
+      for (let c = 0; c < a.length; c++) expect(Array.from(a[c]), `block ${b}`).toEqual(Array.from(h[c]));
+    }
   });
 
   it('a note the plugin cannot take is dropped, said why: from a plugin without notes, a key outside 0..127, too many before a process', () => {

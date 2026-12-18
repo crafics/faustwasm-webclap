@@ -110,7 +110,10 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
         }
         render_stolen(s, frames);
     }
-    // the notes the page played, at the block's start
+    // what the page did, in its order: its controls first, applied and told to the host — then the notes it played, at the
+    // block's start (a control written before a key is struck strikes it as written, as the host's own events)
+    s.voices_at = 0;
+    push_pending(s, pr.out_events);
     play_page_notes(s);
     // the patch, slice by slice between the events — each event on its sample
     let mut at = 0usize;
@@ -142,8 +145,6 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
         }
     }
     s.in_voices = false;
-    // what the page did, applied and told to the host
-    push_pending(s, pr.out_events);
     // what MIDI moved, told the host — at the block's last sample, after what the page told at its first
     moved_told(s, pr.out_events, frames.saturating_sub(1) as u32);
     // the "effect" module over the block, cut where one of its controls changed while the voices played
@@ -224,8 +225,9 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
  *  sync tags: it plays while the transport runs, no event needed) and none held by a key (`[midi:key N]` holds its value
  *  while the key is down, between two events). */
 pub(crate) unsafe fn may_sleep(s: &mut Inst) -> bool {
-    // (a note effect never: it sounds nothing, its tail says nothing of when its notes end)
-    !sends_notes() && cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && index().named.is_empty()
+    // (a patch that makes notes never — a note effect sounds nothing, an instrument's own sequencer strikes without an
+    // event: the tail says nothing of when its notes come)
+    !has_key_bargraphs() && cfg_f64(288) >= 0.0 && !sync_controls(s, SYNC_START | SYNC_STOP | SYNC_CLOCK | SYNC_SONGPOS, None) && index().named.is_empty()
 }
 
 /** The bargraphs as they stand after the block — what the page is told (tell_page); no event to the host: a bargraph

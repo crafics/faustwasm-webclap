@@ -360,8 +360,9 @@ export function midiChannelOf(json: FaustJson): number {
  *  the host's) and its bargraphs (told the page only), each in the config block's order. */
 export function pluginDescription(faust: FaustJson, effect: FaustJson, info: PluginInfo): PluginDescription {
   const { params, ids } = controlsOf(faust, effect, info.voices !== undefined);
-  // (a note effect as the adapter makes one: a bargraph that sends a note — adapter/src/midi.rs sends_notes)
-  const noteEffect = params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0);
+  // (a note effect as the adapter makes one: a bargraph that sends a note — adapter/src/midi.rs sends_notes. An instrument's
+  // such bargraphs are no notes out: its voices play them — a sequencer in the patch strikes its own instrument)
+  const noteEffect = info.voices === undefined && params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0);
   return {
     id: info.id,
     name: info.name,
@@ -534,8 +535,15 @@ export function configure(adapter: Uint8Array, faust: FaustJson, effect: FaustJs
   let byChannel = false;
   // (the page is told the controls' and bargraphs' count in 16 bits: adapter/src/page.rs tell_page, gui.ts)
   if (params.length > 0xffff) throw new Error(`${params.length} controls and bargraphs — a plugin has at most 65535: its page is told their count in 16 bits`);
-  if (params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0)) {
-    if (instrument) throw new Error('a patch with voices sends no notes — its notes come from a patch without voices ([midi:keyon N] on a bargraph)');
+  if (instrument) {
+    // an instrument plays its effect's note bargraphs itself (a sequencer in the patch: adapter/src/midi.rs send_notes); a
+    // voice's would be one voice's
+    if (params.some(({ target, it }) => target === 0 && isOutput(it) && sentKeyBits(it) !== 0)) throw new Error('a voice sends no notes — an instrument\'s notes come from its effect ([midi:keyon N] on a bargraph there), which its voices play');
+    // (and no controllers, once it plays its own notes: one voice's bargraph would move every voice's control)
+    if (params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0) && params.some(({ target, it }) => target === 0 && isOutput(it) && sentCtrlBits(it) !== 0))
+      throw new Error('a voice sends no controllers — an instrument that plays its own notes moves its voices\' controls from its effect ([midi:ctrl N] on a bargraph there)');
+    if (after !== undefined) throw new Error('declare instrument names the instrument after a note effect — an instrument plays its own notes');
+  } else if (params.some(({ it }) => isOutput(it) && sentKeyBits(it) !== 0)) {
     if (faust.inputs > 0) throw new Error(`a patch that sends notes hears no sound — it has ${faust.inputs} inputs`);
     byChannel = instrumentsOf(faust, sentChannels(params)) !== undefined;
   } else if (after !== undefined) throw new Error('declare instrument names the instrument after a note effect — this patch sends no notes ([midi:keyon N] on a bargraph)');

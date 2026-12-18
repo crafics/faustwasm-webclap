@@ -180,10 +180,13 @@ pub(crate) unsafe fn make_index() -> bool {
         if is_output(i) {
             o[ko] = i as u32;
             ko += 1;
-            if let Some((_, channel, _)) = sent_key(i) {
-                channels |= 1 << channel;
-            } else if let Some((_, channel)) = sent_ctrl(i) {
-                channels |= 1 << channel;
+            // (an instrument's key and control bargraphs are played by its own voices: no note output)
+            if !instrument() {
+                if let Some((_, channel, _)) = sent_key(i) {
+                    channels |= 1 << channel;
+                } else if let Some((_, channel)) = sent_ctrl(i) {
+                    channels |= 1 << channel;
+                }
             }
         } else {
             if listens(i) {
