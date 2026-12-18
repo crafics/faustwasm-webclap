@@ -426,6 +426,12 @@ effect = _, attach(_, hslider("seq", 0, 0, 1, 0.001) : hbargraph("a4[midi:keyon 
     peak(2, [{ time: 0, type: 'param', id: bend, value: 0.25 }]);
     expect(peak(4) / full).toBeCloseTo(32 / 127, 1);
     expect(host.sentNotes()).toEqual([]);
+    // (not at its start: a voice's control the host sets in the first block stays — the effect's controller moves it only
+    // as it changes)
+    const set = await selfHost(source);
+    const lvl = set.host.params.find((p) => p.name === 'lvl')!.id;
+    const quarter = set.peak(8, [{ time: 0, type: 'param', id: lvl, value: 0.25 }, { time: 0, type: 'param', id: set.seq, value: 1 }]);
+    expect(quarter / full).toBeCloseTo(0.25, 1);
   }, 180_000);
   it('has no note output port: its notes are its own voices\'', async () => {
     const { host } = await selfHost();

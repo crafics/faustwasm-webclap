@@ -101,9 +101,11 @@ pub(crate) unsafe fn send_notes(s: &mut Inst, out: *const clap_output_events, ti
             let moved = v.is_finite() && (first || v != as_midi(i, s.values[i]));
             // an instrument plays its own, as its notes: the change moves its controls tagged with the same controller
             // (its voices' — a sequencer in the patch moving the instrument it is part of: a bend, a filter); none leaves
-            // the plugin (it has no note output). Not filtered by the channel the patch hears, as its own notes
+            // the plugin (it has no note output). Not filtered by the channel the patch hears, as its own notes. Only as it
+            // changes: not the first block's (that one tells a device outside where the controller stands — here it would
+            // put the effect's start over what the host or a state set)
             if instrument() {
-                if moved {
+                if moved && !first {
                     control_change(s, channel as i32, ctrl as u32, v);
                 }
                 continue;
