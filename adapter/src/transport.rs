@@ -110,7 +110,10 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
         }
         render_stolen(s, frames);
     }
-    // the notes the page played, at the block's start
+    // what the page did, in its order: its controls first, applied and told to the host — then the notes it played, at the
+    // block's start (a control written before a key is struck strikes it as written, as the host's own events)
+    s.voices_at = 0;
+    push_pending(s, pr.out_events);
     play_page_notes(s);
     // the patch, slice by slice between the events — each event on its sample
     let mut at = 0usize;
@@ -142,8 +145,6 @@ pub(crate) unsafe extern "C" fn plugin_process(p: *const clap_plugin, process: *
         }
     }
     s.in_voices = false;
-    // what the page did, applied and told to the host
-    push_pending(s, pr.out_events);
     // what MIDI moved, told the host — at the block's last sample, after what the page told at its first
     moved_told(s, pr.out_events, frames.saturating_sub(1) as u32);
     // the "effect" module over the block, cut where one of its controls changed while the voices played
