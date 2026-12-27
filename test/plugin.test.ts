@@ -882,9 +882,10 @@ process = *(a * b) <: attach(_, (_ <: par(i, 300, abs : hbargraph("h:m/m%i", 0, 
   }, 60_000);
 
   it('no most controls: a patch of thousands builds, the last control set, read, saved and loaded as the first', async () => {
-    // (2000 controls and 200 bargraphs: the 64 KB block held 401 of both)
+    // (1500 controls and 200 bargraphs: the 64 KB block held 401 of both. Not 2000: Faust 2.95.5 runs out of Node's
+    // call stack on a sum that wide once the process has compiled the suite's patches — 2.90.19 did not)
     const WIDE = `declare name "Wide";
-process = *(par(i, 2000, hslider("c%i", 0, 0, 1, 0.001)) :> _) <: attach(_, (_ <: par(i, 200, hbargraph("m%i", 0, 1)) :> _));
+process = *(par(i, 1500, hslider("c%i", 0, 0, 1, 0.001)) :> _) <: attach(_, (_ <: par(i, 200, hbargraph("m%i", 0, 1)) :> _));
 `;
     // (built once — Faust compiling it is most of the test's time — and played as two plugins: one saves, one loads)
     const bytes = await bytesOf(WIDE, 0);
@@ -894,8 +895,8 @@ process = *(par(i, 2000, hslider("c%i", 0, 0, 1, 0.001)) :> _) <: attach(_, (_ <
       return h;
     };
     const host = await played();
-    expect(host.params).toHaveLength(2000);
-    const [first, last] = [host.params[0].id, host.params[1999].id];
+    expect(host.params).toHaveLength(1500);
+    const [first, last] = [host.params[0].id, host.params[1499].id];
     host.flush([{ time: 0, type: 'param', id: first, value: 0.25 }, { time: 0, type: 'param', id: last, value: 0.75 }]);
     expect([host.value(first), host.value(last)]).toEqual([0.25, 0.75]);
     const other = await played();
