@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { librariesUsed, libraryNotices, toCheck } from '../src/libraries.js';
 import type { FaustJson } from '../src/plugin.js';
-import { faustTools } from './faust.js';
+import { faustTools, freshCompiler } from './faust.js';
 
 /** `source` compiled by libfaust: its JSON, meta and all. */
 async function jsonOf(source: string): Promise<FaustJson> {
@@ -45,7 +45,7 @@ describe("the notices of Faust's libraries", () => {
   }, 120_000);
 
   it("each licence Faust's libraries declare, by its very string: to check or not; one not known, to check", () => {
-    // (every one the libraries of faustwasm 0.21.1 declare, counted in its libfaust-wasm.data)
+    // (every one the libraries of faustwasm 0.25.1 declare, counted in its libfaust-wasm.data)
     const copyleft = ['GPL-3.0-only', 'GPL-2.0-or-later', 'AGPL-3.0-only', 'LGPL-2.1-only', 'LGPL-3.0-only', 'LGPL-2.1-or-later'];
     const not = ['LicenseRef-STK-4.3', 'STK-4.3', 'MIT', 'LicenseRef-LGPL-2.1-or-later-with-Faust-exception', 'LGPL with exception', 'Apache License, Version 2.0', 'ISC', 'BSD-3-Clause'];
     expect(copyleft.filter((l) => !toCheck(l))).toEqual([]);

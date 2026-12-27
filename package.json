@@ -76,7 +76,7 @@
     }
   },
   "devDependencies": {
-    "@grame/faustwasm": "0.21.1",
+    "@grame/faustwasm": "0.25.1",
     "@types/node": "^24.0.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"

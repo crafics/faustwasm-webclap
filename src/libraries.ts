@@ -57,7 +57,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
 
 /**
- * Each licence Faust's libraries declare (faustwasm 0.21.1: every one in its libfaust-wasm.data), by the very string
+ * Each licence Faust's libraries declare (faustwasm 0.25.1: every one in its libfaust-wasm.data), by the very string
  * they write: its text, where it asks for its text beside the code; `free`, where it asks nothing of the compiled code
  * (LGPL with the Faust exception: "the resulting compiled code has no obligation to be LGPL or GPL"); `copyleft`, where
  * it asks the plugin to be under it too. A string not here is no guess: it is checked by whoever ships (`toCheck`).
